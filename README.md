@@ -121,6 +121,15 @@ GOOS=linux  GOARCH=arm64  go build ./cmd/carlos
 GOOS=darwin GOARCH=amd64  go build ./cmd/carlos
 ```
 
+### Git worktrees
+
+For parallel git worktrees, idempotent `Makefile` targets share the host's Go (`GOMODCACHE`/`GOCACHE`) and npm caches while keeping worktree-local outputs isolated:
+
+```
+make tree-bootstrap   # ensure shared caches, run `go mod download`, hydrate web/node_modules
+make tree-teardown    # remove worktree-local binaries, coverage, and web/ build outputs
+```
+
 ### Test discipline
 
 - `go test ./...` is the floor. Current count is ~5300 tests across 46 packages.
