@@ -30,3 +30,6 @@ go.work.sum
 /CLAUDE.md
 /AGENTS.md
 /SPEC.md
+
+# Local workspace orchestrator config.
+orca.yaml
