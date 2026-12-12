@@ -229,3 +229,32 @@ func itoa(n int64) string {
 	}
 	return out
 }
+
+func TestFireLog_AppendAfterTornTailSurvivesReplay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "fire.log")
+	oldSlot := time.Date(2026, 6, 10, 8, 0, 0, 0, time.UTC)
+	newSlot := oldSlot.Add(time.Hour)
+	content := "old\t" + itoa(oldSlot.UnixNano()) + "\ntorn\t123"
+	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	log, err := OpenFireLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	if err := log.Append("new", newSlot); err != nil {
+		t.Fatal(err)
+	}
+	if err := log.Close(); err != nil {
+		t.Fatal(err)
+	}
+	replayed, err := OpenFireLog(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer replayed.Close()
+	if !replayed.Has("old", oldSlot) || !replayed.Has("new", newSlot) {
+		t.Fatal("replay lost a complete schedule slot")
+	}
+}

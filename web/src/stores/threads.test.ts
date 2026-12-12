@@ -65,6 +65,21 @@ describe('threads store · attach/detach frame sync', () => {
     expect(t.group_id).toBe('g1')
   })
 
+  it('applies a pending attach to the row replaced by a roster poll', async () => {
+    const s = useThreadsStore()
+    s.threads = [thread('a')]
+    let finishAttach!: (summary: ThreadSummary) => void
+    vi.mocked(api.attach).mockReturnValueOnce(new Promise((resolve) => { finishAttach = resolve }))
+    vi.mocked(api.listThreads).mockResolvedValueOnce([thread('a', { group_id: 'g1' })])
+
+    const attaching = s.attach('a')
+    await s.poll()
+    finishAttach(thread('a', { attached: true, frame: 'work', state: 'running' }))
+    await attaching
+
+    expect(s.threads[0]).toMatchObject({ attached: true, frame: 'work', state: 'running', group_id: 'g1' })
+  })
+
   it('attach tolerates a backend that answers with no summary body', async () => {
     // the dev mock answers 204; the optimistic flip must survive that.
     const s = useThreadsStore()

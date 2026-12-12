@@ -220,10 +220,14 @@ export const useThreadsStore = defineStore('threads', () => {
       // Merge selectively: the attach handler builds its summary without
       // the group overlay, so a blanket assign would wipe group_id.
       const fresh = await api.attach(id)
-      if (t && fresh) {
-        t.attached = fresh.attached
-        t.frame = fresh.frame
-        t.state = fresh.state
+      // A roster poll can replace the optimistic row while attach is pending.
+      const current = threads.value.find((x) => x.id === id)
+      if (current) {
+        current.attached = fresh?.attached ?? true
+        if (fresh) {
+          current.frame = fresh.frame
+          current.state = fresh.state
+        }
       }
     } catch (e) {
       if (t) t.attached = false // revert the optimistic flip

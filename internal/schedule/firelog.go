@@ -39,6 +39,8 @@ type FireLog struct {
 	// path is retained so tests + close-then-reopen flows can report
 	// the backing file when surfacing errors.
 	path string
+	// Separate the next record from a partial write, including after restart.
+	needsNewline bool
 }
 
 // OpenFireLog opens or creates the log at path, replays it into an
@@ -107,8 +109,16 @@ func (l *FireLog) replay() error {
 	// Reposition the file for subsequent O_APPEND writes (seek is a
 	// no-op for O_APPEND on POSIX but keeps the cursor sane on any
 	// future platform that does not auto-append).
-	if _, err := l.f.Seek(0, io.SeekEnd); err != nil {
+	end, err := l.f.Seek(0, io.SeekEnd)
+	if err != nil {
 		return fmt.Errorf("schedule: firelog seek end: %w", err)
+	}
+	if end > 0 {
+		var tail [1]byte
+		if _, err := l.f.ReadAt(tail[:], end-1); err != nil {
+			return fmt.Errorf("schedule: firelog read tail: %w", err)
+		}
+		l.needsNewline = tail[0] != '\n'
 	}
 	return nil
 }
@@ -158,7 +168,14 @@ func (l *FireLog) Append(name string, slot time.Time) error {
 		return nil
 	}
 	line := fmt.Sprintf("%s\t%d\n", name, slot.UTC().UnixNano())
-	if _, err := l.f.WriteString(line); err != nil {
+	if l.needsNewline {
+		line = "\n" + line
+	}
+	n, err := l.f.WriteString(line)
+	if n > 0 {
+		l.needsNewline = line[n-1] != '\n'
+	}
+	if err != nil {
 		return fmt.Errorf("schedule: firelog write: %w", err)
 	}
 	if err := l.f.Sync(); err != nil {
