@@ -124,8 +124,11 @@ export const useTranscriptStore = defineStore('transcript', () => {
   // Backfill persisted events via REST, then go live over SSE.
   async function backfill(id: string): Promise<void> {
     const t = get(id)
-    const evs = await api.events(id, 0, 1000)
-    for (const ev of evs) applyEvent(t, ev)
+    const evs = await api.events(id, t.maxSeq, 1000)
+    for (const ev of evs) {
+      // An overlapping load or live stream may have applied these rows already.
+      if (ev.seq !== undefined && ev.seq > t.maxSeq) applyEvent(t, ev)
+    }
   }
 
   function ingest(id: string, ev: WireEvent): void {

@@ -24,6 +24,7 @@ const groups = useGroupsStore()
 const transcript = useTranscriptStore()
 const approvals = useApprovalsStore()
 const toast = useToastStore()
+let unmounted = false
 
 const active = computed(() => threadsStore.active)
 const activeId = computed(() => active.value?.id ?? null)
@@ -48,6 +49,7 @@ onMounted(async () => {
 })
 
 onBeforeUnmount(() => {
+  unmounted = true
   threadsStore.stopPolling()
   if (activeId.value) transcript.stopStream(activeId.value)
 })
@@ -57,23 +59,24 @@ let lastStreamed: string | null = null
 
 watch(
   activeId,
-  async (id, prev) => {
+  async (id, prev, onCleanup) => {
     if (prev && prev !== id) transcript.stopStream(prev)
     if (!id) return
-    const t = threadsStore.threads.find((x) => x.id === id)
-    if (!t) return
+    let cancelled = false
+    onCleanup(() => { cancelled = true })
 
     // backfill persisted events for every thread (read-only or not)
     try {
       await transcript.backfill(id)
     } catch {
-      toast.show('could not load the transcript')
+      if (!cancelled && activeId.value === id) toast.show('could not load the transcript')
     }
+    if (cancelled || activeId.value !== id) return
     void threadsStore.loadChildren(id).catch(() => {})
 
     // only open an SSE stream for attached, non-foreign threads.
-    const foreign = displayState(t) === 'foreign'
-    if (t.attached && !foreign) {
+    const t = threadsStore.active
+    if (t?.attached && displayState(t) !== 'foreign') {
       lastStreamed = id
       transcript.startStream(id, conn.token, (ev) => onStreamEvent(id, ev))
     }
@@ -130,6 +133,7 @@ async function onAttach(): Promise<void> {
   try {
     await threadsStore.attach(id)
     toast.show('attached · chatglue loop and heartbeat started')
+    if (unmounted || activeId.value !== id) return
     // open the stream now that we own it
     transcript.startStream(id, conn.token, (ev) => onStreamEvent(id, ev))
     lastStreamed = id

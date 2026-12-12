@@ -1,5 +1,7 @@
-import { describe, it, expect } from 'vitest'
-import { applyEvent, insertEvent } from './transcript'
+import { describe, it, expect, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { api } from '@/api/client'
+import { applyEvent, insertEvent, useTranscriptStore } from './transcript'
 import type { WireEvent } from '@/api/types'
 
 function freshT() {
@@ -85,9 +87,7 @@ describe('delta buffering, seal, and reset', () => {
 
 describe('transcript store reactivity (regression: get() must return the proxy)', () => {
   it('a Vue effect re-runs when events are ingested through the store', async () => {
-    const { createPinia, setActivePinia } = await import('pinia')
     const { effect, nextTick } = await import('vue')
-    const { useTranscriptStore } = await import('./transcript')
     setActivePinia(createPinia())
     const store = useTranscriptStore()
 
@@ -108,4 +108,23 @@ describe('transcript store reactivity (regression: get() must return the proxy)'
     await nextTick()
     expect(seen).toBe(2)
   })
+})
+
+
+it('resumes REST history after cached SSE events when reopening a reset thread', async () => {
+  setActivePinia(createPinia())
+  const store = useTranscriptStore()
+  const reset = persisted(2, 'session_reset')
+  const recent = persisted(1001, 'assistant_message')
+  store.ingest('t', reset)
+  store.ingest('t', recent)
+  const events = vi.spyOn(api, 'events').mockImplementation(async (_id, from) =>
+    from === 1001 ? [persisted(1002)] : [reset],
+  )
+  try {
+    await store.backfill('t')
+    expect(store.events('t').map((ev) => ev.seq)).toEqual([2, 1001, 1002])
+  } finally {
+    events.mockRestore()
+  }
 })
