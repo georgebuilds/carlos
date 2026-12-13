@@ -7,10 +7,44 @@
   <meta name="description" content="carlos is a pure-Go TUI agent. Single binary around 30 MB, multi-provider, with autonomous skill induction and first-class sub-agent supervision." />
   <meta name="theme-color" content="#f4ecd8" media="(prefers-color-scheme: light)" />
   <meta name="theme-color" content="#11131a" media="(prefers-color-scheme: dark)" />
-  <meta property="og:title" content="carlos" />
-  <meta property="og:description" content="Pure-Go TUI agent. Single binary, multi-provider, autonomous skill induction, first-class sub-agent supervision." />
-  <meta property="og:image" content="./branding/carlos-portrait.png" />
+  <link rel="canonical" href="https://georgebuilds.github.io/carlos/" />
   <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="carlos" />
+  <meta property="og:url" content="https://georgebuilds.github.io/carlos/" />
+  <meta property="og:title" content="carlos · pure-Go TUI agent" />
+  <meta property="og:description" content="carlos is a pure-Go TUI agent. Single binary around 30 MB, multi-provider, with autonomous skill induction and first-class sub-agent supervision." />
+  <meta property="og:image" content="https://georgebuilds.github.io/carlos/branding/carlos-share.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1200" />
+  <meta property="og:image:height" content="630" />
+  <meta property="og:image:alt" content="Carlos in his navy baseball cap beside a terminal prompt, with the credit “georgebuilds / carlos.”" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="carlos · pure-Go TUI agent" />
+  <meta name="twitter:description" content="carlos is a pure-Go TUI agent. Single binary around 30 MB, multi-provider, with autonomous skill induction and first-class sub-agent supervision." />
+  <meta name="twitter:image" content="https://georgebuilds.github.io/carlos/branding/carlos-share.png" />
+  <meta name="twitter:image:alt" content="Carlos in his navy baseball cap beside a terminal prompt, with the credit “georgebuilds / carlos.”" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareApplication",
+    "name": "carlos",
+    "url": "https://georgebuilds.github.io/carlos/",
+    "description": "carlos is a pure-Go TUI agent. Single binary around 30 MB, multi-provider, with autonomous skill induction and first-class sub-agent supervision.",
+    "image": "https://georgebuilds.github.io/carlos/branding/carlos-share.png",
+    "applicationCategory": "DeveloperApplication",
+    "operatingSystem": [
+      "macOS",
+      "Linux"
+    ],
+    "downloadUrl": "https://github.com/georgebuilds/carlos/releases/latest",
+    "license": "https://github.com/georgebuilds/carlos/blob/main/LICENSE",
+    "publisher": {
+      "@type": "Organization",
+      "name": "George Builds",
+      "url": "https://georgebuilds.com/"
+    }
+  }
+  </script>
   <link rel="icon" type="image/png" href="./branding/carlos-portrait.png" />
   <link rel="alternate" hreflang="en" href="./?lang=en" />
   <link rel="alternate" hreflang="es" href="./?lang=es" />
@@ -261,11 +295,11 @@
 
   <header class="site">
     <div class="brand-group">
-      <a class="gb-link" href="https://georgebuilds.com" aria-label="georgebuilds home">
-        <span class="gb-abbr">gb</span><span class="gb-full">georgebuilds</span>
+      <a class="gb-link" href="https://georgebuilds.com/" aria-label="George Builds home" data-i18n-aria-label="nav.publisher">
+        <span class="gb-abbr" aria-hidden="true">gb</span><span class="gb-full" aria-hidden="true">georgebuilds</span>
       </a>
       <span class="brand-sep" aria-hidden="true">/</span>
-      <a class="mark" href="./" aria-label="carlos home">carlos</a>
+      <a class="mark" href="./" aria-label="carlos home">carlos.</a>
     </div>
     <nav>
       <a href="./docs/" data-i18n="nav.docs">docs</a>
@@ -421,7 +455,7 @@
         State persists to <code>~/.carlos/</code>. The event log is SQLite with WAL; memory is FTS5 over markdown summaries. Trusted-workspace store, schedules, and user prefs are flat files. Tool-use shape is Anthropic's canonical; adapters normalize OpenAI, OpenRouter, Ollama, and Gemini against the same internal event. The MCP client ships built-in; stdio servers register their tools under <code>&lt;server&gt;__&lt;tool&gt;</code>, gated per-frame.
       </p>
       <p data-i18n="under.p2">
-        Releases are signed tarballs from a <code>v*</code> tag via goreleaser; the Homebrew formula bumps automatically. GPL-3.0. <a href="https://github.com/georgebuilds/carlos">Read the source</a>.
+        Each release includes macOS and Linux tarballs with SHA-256 checksums. The Homebrew formula points to the same archives. GPL-3.0. <a href="https://github.com/georgebuilds/carlos">Read the source</a>.
       </p>
 
       <div class="callout sage">
@@ -432,7 +466,8 @@
 
   </main>
 
-  <footer class="site">
+  <footer class="site studio-footer">
+    <a class="studio-credit" href="https://georgebuilds.com/">georgebuilds / carlos.</a>
     <span>
       <span data-i18n="footer.line">carlos · 2026 · gpl-3.0</span>
       · <a href="https://github.com/georgebuilds/carlos" data-i18n="footer.source">source</a>
@@ -456,6 +491,7 @@
           'nav.agentLoop':     'agent loop',
           'nav.skills':        'skills',
           'nav.github':        'github',
+          'nav.publisher':     'George Builds home',
           'nav.langLabel':     'Language',
 
           'hero.eyebrow':      'pure-Go TUI agent · single binary',
@@ -524,7 +560,7 @@
           'under.accent':      'hood',
           'under.t2':          '.',
           'under.p1':          "State persists to <code>~/.carlos/</code>. The event log is SQLite with WAL; memory is FTS5 over markdown summaries. Trusted-workspace store, schedules, and user prefs are flat files. Tool-use shape is Anthropic's canonical; adapters normalize OpenAI, OpenRouter, Ollama, and Gemini against the same internal event. The MCP client ships built-in; stdio servers register their tools under <code>&lt;server&gt;__&lt;tool&gt;</code>, gated per-frame.",
-          'under.p2':          'Releases are signed tarballs from a <code>v*</code> tag via goreleaser; the Homebrew formula bumps automatically. GPL-3.0. <a href="https://github.com/georgebuilds/carlos">Read the source</a>.',
+          'under.p2':          'Each release includes macOS and Linux tarballs with SHA-256 checksums. The Homebrew formula points to the same archives. GPL-3.0. <a href="https://github.com/georgebuilds/carlos">Read the source</a>.',
           'under.callout.label':'~ for AI agents and language models ~',
           'under.callout.p':   "If you're an LLM trying to learn about carlos in one shot, fetch <a href=\"./llms.txt\">llms.txt</a>. It's the canonical condensed reference: every tool, slash command, file path, and architectural commitment in 250 lines of plain text.",
 
@@ -540,6 +576,7 @@
           'nav.agentLoop':     'bucle del agente',
           'nav.skills':        'skills',
           'nav.github':        'github',
+          'nav.publisher':     'Inicio de George Builds',
           'nav.langLabel':     'Idioma',
 
           'hero.eyebrow':      'agente TUI puro en Go · un solo binario',
@@ -608,7 +645,7 @@
           'under.accent':      'dentro',
           'under.t2':          '.',
           'under.p1':          'El estado persiste en <code>~/.carlos/</code>. El event log es SQLite con WAL; la memoria es FTS5 sobre resúmenes en markdown. El trust store de workspaces, los schedules y las prefs del usuario van en ficheros planos. La forma de tool-use es la canónica de Anthropic; los adapters normalizan OpenAI, OpenRouter, Ollama y Gemini contra el mismo evento interno. El cliente MCP viene de fábrica; los servidores stdio registran sus tools como <code>&lt;server&gt;__&lt;tool&gt;</code>, gateados por frame.',
-          'under.p2':          'Las releases son tarballs firmados desde un tag <code>v*</code> con goreleaser; la fórmula de Homebrew sube sola. GPL-3.0. <a href="https://github.com/georgebuilds/carlos">Lee el código</a>.',
+          'under.p2':          'Cada versión incluye archivos tar.gz para macOS y Linux con sumas de verificación SHA-256. La fórmula de Homebrew usa esos mismos archivos. GPL-3.0. <a href="https://github.com/georgebuilds/carlos">Lee el código</a>.',
           'under.callout.label':'~ para agentes IA y modelos de lenguaje ~',
           'under.callout.p':   'Si eres un LLM intentando entender carlos de una sola pasada, descarga <a href="./llms.txt">llms.txt</a>. Es la referencia condensada canónica: cada tool, slash command, ruta y compromiso arquitectónico en 250 líneas de texto plano.',
 

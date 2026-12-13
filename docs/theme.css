@@ -200,6 +200,15 @@ header.site .gb-link:focus-visible .gb-full {
   opacity: 1;
   transition-delay: 0.04s;
 }
+@media (hover: none), (pointer: coarse) {
+  header.site .gb-abbr { max-width: 0; opacity: 0; }
+  header.site .gb-full { max-width: 15ch; opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  header.site .gb-link, header.site .gb-abbr, header.site .gb-full {
+    transition: none !important;
+  }
+}
 header.site .brand-sep {
   font-family: 'JetBrains Mono', ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
   font-size: 12px;
@@ -222,6 +231,8 @@ header.site .mark::before {
   letter-spacing: normal;
   transform: translateY(-1px);
 }
+header.site .brand-group .mark { text-transform: none; }
+header.site .brand-group .mark::before { order: 1; }
 header.site .mark:hover, header.site .mark:focus-visible { color: var(--navy); border: 0; }
 header.site nav a {
   color: var(--muted); text-decoration: none;
@@ -256,6 +267,32 @@ footer.site a {
 footer.site a:hover, footer.site a:focus-visible {
   color: var(--ink); border-bottom-color: var(--navy);
 }
+
+footer.studio-footer {
+  --star: rgba(253, 247, 230, 0.33);
+  background:
+    radial-gradient(circle at 4% 24%, var(--star) 1px, transparent 1.5px),
+    radial-gradient(circle at 21% 83%, var(--star) 1px, transparent 1.5px),
+    radial-gradient(circle at 38% 17%, var(--star) 1px, transparent 1.5px),
+    radial-gradient(circle at 61% 70%, var(--star) 1px, transparent 1.5px),
+    radial-gradient(circle at 76% 28%, var(--star) 1px, transparent 1.5px),
+    radial-gradient(circle at 96% 84%, var(--star) 1px, transparent 1.5px),
+    #1f3658;
+  color: #e5e9ed;
+  border-top: 0;
+}
+footer.studio-footer a { color: inherit; }
+footer.studio-footer a:hover, footer.studio-footer a:focus-visible {
+  color: #fff;
+  border-bottom-color: currentColor;
+  outline-color: currentColor;
+}
+footer.studio-footer .studio-credit {
+  font: 500 16px 'JetBrains Mono', monospace;
+  text-transform: lowercase;
+  letter-spacing: 0;
+}
+footer.studio-footer nav { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 
 main {
   position: relative; z-index: 2;
