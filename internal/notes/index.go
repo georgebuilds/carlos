@@ -9,24 +9,55 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/georgebuilds/knopher/okf"
 )
 
 // VaultIndex is the per-vault parsed state. Construction goes through
-// Cache.Open - callers should not instantiate VaultIndex directly so
-// the lazy + idempotent-open contract holds.
+// Cache.Open / Cache.OpenWithFormat - callers should not instantiate
+// VaultIndex directly so the lazy + idempotent-open contract holds.
 type VaultIndex struct {
 	// Root is the absolute, cleaned path to the vault root.
 	Root string
 
+	format string
+	okf    *okfIndex
+
 	mu       sync.RWMutex
-	notes    map[string]*Note   // relpath → note
-	byTitle  map[string][]*Note // lowercase title (or alias) → notes
-	tags     map[string][]*Note // tag (no `#`) → notes
+	notes    map[string]*Note   // relpath -> note (Obsidian backend)
+	byTitle  map[string][]*Note // lowercase title (or alias) -> notes
+	tags     map[string][]*Note // tag (no `#`) -> notes
 	excludes []string           // shared glob patterns from the cache
+}
+
+// Format returns the resolved vault format ("okf" or "obsidian").
+func (v *VaultIndex) Format() string {
+	if v == nil {
+		return ""
+	}
+	if v.format != "" {
+		return v.format
+	}
+	if v.okf != nil {
+		return FormatOKF
+	}
+	return FormatObsidian
+}
+
+// Bundle returns the underlying *okf.Bundle when this index is OKF-backed,
+// or nil in legacy Obsidian mode.
+func (v *VaultIndex) Bundle() *okf.Bundle {
+	if v == nil || v.okf == nil {
+		return nil
+	}
+	return v.okf.Bundle()
 }
 
 // SearchOptions configures VaultIndex.Search.
 type SearchOptions struct {
+	// Prefix, when non-empty, restricts results to notes whose bundle-relative
+	// path falls inside this directory prefix (e.g. a frame's vault_subtree).
+	Prefix string
 	// Tag, when non-empty, restricts results to notes carrying this
 	// tag (with or without leading `#`).
 	Tag string
@@ -56,8 +87,31 @@ type Backlink struct {
 	Line    int
 }
 
+// newVaultIndexWithFormat builds a VaultIndex backed by either the OKF v0.3
+// engine (knopher) or the legacy Obsidian engine.
+func newVaultIndexWithFormat(root, format string, excludes []string) (*VaultIndex, error) {
+	if format == FormatOKF {
+		oi, err := newOKFIndex(root, excludes)
+		if err != nil {
+			return nil, err
+		}
+		return &VaultIndex{
+			Root:     oi.root,
+			format:   FormatOKF,
+			okf:      oi,
+			excludes: append([]string(nil), excludes...),
+		}, nil
+	}
+	vi, err := newVaultIndex(root, excludes)
+	if err != nil {
+		return nil, err
+	}
+	vi.format = FormatObsidian
+	return vi, nil
+}
+
 // newVaultIndex parses every .md under root and returns the populated
-// index. Walks the tree once, skipping excluded paths.
+// Obsidian-mode index. Walks the tree once, skipping excluded paths.
 func newVaultIndex(root string, excludes []string) (*VaultIndex, error) {
 	abs, err := filepath.Abs(root)
 	if err != nil {
@@ -72,6 +126,7 @@ func newVaultIndex(root string, excludes []string) (*VaultIndex, error) {
 	}
 	vi := &VaultIndex{
 		Root:     abs,
+		format:   FormatObsidian,
 		notes:    map[string]*Note{},
 		byTitle:  map[string][]*Note{},
 		tags:     map[string][]*Note{},
@@ -240,6 +295,9 @@ func (v *VaultIndex) resolveLink(raw string) (string, []*Note) {
 // Get resolves name to a Note via Obsidian's shortest-unique-path
 // algorithm. Returns ErrNotFound when no candidate matches.
 func (v *VaultIndex) Get(name string) (*Note, error) {
+	if v.okf != nil {
+		return v.okf.Get(name)
+	}
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	resolved, _ := v.resolveLink(name)
@@ -260,6 +318,9 @@ func (v *VaultIndex) Get(name string) (*Note, error) {
 // the model already committed to a target. Resolve is the introspective
 // surface, so it widens the candidate set.
 func (v *VaultIndex) Resolve(link string) (string, []*Note, error) {
+	if v.okf != nil {
+		return v.okf.Resolve(link)
+	}
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	// Strip enclosing brackets so a model that copy-pastes "[[X]]"
@@ -309,13 +370,18 @@ func (v *VaultIndex) Resolve(link string) (string, []*Note, error) {
 // contribute, with title weighted heaviest. v0 prioritises predictability
 // over BM25-style ranking; we revisit if real usage shows the simple
 // scheme is too noisy.
-func (v *VaultIndex) Search(query string, opts SearchOptions) ([]Match, error) {
+// SearchWithTotal returns ranked matches (capped by opts.Limit) alongside the
+// total matching count before limit truncation.
+func (v *VaultIndex) SearchWithTotal(query string, opts SearchOptions) ([]Match, int, error) {
+	if v.okf != nil {
+		return v.okf.SearchWithTotal(query, opts)
+	}
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 
 	q := strings.ToLower(strings.TrimSpace(query))
 	if q == "" {
-		return nil, fmt.Errorf("notes: empty query")
+		return nil, 0, fmt.Errorf("notes: empty query")
 	}
 	limit := opts.Limit
 	if limit <= 0 {
@@ -326,6 +392,7 @@ func (v *VaultIndex) Search(query string, opts SearchOptions) ([]Match, error) {
 	}
 
 	tagFilter := strings.TrimPrefix(opts.Tag, "#")
+	prefix := strings.Trim(strings.TrimSpace(opts.Prefix), "/")
 
 	type scored struct {
 		match Match
@@ -333,8 +400,6 @@ func (v *VaultIndex) Search(query string, opts SearchOptions) ([]Match, error) {
 	}
 	var results []scored
 
-	// Iterate in a deterministic order so tied scores produce stable
-	// output across runs (map iteration order is randomized).
 	paths := make([]string, 0, len(v.notes))
 	for p := range v.notes {
 		paths = append(paths, p)
@@ -342,6 +407,9 @@ func (v *VaultIndex) Search(query string, opts SearchOptions) ([]Match, error) {
 	sort.Strings(paths)
 
 	for _, p := range paths {
+		if prefix != "" && p != prefix && !strings.HasPrefix(p, prefix+"/") {
+			continue
+		}
 		n := v.notes[p]
 		if tagFilter != "" && !containsString(n.Tags, tagFilter) {
 			continue
@@ -369,6 +437,7 @@ func (v *VaultIndex) Search(query string, opts SearchOptions) ([]Match, error) {
 		return results[i].match.Score > results[j].match.Score
 	})
 
+	total := len(results)
 	out := make([]Match, 0, len(results))
 	for _, r := range results {
 		out = append(out, r.match)
@@ -376,33 +445,19 @@ func (v *VaultIndex) Search(query string, opts SearchOptions) ([]Match, error) {
 	if len(out) > limit {
 		out = out[:limit]
 	}
-	return out, nil
+	return out, total, nil
+}
+
+func (v *VaultIndex) Search(query string, opts SearchOptions) ([]Match, error) {
+	hits, _, err := v.SearchWithTotal(query, opts)
+	return hits, err
 }
 
 // Total returns the total result count BEFORE limit truncation. Used by
 // the notes_search tool to surface "truncated: true" + a total field.
 func (v *VaultIndex) SearchTotal(query string, opts SearchOptions) (int, error) {
-	v.mu.RLock()
-	defer v.mu.RUnlock()
-
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return 0, fmt.Errorf("notes: empty query")
-	}
-	tagFilter := strings.TrimPrefix(opts.Tag, "#")
-	count := 0
-	for _, n := range v.notes {
-		if tagFilter != "" && !containsString(n.Tags, tagFilter) {
-			continue
-		}
-		if !matchesWhere(n.Frontmatter, opts.Where) {
-			continue
-		}
-		if score, _, _ := scoreNote(n, q); score > 0 {
-			count++
-		}
-	}
-	return count, nil
+	_, total, err := v.SearchWithTotal(query, opts)
+	return total, err
 }
 
 // Backlinks returns every Link pointing at the resolved target. The
@@ -410,6 +465,9 @@ func (v *VaultIndex) SearchTotal(query string, opts SearchOptions) (int, error) 
 // `notes_backlinks {"note": "carlos"}` works regardless of whether the
 // caller passed a title or a path.
 func (v *VaultIndex) Backlinks(target string, limit int) ([]Backlink, error) {
+	if v.okf != nil {
+		return v.okf.Backlinks(target, limit)
+	}
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	resolved, _ := v.resolveLink(target)
@@ -448,6 +506,9 @@ func (v *VaultIndex) Backlinks(target string, limit int) ([]Backlink, error) {
 // Tagged returns every note carrying tag (no leading `#`). Sorted by
 // modtime descending so the model sees freshest first.
 func (v *VaultIndex) Tagged(tag string, limit int) ([]*Note, error) {
+	if v.okf != nil {
+		return v.okf.Tagged(tag, limit)
+	}
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	t := strings.TrimPrefix(tag, "#")
@@ -471,6 +532,9 @@ func (v *VaultIndex) Tagged(tag string, limit int) ([]*Note, error) {
 // Recent returns the most-recently-modified notes. since=0 disables the
 // time cutoff; limit=0 defaults to 10. Sorted modtime descending.
 func (v *VaultIndex) Recent(limit int, since time.Duration) []*Note {
+	if v.okf != nil {
+		return v.okf.Recent(limit, since)
+	}
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	if limit <= 0 {
@@ -500,6 +564,9 @@ func (v *VaultIndex) Recent(limit int, since time.Duration) []*Note {
 // plus the list of unresolved outgoing wikilinks (so the model can
 // surface "ghost links" without following them).
 func (v *VaultIndex) Neighbors(name string) (out, in []*Note, unresolved []Link, err error) {
+	if v.okf != nil {
+		return v.okf.Neighbors(name)
+	}
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	resolved, _ := v.resolveLink(name)
@@ -540,6 +607,9 @@ func (v *VaultIndex) Neighbors(name string) (out, in []*Note, unresolved []Link,
 // Refresh re-walks the vault from scratch. Called when the cheap mtime
 // poll detects a change in directory structure (file added / removed).
 func (v *VaultIndex) Refresh() error {
+	if v.okf != nil {
+		return v.okf.Refresh()
+	}
 	return v.scan()
 }
 
@@ -550,6 +620,9 @@ func (v *VaultIndex) Refresh() error {
 //
 // Returns nil if nothing changed.
 func (v *VaultIndex) MaybeRefresh() error {
+	if v.okf != nil {
+		return v.okf.MaybeRefresh()
+	}
 	v.mu.RLock()
 	prev := make(map[string]struct {
 		mt time.Time

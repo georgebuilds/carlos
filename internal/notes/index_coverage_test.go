@@ -72,6 +72,9 @@ func TestScanSkipsNonMarkdown(t *testing.T) {
 // from another file. Defined here (test build only) so production stays
 // minimal.
 func (v *VaultIndex) Keys() []string {
+	if v.okf != nil {
+		return v.okf.Keys()
+	}
 	v.mu.RLock()
 	defer v.mu.RUnlock()
 	out := make([]string, 0, len(v.notes))

@@ -19,6 +19,8 @@ package notes
 import (
 	"errors"
 	"time"
+
+	"github.com/georgebuilds/knopher/mdscan"
 )
 
 // ErrNotFound is returned by VaultIndex.Get + the link resolver when a
@@ -83,6 +85,11 @@ type Note struct {
 	// bodySnippet uses it to translate body-relative offsets into the
 	// file-relative line numbers callers expect.
 	headerLines int
+	// rawBytes and mdScan are populated for OKF-backed notes so
+	// SectionBody can resolve GitHub slugs and disambiguated section
+	// paths via knopher/mdscan without re-reading disk.
+	rawBytes []byte
+	mdScan   *mdscan.Result
 }
 
 // Heading is one `#`-prefixed line in the source.

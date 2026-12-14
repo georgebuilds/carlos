@@ -1,6 +1,10 @@
 package notes
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/georgebuilds/knopher/mdscan"
+)
 
 // SectionBody returns the body content under the heading whose text
 // (case-insensitive) matches sectionName. The section runs from the
@@ -16,6 +20,20 @@ import "strings"
 func SectionBody(n *Note, sectionName string) string {
 	if n == nil || sectionName == "" {
 		return ""
+	}
+	if n.mdScan != nil && len(n.rawBytes) > 0 {
+		if h, _, err := mdscan.ResolveHeading(n.mdScan.Headings, sectionName); err == nil {
+			sec := mdscan.SectionBody(n.rawBytes, h)
+			// Strip the heading line itself so OKF and Obsidian modes return
+			// the same section body contract.
+			if idx := strings.IndexByte(sec, '\n'); idx >= 0 {
+				body := strings.TrimSpace(sec[idx+1:])
+				if body != "" {
+					return body
+				}
+			}
+			return strings.TrimSpace(sec)
+		}
 	}
 	target := strings.ToLower(strings.TrimSpace(sectionName))
 	bodyLines := strings.Split(n.body, "\n")
