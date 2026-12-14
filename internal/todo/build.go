@@ -31,6 +31,9 @@ type BuildOptions struct {
 	// Invalidator, when set, is wired into the Obsidian store so notes-cache
 	// entries are dropped after writes.
 	Invalidator Invalidator
+	// FrameDirs stores built-in local tasks under <root>/<frame>/<inbox>
+	// instead of using each frame's vault_subtree. Enabled on OKF setups.
+	FrameDirs bool
 	// Backends are the external backends to register alongside Obsidian.
 	Backends []BackendSpec
 }
@@ -41,7 +44,12 @@ type BuildOptions struct {
 // on-disk active frame).
 func BuildRouter(vaultPath string, frames frame.Config, active string, opts BuildOptions) (*Router, error) {
 	stores := map[string]Store{
-		"obsidian": NewObsidianStore(vaultPath, WithInbox(opts.Inbox), WithInvalidator(opts.Invalidator)),
+		"obsidian": NewObsidianStore(
+			vaultPath,
+			WithInbox(opts.Inbox),
+			WithInvalidator(opts.Invalidator),
+			WithFrameDirs(opts.FrameDirs),
+		),
 	}
 	for _, spec := range opts.Backends {
 		if spec.Name == "" || spec.Name == "obsidian" {

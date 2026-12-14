@@ -22,7 +22,7 @@ func NewNotesGetTool(env *notesEnv) *NotesGetTool { return &NotesGetTool{env: en
 func (*NotesGetTool) Name() string { return "notes_get" }
 
 func (*NotesGetTool) Description() string {
-	return "Fetch a note's structure from your configured Obsidian vault: frontmatter, outline, link counts, modtime. Optionally pull the full body or a single section. Resolves `note` via Obsidian's shortest-unique-path. Always operates on your default vault, use obsidian_get to query a different vault. Pass `frame:` to restrict resolution to that frame's vault_subtree; when omitted, defaults to the active frame's subtree."
+	return "Fetch a note's structure from your configured notes vault (OKF v0.3 or Obsidian): frontmatter, outline, link counts, modtime. Optionally pull the full body or a single section. Always operates on your default vault, use obsidian_get to query a different vault. Pass `frame:` to restrict resolution to that frame's vault_subtree; when omitted, defaults to the active frame's subtree."
 }
 
 func (*NotesGetTool) Schema() []byte {

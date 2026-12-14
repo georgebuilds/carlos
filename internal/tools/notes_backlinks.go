@@ -22,7 +22,7 @@ func NewNotesBacklinksTool(env *notesEnv) *NotesBacklinksTool {
 func (*NotesBacklinksTool) Name() string { return "notes_backlinks" }
 
 func (*NotesBacklinksTool) Description() string {
-	return "List every note in your configured Obsidian vault that wikilinks to the given target, with the line of context around each link. Replaces vault-wide grep for `[[target]]` style searches. Always operates on your default vault, use obsidian_backlinks to query a different vault. Pass `frame:` to restrict the target note to that frame's vault_subtree; when omitted, defaults to the active frame's subtree."
+	return "List every note in your configured notes vault that links to the given target, with the line of context around each link. Always operates on your default vault, use obsidian_backlinks to query a different vault. Pass `frame:` to restrict the target note to that frame's vault_subtree; when omitted, defaults to the active frame's subtree."
 }
 
 func (*NotesBacklinksTool) Schema() []byte {

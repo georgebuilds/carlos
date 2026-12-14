@@ -55,6 +55,10 @@ type ObsidianStore struct {
 	// inval is invoked with the vault path after each write so a shared
 	// notes.Cache re-parses. Nil is fine (writes still land on disk).
 	inval Invalidator
+	// byFrame routes each frame to <root>/<frame>/<inbox> (using Scope.Frame
+	// instead of Scope.VaultSubtree) and creates the root directory with 0700.
+	// Enabled for decoupled OKF local tasks under ~/.carlos/todos/.
+	byFrame bool
 	// newID mints block-ref slugs; injectable so tests get deterministic ids.
 	newID func() string
 }
@@ -81,6 +85,13 @@ func WithInbox(name string) ObsidianOption {
 // WithInvalidator wires a notes-cache invalidator called after each write.
 func WithInvalidator(inv Invalidator) ObsidianOption {
 	return func(s *ObsidianStore) { s.inval = inv }
+}
+
+// WithFrameDirs stores tasks per frame under <root>/<frame>/<inbox> rather
+// than under each frame's vault_subtree, and ensures <root> is mode 0700.
+// Used when local tasks are decoupled from an OKF v0.3 knowledge bundle.
+func WithFrameDirs(enabled bool) ObsidianOption {
+	return func(s *ObsidianStore) { s.byFrame = enabled }
 }
 
 // WithIDFunc overrides the block-ref id generator (tests inject a counter).
@@ -134,9 +145,19 @@ func (s *ObsidianStore) List(ctx context.Context, q Query) ([]Item, error) {
 	return out, nil
 }
 
+// scopeSubtree resolves the subdirectory under s.vault for sc. In decoupled
+// OKF mode (byFrame=true), tasks land under <root>/<frame>/todos.md so the
+// frame's vault_subtree does not leak into ~/.carlos/todos/.
+func (s *ObsidianStore) scopeSubtree(sc Scope) string {
+	if s.byFrame && strings.TrimSpace(sc.Frame) != "" {
+		return cleanSubtree(sc.Frame)
+	}
+	return cleanSubtree(sc.Subtree)
+}
+
 // listScope walks one subtree.
 func (s *ObsidianStore) listScope(sc Scope, filter Filter) ([]Item, error) {
-	subtree := cleanSubtree(sc.Subtree)
+	subtree := s.scopeSubtree(sc)
 	root := s.vault
 	if subtree != "" {
 		root = filepath.Join(s.vault, subtree)
@@ -197,7 +218,12 @@ func (s *ObsidianStore) Add(_ context.Context, sc Scope, draft Draft) (Item, err
 		return Item{}, fmt.Errorf("todo: empty task text")
 	}
 	defer lockVault(s.vault)()
-	subtree := cleanSubtree(sc.Subtree)
+	if s.byFrame {
+		if err := os.MkdirAll(s.vault, 0o700); err != nil {
+			return Item{}, fmt.Errorf("todo: mkdir %s: %w", s.vault, err)
+		}
+	}
+	subtree := s.scopeSubtree(sc)
 	rel := s.inbox
 	if subtree != "" {
 		rel = path.Join(subtree, s.inbox)
@@ -253,7 +279,7 @@ func (s *ObsidianStore) mutate(sc Scope, id string, fn func(line string) (string
 		return Item{}, fmt.Errorf("todo: empty id")
 	}
 	defer lockVault(s.vault)()
-	subtree := cleanSubtree(sc.Subtree)
+	subtree := s.scopeSubtree(sc)
 	root := s.vault
 	if subtree != "" {
 		root = filepath.Join(s.vault, subtree)

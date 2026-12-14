@@ -220,6 +220,42 @@ func inSubtree(relpath, subtree string) bool {
 	return strings.HasPrefix(relpath, subtree+"/")
 }
 
+// ResolveVaultFormat returns the effective vault format ("okf" or "obsidian")
+// for cfg, or "" when no vault path is configured and format is unset.
+func ResolveVaultFormat(cfg config.VaultConfig) string {
+	if strings.TrimSpace(cfg.Path) == "" {
+		return strings.TrimSpace(cfg.Format)
+	}
+	abs, err := notes.ResolveVaultPath(cfg.Path, "")
+	if err != nil {
+		return strings.TrimSpace(cfg.Format)
+	}
+	resolved, err := notes.ResolveVaultFormat(cfg.Format, abs)
+	if err != nil {
+		return strings.TrimSpace(cfg.Format)
+	}
+	return resolved
+}
+
+// bestFrameForPath returns the name of the most-specific frame target whose
+// Subtree contains relpath (longest Subtree wins; ties preserve config order).
+// This ensures a frame with an explicit subtree (e.g. "work") is not shadowed
+// by a whole-vault frame with an empty subtree ("").
+func bestFrameForPath(targets []frameTarget, relpath string) (string, bool) {
+	bestName := ""
+	bestLen := -1
+	for _, tg := range targets {
+		if !inSubtree(relpath, tg.Subtree) {
+			continue
+		}
+		if len(tg.Subtree) > bestLen {
+			bestLen = len(tg.Subtree)
+			bestName = tg.Name
+		}
+	}
+	return bestName, bestLen >= 0
+}
+
 // openVault resolves the effective vault path for a tool call + opens
 // it via the shared cache. The returned (path, *VaultIndex) pair
 // carries the canonicalised absolute path the tool puts in its
@@ -227,29 +263,28 @@ func inSubtree(relpath, subtree string) bool {
 // result came from.
 //
 // perCallVault is the optional `vault:` field from the tool input -
-// empty when omitted, in which case cfg.Vault.Path is used.
-//
-// Errors are returned typed (notes.ErrNoVaultConfigured, fs errors)
-// so callers can decide between the configured-vault envelope vs a
-// generic indexing failure. In practice every caller routes the error
-// to jsonErr so the model sees a clean envelope.
+// empty when omitted, in which case cfg.Vault.Path + cfg.Vault.Format
+// are used. Non-empty external paths (from obsidian_*) default to
+// Obsidian mode unless their root index.md declares okf_version.
 func (e *notesEnv) openVault(perCallVault string) (string, *notes.VaultIndex, error) {
 	abs, err := notes.ResolveVaultPath(e.cfg.Path, perCallVault)
 	if err != nil {
 		return "", nil, err
 	}
-	v, err := e.cache.Open(abs)
+	var v *notes.VaultIndex
+	if strings.TrimSpace(perCallVault) == "" {
+		v, err = e.cache.OpenWithFormat(abs, e.cfg.Format)
+	} else {
+		cfgAbs, cerr := notes.ResolveVaultPath(e.cfg.Path, "")
+		if cerr == nil && cfgAbs == abs {
+			v, err = e.cache.OpenWithFormat(abs, e.cfg.Format)
+		} else {
+			v, err = e.cache.OpenExternal(abs)
+		}
+	}
 	if err != nil {
 		return "", nil, err
 	}
-	// Cheap mtime poll on every call. For warm vaults this is a
-	// stat per .md file (microseconds on a 1000-note vault); for
-	// changed vaults it triggers a full re-walk. A real fsnotify
-	// watcher (slice 12-future) replaces this.
-	// Refresh failure shouldn't bring down the tool call - the last-good
-	// index is still valid - but it is logged rather than swallowed so an
-	// operator can see a wedged vault. The response envelope has no slot
-	// for warnings, so the log is the surface.
 	refreshOrLog(v)
 	return abs, v, nil
 }

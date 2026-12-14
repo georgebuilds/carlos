@@ -764,10 +764,15 @@ func (d *Daemon) resolveFrameForFire(s schedule.Schedule) (string, agent.FrameIn
 		}
 	}
 
-	frameInfo := agent.FrameInfo{Name: name}
+	frameInfo := agent.FrameInfo{
+		Name:        name,
+		VaultPath:   vaultCfg.Path,
+		VaultFormat: tools.ResolveVaultFormat(vaultCfg),
+	}
 	if f != nil {
 		frameInfo.Append = f.SystemPromptAppend
 		frameInfo.Mode = frame.EffectiveMode(*f)
+		frameInfo.VaultSubtree = f.VaultSubtree
 	}
 
 	// Per-fire registry. Empty baseDir matches the foreground daemon

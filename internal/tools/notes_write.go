@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/georgebuilds/carlos/internal/notes"
 )
@@ -35,7 +36,7 @@ func NewNotesWriteTool(env *notesEnv) *NotesWriteTool { return &NotesWriteTool{e
 func (*NotesWriteTool) Name() string { return "notes_write" }
 
 func (*NotesWriteTool) Description() string {
-	return "Atomically write a markdown note into the configured Obsidian vault, scoped to the active frame's vault_subtree. Relative paths join with the active subtree. Mode `create` (default) fails if the file exists; `overwrite` replaces. Cross-frame writes are rejected here; use the generic `write` tool with an absolute path for those (it will prompt you for confirmation). Use this for journaling, capturing decisions, and any note that belongs in the user's current frame."
+	return "Atomically write a markdown note into the configured notes vault (OKF v0.3 or legacy Obsidian), scoped to the active frame's vault_subtree. Relative paths join with the active subtree. Mode `create` (default) fails if the file exists; `overwrite` replaces. In OKF v0.3 mode, validates YAML 1.2 frontmatter, synthesizes minimal frontmatter on create if omitted, preserves extension/provenance keys on overwrite, enforces reserved index.md/log.md rules, and rejects [[wikilinks]]. Cross-frame writes are rejected here; use the generic `write` tool with an absolute path for those (it will prompt you for confirmation)."
 }
 
 func (*NotesWriteTool) Schema() []byte {
@@ -91,11 +92,14 @@ func (t *NotesWriteTool) Execute(_ context.Context, input []byte) ([]byte, error
 	if vaultPath == "" {
 		return nil, notes.ErrNoVaultConfigured
 	}
-	absVault, err := filepath.Abs(vaultPath)
+	absVault, err := notes.ResolveVaultPath(vaultPath, "")
 	if err != nil {
 		return nil, fmt.Errorf("notes_write: vault path: %w", err)
 	}
-	absVault = filepath.Clean(absVault)
+	vaultFormat, err := notes.ResolveVaultFormat(t.env.cfg.Format, absVault)
+	if err != nil {
+		return nil, fmt.Errorf("notes_write: vault format: %w", err)
+	}
 
 	// Resolve the frame subtree. Empty when no frames are wired
 	// (legacy single shelf mode) so writes land at vault root.
@@ -120,7 +124,17 @@ func (t *NotesWriteTool) Execute(_ context.Context, input []byte) ([]byte, error
 		}
 	}
 
-	if err := writeNotesFileAtomic(target, in.Content); err != nil {
+	contentToWrite := in.Content
+	if vaultFormat == notes.FormatOKF {
+		rel := relativeToVault(absVault, target)
+		prepared, perr := prepareOKFWrite(rel, target, in.Content, in.Mode, time.Now().UTC())
+		if perr != nil {
+			return nil, perr
+		}
+		contentToWrite = prepared
+	}
+
+	if err := writeNotesFileAtomic(target, contentToWrite); err != nil {
 		return nil, err
 	}
 	t.env.cache.ResetPath(absVault)
@@ -129,7 +143,7 @@ func (t *NotesWriteTool) Execute(_ context.Context, input []byte) ([]byte, error
 		Path:  relativeToVault(absVault, target),
 		Vault: absVault,
 		Frame: frameName,
-		Bytes: len(in.Content),
+		Bytes: len(contentToWrite),
 		Mode:  in.Mode,
 	}
 	return json.Marshal(resp)

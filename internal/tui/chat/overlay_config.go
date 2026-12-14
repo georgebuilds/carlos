@@ -133,7 +133,7 @@ func (m *Model) buildConfigRows() []cfgRow {
 		{kind: cfgText, id: "accent", label: "accent", value: orDefault(c.Theme.Accent, ""), hint: "hex or palette name; applies on next start"},
 
 		{kind: cfgHeader, label: "Vault"},
-		{kind: cfgText, id: "vault", label: "path", value: c.Vault.Path, hint: "Obsidian vault root; applies on next start"},
+		{kind: cfgText, id: "vault", label: "path", value: c.Vault.Path, hint: "Notes vault root (OKF v0.3 or Obsidian); applies on next start"},
 	}
 	rows = append(rows, m.buildProviderRows()...)
 	return rows

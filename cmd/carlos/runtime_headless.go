@@ -329,6 +329,7 @@ func runHeadless(prompt string, opts pleaseOptions) error {
 				Append:       f.SystemPromptAppend,
 				Mode:         frame.EffectiveMode(*f),
 				VaultPath:    cfg.Vault.Path,
+				VaultFormat:  tools.ResolveVaultFormat(cfg.Vault),
 				VaultSubtree: f.VaultSubtree,
 				CwdHints:     f.CwdHints,
 				Capabilities: extractCapabilityBackends(*f),

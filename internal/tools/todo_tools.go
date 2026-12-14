@@ -37,18 +37,58 @@ func newTodoEnv(vaultCfg config.VaultConfig, todosCfg config.TodosConfig, frames
 
 // BuildTodoRouter assembles a todo.Router from config. It is the single bridge
 // from carlos config to the todo package, shared by the tool layer and the
-// daemon's reminder scanner. cache (the shared notes cache) is wired as the
-// write-invalidator so notes_search reflects todo edits immediately; pass nil
-// to skip invalidation. External backend credentials are read from the
-// environment variable each backend names (never from YAML).
+// daemon's reminder scanner.
 //
-// Returns (nil, nil) when no vault is configured AND no external backends are
-// declared, so callers can distinguish "todos unavailable" from a build error.
+// Local task storage root resolution:
+//   - Explicit todos.path wins (writes per frame under <todos.path>/<frame>/todos.md).
+//   - Otherwise, when the effective vault format is "okf", built-in local tasks
+//     are isolated under ~/.carlos/todos/<frame>/todos.md outside the OKF bundle
+//     and cache invalidation is skipped.
+//   - When the effective vault format is "obsidian", tasks live inside vault.path
+//     scoped by each frame's vault_subtree and invalidate the shared notes.Cache.
+//
+// Returns (nil, nil) when no vault is configured, no todos.path is set, AND no
+// external backends are declared, so callers can distinguish "todos unavailable"
+// from a build error.
 func BuildTodoRouter(vaultCfg config.VaultConfig, todosCfg config.TodosConfig, frames frame.Config, active string, cache *notes.Cache) (*todo.Router, error) {
-	resolved, err := notes.ResolveVaultPath(vaultCfg.Path, "")
-	if err != nil {
-		return nil, nil
+	var (
+		localRoot string
+		frameDirs bool
+		inval     todo.Invalidator
+	)
+
+	if strings.TrimSpace(todosCfg.Path) != "" {
+		p, err := notes.ResolveVaultPath(todosCfg.Path, "")
+		if err != nil {
+			return nil, err
+		}
+		localRoot = p
+		frameDirs = true
+	} else {
+		resolvedVault, err := notes.ResolveVaultPath(vaultCfg.Path, "")
+		if err != nil {
+			if len(todosCfg.Backends) == 0 {
+				return nil, nil
+			}
+			localRoot = config.DefaultTodosDir()
+			frameDirs = true
+		} else {
+			format, ferr := notes.ResolveVaultFormat(vaultCfg.Format, resolvedVault)
+			if ferr != nil {
+				return nil, ferr
+			}
+			if format == notes.FormatOKF {
+				localRoot = config.DefaultTodosDir()
+				frameDirs = true
+			} else {
+				localRoot = resolvedVault
+				if cache != nil {
+					inval = cache
+				}
+			}
+		}
 	}
+
 	specs := make([]todo.BackendSpec, 0, len(todosCfg.Backends))
 	for name, b := range todosCfg.Backends {
 		authValue := ""
@@ -63,14 +103,11 @@ func BuildTodoRouter(vaultCfg config.VaultConfig, todosCfg config.TodosConfig, f
 			AuthValue:  authValue,
 		})
 	}
-	var inval todo.Invalidator
-	if cache != nil {
-		inval = cache
-	}
-	return todo.BuildRouter(resolved, frames, active, todo.BuildOptions{
+	return todo.BuildRouter(localRoot, frames, active, todo.BuildOptions{
 		DefaultBackend: todosCfg.DefaultBackend,
 		Inbox:          todosCfg.Inbox,
 		Invalidator:    inval,
+		FrameDirs:      frameDirs,
 		Backends:       specs,
 	})
 }

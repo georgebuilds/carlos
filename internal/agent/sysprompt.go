@@ -39,7 +39,7 @@ carlos is a coding agent. For tasks that produce or modify code, default to read
 
 You have these tool families:
 
-- notes_* (8 tools): query and WRITE the user's CONFIGURED Obsidian vault. Schema does not accept a vault argument; you cannot redirect these tools. Auto-approved without prompting. The write verb (notes_write) is constrained to the active frame's vault_subtree - for any note that belongs in the user's current frame, prefer notes_write over the generic write tool so the user doesn't have to approve each save.
+- notes_* (8 tools): query and WRITE the user's CONFIGURED notes vault (OKF v0.3 by default, or legacy Obsidian). Schema does not accept a vault argument; you cannot redirect these tools. Auto-approved without prompting. The write verb (notes_write) is constrained to the active frame's vault_subtree - for any note that belongs in the user's current frame, prefer notes_write over the generic write tool so the user doesn't have to approve each save.
 - obsidian_* (7 tools): same READ operations against an ARBITRARY vault path the user has to approve per call. Use only when the user asks about a vault other than the configured one.
 - read, grep, glob, ls: read-only filesystem. Sandboxed by carlos's base directory.
 - write, edit: file mutation. Prompts the user.
@@ -96,10 +96,13 @@ type FrameInfo struct {
 	// "tight", or "orchestrator". Surfaced in the Frame block so the
 	// model knows whether to delegate aggressively or stay single-track.
 	Mode string
-	// VaultPath is the absolute path to the configured Obsidian vault.
+	// VaultPath is the absolute path to the configured notes vault.
 	// Surfaced so notes_write + the model's mental model of "where do
 	// notes go for this user" both reference the same location.
 	VaultPath string
+	// VaultFormat is the resolved format of VaultPath ("okf" or "obsidian").
+	// Surfaced so the model writes conformant frontmatter and link syntax.
+	VaultFormat string
 	// VaultSubtree is the active frame's slice of the vault, relative
 	// to VaultPath. Empty means the whole vault.
 	VaultSubtree string
@@ -165,8 +168,17 @@ func SystemPromptWithFrame(userName, cwd, projectCtx string, fi FrameInfo) strin
 		var where strings.Builder
 		if vp := strings.TrimSpace(fi.VaultPath); vp != "" {
 			fmt.Fprintf(&where, "\n- Vault: %s", vp)
+			if vf := strings.TrimSpace(fi.VaultFormat); vf != "" {
+				fmt.Fprintf(&where, " (format: %s)", vf)
+			}
 			if sub := strings.TrimSpace(fi.VaultSubtree); sub != "" {
 				fmt.Fprintf(&where, " (this frame's subtree: %s)", sub)
+			}
+			switch strings.TrimSpace(fi.VaultFormat) {
+			case "okf":
+				where.WriteString("\n- Notes format (OKF v0.3): write concepts with YAML 1.2 frontmatter (including a string `type`), use standard relative CommonMark links (`[Label](./target.md)`), never `[[wikilinks]]`, keep `log.md` and subdirectory `index.md` frontmatter-free, and manage tasks via `todo_*`.")
+			case "obsidian":
+				where.WriteString("\n- Notes format (legacy Obsidian): `[[wikilinks]]` and vault checkbox tasks are supported.")
 			}
 		}
 		if len(fi.CwdHints) > 0 {

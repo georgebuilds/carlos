@@ -25,7 +25,7 @@ func NewNotesTaggedTool(env *notesEnv) *NotesTaggedTool {
 func (*NotesTaggedTool) Name() string { return "notes_tagged" }
 
 func (*NotesTaggedTool) Description() string {
-	return "List every note in your configured Obsidian vault carrying the given tag, with title + a one-line description. Sorted newest first. Use obsidian_tagged to query a different vault. When frames are configured, an omitted `frame:` fans out across every frame's vault_subtree and labels each hit with its source frame; pass `frame:` to restrict to that one frame's subtree."
+	return "List every note in your configured notes vault carrying the given tag, with title + a one-line description. Sorted newest first. Use obsidian_tagged to query a different vault. When frames are configured, an omitted `frame:` fans out across every frame's vault_subtree and labels each hit with its source frame; pass `frame:` to restrict to that one frame's subtree."
 }
 
 func (*NotesTaggedTool) Schema() []byte {
@@ -98,23 +98,22 @@ func (t *NotesTaggedTool) Execute(_ context.Context, input []byte) ([]byte, erro
 
 	seen := map[string]bool{}
 	combined := make([]taggedEntry, 0, len(hits))
-	for _, tg := range targets {
-		for _, n := range hits {
-			if !inSubtree(n.Path, tg.Subtree) {
-				continue
-			}
-			if seen[n.Path] {
-				continue
-			}
-			seen[n.Path] = true
-			combined = append(combined, taggedEntry{
-				Frame:       tg.Name,
-				Path:        n.Path,
-				Title:       n.Title,
-				Description: notes.Description(n),
-				Modified:    n.ModTime.UTC().Format("2006-01-02T15:04:05Z"),
-			})
+	for _, n := range hits {
+		if seen[n.Path] {
+			continue
 		}
+		frameName, matched := bestFrameForPath(targets, n.Path)
+		if !matched {
+			continue
+		}
+		seen[n.Path] = true
+		combined = append(combined, taggedEntry{
+			Frame:       frameName,
+			Path:        n.Path,
+			Title:       n.Title,
+			Description: notes.Description(n),
+			Modified:    n.ModTime.UTC().Format("2006-01-02T15:04:05Z"),
+		})
 	}
 
 	// Re-sort merged set by modtime desc so the "newest first"
