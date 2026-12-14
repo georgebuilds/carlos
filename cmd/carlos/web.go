@@ -50,6 +50,8 @@ func runWeb(args []string, cfg *config.Config) error {
 		}
 	}
 
+	warnLegacyObsidianVault(cfg)
+
 	home, err := os.UserHomeDir()
 	if err != nil {
 		return fmt.Errorf("resolve home: %w", err)

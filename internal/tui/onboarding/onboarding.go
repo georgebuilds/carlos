@@ -291,17 +291,19 @@ func NewWithOptions(opts Options) *Flow {
 	}
 	daemonChild := newDaemonModel()
 	gatewayChild := newGatewayModel()
-	// --only daemon / --only gateway re-enter a screen the user has
-	// likely already filled in. Preload the daemon toggle so `enter`
-	// keeps the current state; auto-Prime the gateway so the user
-	// skips the redundant "set up later" gate that only makes sense
-	// during the initial onboarding walk.
+	vaultChild := newVaultModel()
+	// --only daemon / --only gateway / --only vault re-enter a screen the user
+	// has likely already filled in.
 	if opts.Only && opts.ExistingConfig != nil {
 		switch starting {
 		case ScreenDaemon:
 			daemonChild = newDaemonModelWithInitial(opts.ExistingConfig.Daemon.Enabled)
 		case ScreenGateway:
 			gatewayChild = NewGatewayStandalone()
+		case ScreenVault:
+			if strings.TrimSpace(opts.ExistingConfig.Vault.Path) != "" {
+				vaultChild = newVaultModelWithInitial(opts.ExistingConfig.Vault.Path)
+			}
 		}
 	}
 	f := &Flow{
@@ -313,7 +315,7 @@ func NewWithOptions(opts Options) *Flow {
 		provider:  newProviderModel(),
 		model:     newModelModel(),
 		skills:    newSkillsModel(),
-		vault:     newVaultModel(),
+		vault:     vaultChild,
 		daemon:    daemonChild,
 		gateway:   gatewayChild,
 		mcpImport: newMCPImportModel(),
@@ -385,6 +387,12 @@ func ensurePersonalFrame(cfg *config.Config) {
 		}
 	}
 	cfg.Frames = frame.MigrateFromLegacy(cfg.Frames, cfg.DefaultProvider, model)
+	// Fresh OKF v0.3 onboarding seeds the personal frame's vault_subtree to
+	// "personal" so root index.md and log.md stay protected at the bundle root
+	// and future frames (e.g. work/) sit cleanly beside personal/.
+	if cfg.Vault.Format == config.VaultFormatOKF && len(cfg.Frames.List) == 1 && cfg.Frames.List[0].Name == frame.DefaultPersonalName && cfg.Frames.List[0].VaultSubtree == "" {
+		cfg.Frames.List[0].VaultSubtree = frame.DefaultPersonalName
+	}
 }
 
 // --- tea.Model -------------------------------------------------------------
@@ -780,6 +788,9 @@ func (f *Flow) applyChildPayload(p any) {
 		f.cfg.Skills.Convention = v.convention
 	case vaultResult:
 		f.cfg.Vault.Path = v.path
+		if v.format != "" {
+			f.cfg.Vault.Format = v.format
+		}
 	case gatewayResult:
 		f.cfg.Gateway.Enabled = v.enabled
 		if v.ntfy.Enabled {

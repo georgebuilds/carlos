@@ -63,6 +63,7 @@ func runHeadless(prompt string, opts pleaseOptions) error {
 	// prompt with these colors.
 	applyTheme(cfg)
 	warnGatewayOrphaned(cfg)
+	warnLegacyObsidianVault(cfg)
 
 	d, err := buildDispatchForFrame(cfg, opts, activeFrameForDispatch(cfg, opts.frame))
 	if err != nil {

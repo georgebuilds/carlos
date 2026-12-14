@@ -141,6 +141,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 	// the timeout is the same 2s ceiling.
 	defer checkBrewAtExit(panel)
 	queueGatewayOrphaned(cfg, panel)
+	queueLegacyObsidianVault(cfg, panel)
 	home, _ := os.UserHomeDir()
 	queueFrameMigration(home, panel)
 	dbPath := filepath.Join(home, ".carlos", "state.db")
