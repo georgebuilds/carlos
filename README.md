@@ -33,7 +33,7 @@ Onboarding takes ~30 seconds:
 2. A provider (Anthropic, OpenAI, OpenRouter, Ollama, or Gemini) and an API key
 3. A model from a curated dropdown (OpenRouter shows live pricing)
 4. Whether to enable the background daemon (scheduled runs, gateway delivery)
-5. Optional Obsidian vault path
+5. Notes directory (defaults to an OKF v0.3 bundle at `~/.carlos/notes`; existing Obsidian vaults auto-detect non-destructively)
 
 <p align="center">
   <img src="docs/branding/screenshots/onboarding-name.png" alt="carlos onboarding step 1: 'What should I call you?' with 'Boss' typed in" width="640">
@@ -78,6 +78,8 @@ The recording is scripted in [`demos/usershell-jobs.tape`](demos/usershell-jobs.
 carlos please "<prompt>"         # one-shot, no TUI
 carlos research "<question>"     # multi-phase deep research
 carlos memory search <query>     # FTS5 over conversation summaries
+carlos notes validate            # validate OKF v0.3 notes bundle in-process
+carlos notes migrate --dry-run   # preview migrating a legacy Obsidian vault to OKF v0.3
 carlos schedule list|add|rm      # cron + natural language
 carlos gateway add               # wizard to configure ntfy / Telegram / Signal
 carlos gateway test <channel>    # verify ntfy / Telegram wiring
@@ -100,7 +102,7 @@ All accept `-f <frame>` (or `--frame`) to scope to a specific frame. `carlos ple
 
 ### Prerequisites
 
-- Go toolchain version pinned by `go.mod` (currently `1.26.3`).
+- Go toolchain version pinned by `go.mod` (currently `1.27.4`).
 - `git` on `$PATH` (the sub-agent sandbox uses `git worktree`).
 - No CGO, no system libraries.
 
@@ -151,7 +153,7 @@ internal/
   mcp/              Model Context Protocol client + tool adapter
   memory/           SQLite FTS5 + summarizer
   miniyaml/         hand-rolled YAML for frontmatter
-  notes/            Obsidian vault index + cache (Goldmark + miniyaml)
+  notes/            OKF v0.3 (via knopher) + legacy Obsidian vault index, cache, and migrator
   projectctx/       per-project context loader (walks AGENTS.md / CLAUDE.md)
   providers/        anthropic, openai, openrouter, ollama, gemini
   research/         decompose → search → fetch → read → synthesize → verify

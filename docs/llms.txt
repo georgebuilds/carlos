@@ -23,8 +23,8 @@ Sessions run inside a frame (personal + N user-defined: work, research, side pro
 - Shell: `bash`. Non-PTY by default.
 - Git read-only: `git_status`, `git_diff`, `git_log`, `git_blame`, `git_show`.
 - Web: `web_fetch` (HTML to text, configurable UA and robots policy), `web_search` (Brave, SearXNG, or DuckDuckGo HTML fallback), `http_request` (method-parametric for REST, GraphQL, webhooks), `code_search` (concurrent fan-out to Codewiki + Context7 + DeepWiki; defaults to carlos's own repo for self-reference).
-- Introspection: `carlos_about` returns carlos's own state: vault path, active frame, all configured frames, capabilities, providers, user name. Auto-approved; never leaks API keys.
-- Notes, pinned to the configured Obsidian vault: `notes_get`, `notes_search`, `notes_backlinks`, `notes_tagged`, `notes_neighbors`, `notes_recent`, `notes_resolve`, `notes_write`. Schema does not accept `vault:`. Auto-approved by layer 1 of the permission model. `notes_write` is scoped to the active frame's `vault_subtree`; cross-vault or cross-subtree writes are rejected and have to go through the generic `write` tool.
+- Introspection: `carlos_about` returns carlos's own state: vault path and format (`okf` or `obsidian`), active frame, all configured frames, capabilities, providers, user name. Auto-approved; never leaks API keys.
+- Notes, pinned to the configured notes vault (OKF v0.3 by default via `knopher`, or legacy Obsidian): `notes_get`, `notes_search`, `notes_backlinks`, `notes_tagged`, `notes_neighbors`, `notes_recent`, `notes_resolve`, `notes_write`. Schema does not accept `vault:`. Auto-approved by layer 1 of the permission model. `notes_write` is scoped to the active frame's `vault_subtree`; in OKF v0.3 mode it validates YAML 1.2 frontmatter, preserves provenance/extension keys on overwrite, enforces reserved `index.md`/`log.md` rules, and rejects `[[wikilinks]]`. Cross-vault or cross-subtree writes are rejected and have to go through the generic `write` tool.
 - Notes, arbitrary vault: `obsidian_get`, `obsidian_search`, `obsidian_backlinks`, `obsidian_tagged`, `obsidian_neighbors`, `obsidian_recent`, `obsidian_resolve`. Schema requires `vault:`. Always prompts.
 
 ## Permission model
@@ -43,7 +43,7 @@ Identity hardening: provider clients run every EventError through `providers.Scr
 
 ## Slash commands
 
-Owned by `internal/tui/slash`. Typing `/` opens an inline autocomplete: ghost text on the input row for the best match plus a hint band with chip palette, description, and keybinds. Mirrored from Claude Code: `/clear`, `/help`, `/exit` (alias `/quit`, `/q`), `/compact`, `/model`, `/review`. Carlos-specific: `/insights`, `/skills`, `/memory`, `/schedule`, `/daemon`, `/agents`, `/research`, `/resume`, `/shell`, `/jobs`, `/fg`, `/bg`, `/trust`, `/untrust`, `/trusts`, `/permissions`, `/frame`, `/mode`, `/capabilities`, `/whoami`, `/mcp`. CLI verbs adjacent: `carlos gateway test <channel>`, `carlos gateway add`, `carlos onboard --only <screen>`, `carlos memory search -f <frame> <query>`.
+Owned by `internal/tui/slash`. Typing `/` opens an inline autocomplete: ghost text on the input row for the best match plus a hint band with chip palette, description, and keybinds. Mirrored from Claude Code: `/clear`, `/help`, `/exit` (alias `/quit`, `/q`), `/compact`, `/model`, `/review`. Carlos-specific: `/insights`, `/skills`, `/memory`, `/schedule`, `/daemon`, `/agents`, `/research`, `/resume`, `/shell`, `/jobs`, `/fg`, `/bg`, `/trust`, `/untrust`, `/trusts`, `/permissions`, `/frame`, `/mode`, `/capabilities`, `/whoami`, `/mcp`. CLI verbs adjacent: `carlos gateway test <channel>`, `carlos gateway add`, `carlos onboard --only <screen>`, `carlos memory search -f <frame> <query>`, `carlos notes validate`, `carlos notes migrate [--dry-run|--switch|--rollback]`.
 
 ## Subsystems
 
@@ -52,7 +52,7 @@ Owned by `internal/tui/slash`. Typing `/` opens an inline autocomplete: ghost te
 - [internal/tools](https://github.com/georgebuilds/carlos/tree/main/internal/tools): every registered tool (`NewDefaultRegistryWithBaseDirAndFrames` is the canonical constructor)
 - [internal/mcp](https://github.com/georgebuilds/carlos/tree/main/internal/mcp): Model Context Protocol client; stdio servers register their tools under `<server>__<tool>` and inherit the standard approval path
 - [internal/providers](https://github.com/georgebuilds/carlos/tree/main/internal/providers): anthropic, openai, openrouter, ollama, gemini, oacompat
-- [internal/notes](https://github.com/georgebuilds/carlos/tree/main/internal/notes): Obsidian vault index and cache (Goldmark plus miniyaml)
+- [internal/notes](https://github.com/georgebuilds/carlos/tree/main/internal/notes): OKF v0.3 (in-process `github.com/georgebuilds/knopher`) and legacy Obsidian vault index, cache, and 4-stage migrator
 - [internal/workspace](https://github.com/georgebuilds/carlos/tree/main/internal/workspace): trusted-workspaces store and read-only bash classifier
 - [internal/research](https://github.com/georgebuilds/carlos/tree/main/internal/research): decompose, search, fetch, read, synthesize, verify
 - [internal/skills](https://github.com/georgebuilds/carlos/tree/main/internal/skills): skill format, inducer, judge, replay-eval, bundle-directory loader, frame filter
@@ -74,6 +74,9 @@ The `Capabilities()` accessor exposes per-provider feature flags: `ParallelToolU
 - `state.db`: SQLite event log plus memory FTS5 (`summaries.frame` column for per-frame scoping)
 - `trusted-workspaces.json`: Phase T-2 trust store, 0600 with atomic writes
 - `shell-history`: Phase U history file (shared across frames)
+- `notes/`: default OKF v0.3 knowledge bundle (`index.md`, `log.md`, `personal/index.md`)
+- `todos/<frame>/todos.md`: decoupled built-in local tasks on OKF setups
+- `migrations/<id>.json`: non-destructive Obsidian-to-OKF migration manifests (0600)
 - `frames/<name>/research/<slug>-<unix-ts>.md`: research reports
 - `frames/<name>/usershell/<job-id>.log`: per-job shell output
 - `frames/<name>/worktrees/<id>/`: sub-agent worktrees
