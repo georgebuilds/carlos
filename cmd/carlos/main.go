@@ -238,6 +238,13 @@ func main() {
 				exit(err)
 			}
 			return
+		case "notes":
+			// `carlos notes validate|migrate` - in-process OKF v0.3
+			// validation and non-destructive Obsidian migration CLI.
+			if err := runNotes(args[1:]); err != nil {
+				exit(err)
+			}
+			return
 		case "sessions":
 			// `carlos sessions list|rm <id>` - user-initiated chat
 			// session management. `rm` hard-deletes a thread and its
@@ -1345,6 +1352,9 @@ Usage:
   carlos mcp add <name> <command> [args]   add a stdio MCP server (-e KEY=VAL pins env)
   carlos mcp add -t http <name> <url>      add a remote MCP server (-t sse for SSE; Claude Code grammar)
   carlos mcp remove <name>                 remove an MCP server by name
+  carlos notes validate                    validate the configured OKF v0.3 notes bundle
+  carlos notes migrate [--dry-run|--switch|--rollback]
+                                           migrate a legacy Obsidian vault to OKF v0.3
   carlos web [--port N]                    serve the localhost web console (default port 7777)
   carlos chat                              [dev-aid, Slice 1e] chat TUI against a temp log
   carlos manage                            [dev-aid, Slice 4]  manage TUI with seeded sample roster
