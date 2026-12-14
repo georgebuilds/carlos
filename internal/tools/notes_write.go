@@ -8,10 +8,23 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/georgebuilds/carlos/internal/notes"
 )
+
+// notesWriteMu serialises read-modify-write mutations per canonical target
+// path so concurrent create/overwrite calls never race on Stat, frontmatter
+// read/merge, or atomic rename.
+var notesWriteMu sync.Map // target path -> *sync.Mutex
+
+func lockNotesTarget(target string) func() {
+	m, _ := notesWriteMu.LoadOrStore(target, &sync.Mutex{})
+	mu := m.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
+}
 
 // NotesWriteTool registers as `notes_write`. Writes a markdown file
 // into the configured vault, scoped to the active frame's
@@ -117,6 +130,8 @@ func (t *NotesWriteTool) Execute(_ context.Context, input []byte) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
+
+	defer lockNotesTarget(target)()
 
 	if in.Mode == "create" {
 		if _, err := os.Stat(target); err == nil {
@@ -273,27 +288,33 @@ func relativeToVault(vault, target string) string {
 	return filepath.ToSlash(rel)
 }
 
-// writeNotesFileAtomic mirrors the recipe used by internal/config/config.go
-// (temp + fsync + rename) so a ctrl-c mid-write never leaves a half-
-// written note. File mode is 0644 to match the rest of the vault.
+// writeNotesFileAtomic writes content via a unique temp file + chmod + fsync +
+// atomic rename so concurrent writers never collide and a ctrl-c mid-write
+// never leaves a half-written note. File mode is 0644 to match the vault.
 func writeNotesFileAtomic(target, content string) error {
 	dir := filepath.Dir(target)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("notes_write: mkdir %s: %w", dir, err)
 	}
-	tmp := target + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	f, err := os.CreateTemp(dir, "."+filepath.Base(target)+".tmp-*")
 	if err != nil {
-		return fmt.Errorf("notes_write: open tmp: %w", err)
+		return fmt.Errorf("notes_write: create tmp: %w", err)
 	}
-	if _, err := f.Write([]byte(content)); err != nil {
+	tmp := f.Name()
+	cleanup := func() {
 		_ = f.Close()
 		_ = os.Remove(tmp)
+	}
+	if err := f.Chmod(0o644); err != nil {
+		cleanup()
+		return fmt.Errorf("notes_write: chmod tmp: %w", err)
+	}
+	if _, err := f.Write([]byte(content)); err != nil {
+		cleanup()
 		return fmt.Errorf("notes_write: write tmp: %w", err)
 	}
 	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
+		cleanup()
 		return fmt.Errorf("notes_write: fsync: %w", err)
 	}
 	if err := f.Close(); err != nil {

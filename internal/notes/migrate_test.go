@@ -242,3 +242,131 @@ func TestRunMigration_BlockersAndGuards(t *testing.T) {
 		}
 	})
 }
+
+func TestRunMigration_WikilinkToSkippedTodosEmitsWarningAndPlainText(t *testing.T) {
+	src := t.TempDir()
+	dst := filepath.Join(t.TempDir(), "okf-out")
+
+	writeTestFile(t, src, "personal/todos.md", "- [ ] buy milk ^todo-aa1111\n")
+	writeTestFile(t, src, "personal/plan.md", "# Plan\n\nCheck [[todos]] and [[personal/todos|my task list]] daily.\n")
+
+	m, _, err := RunMigration(context.Background(), MigrateOptions{
+		SourceDir: src,
+		TargetDir: dst,
+	})
+	if err != nil {
+		t.Fatalf("RunMigration: %v", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dst, "personal", "plan.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "todos.md") || strings.Contains(string(raw), "[[") {
+		t.Errorf("expected skipped todos wikilinks converted to plain text without dangling links:\n%s", raw)
+	}
+	if !strings.Contains(string(raw), "Check todos and my task list daily.") {
+		t.Errorf("unexpected rewritten body:\n%s", raw)
+	}
+	foundWarn := false
+	for _, w := range m.Warnings {
+		if w.Code == "migrate/skipped-todo-wikilink" {
+			foundWarn = true
+		}
+	}
+	if !foundWarn {
+		t.Errorf("expected migrate/skipped-todo-wikilink warning, got %+v", m.Warnings)
+	}
+
+	// Verify strict okf.Load reports zero unresolved links.
+	b, err := okf.Load(dst, okf.LoadOptions{Policy: okf.Policy{FailOnUnresolved: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if b.HasErrors() {
+		t.Errorf("exported bundle should pass FailOnUnresolved, got %+v", b.Diagnostics)
+	}
+}
+
+func TestRunMigration_ExportTodosSafetyDedupeAndFrameNormalization(t *testing.T) {
+	t.Run("non-ErrNotExist read error aborts before publishing target", func(t *testing.T) {
+		src := t.TempDir()
+		dst := filepath.Join(t.TempDir(), "okf-out")
+		todosDir := t.TempDir()
+
+		writeTestFile(t, src, "personal/todos.md", "- [ ] task one ^todo-111111\n")
+		writeTestFile(t, src, "personal/note.md", "# Note\n")
+
+		// Make <todosDir>/personal/todos.md a DIRECTORY so os.ReadFile returns EISDIR.
+		if err := os.MkdirAll(filepath.Join(todosDir, "personal", "todos.md"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+
+		_, _, err := RunMigration(context.Background(), MigrateOptions{
+			SourceDir:   src,
+			TargetDir:   dst,
+			TodosDir:    todosDir,
+			ExportTodos: true,
+		})
+		if err == nil {
+			t.Fatal("expected non-ErrNotExist read error to fail migration")
+		}
+		if _, serr := os.Stat(dst); !os.IsNotExist(serr) {
+			t.Errorf("failed pre-publish todo read must not publish %s", dst)
+		}
+	})
+
+	t.Run("deduplicates ^todo-* IDs and normalizes invalid folder names to defaultFrame", func(t *testing.T) {
+		src := t.TempDir()
+		dst := filepath.Join(t.TempDir(), "okf-out")
+		todosDir := t.TempDir()
+		manifestDir := filepath.Join(t.TempDir(), "migrations")
+
+		// Pre-populate existing todo with ^todo-dup1.
+		writeTestFile(t, todosDir, "personal/todos.md", "- [ ] existing task ^todo-dup1\n")
+
+		// Source vault has duplicate ^todo-dup1, uppercase "Work" folder, and
+		// invalid frame folder name "2026 Plans".
+		writeTestFile(t, src, "personal/todos.md", "- [ ] existing task ^todo-dup1\n- [ ] fresh personal ^todo-new1\n")
+		writeTestFile(t, src, "Work/todos.md", "- [ ] work task ^todo-wrk1\n")
+		writeTestFile(t, src, "2026 Plans/todos.md", "- [ ] fallback task ^todo-fbk1\n")
+		writeTestFile(t, src, "personal/note.md", "# Note\n")
+
+		m, mPath, err := RunMigration(context.Background(), MigrateOptions{
+			SourceDir:    src,
+			TargetDir:    dst,
+			TodosDir:     todosDir,
+			ManifestDir:  manifestDir,
+			ExportTodos:  true,
+			DefaultFrame: "personal",
+		})
+		if err != nil {
+			t.Fatalf("RunMigration: %v", err)
+		}
+		if mPath == "" || m.TodosExported != 3 {
+			t.Fatalf("expected 3 new deduplicated todos exported + manifest saved, got exported=%d path=%q", m.TodosExported, mPath)
+		}
+
+		pBytes, err := os.ReadFile(filepath.Join(todosDir, "personal", "todos.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Count(string(pBytes), "^todo-dup1") != 1 {
+			t.Errorf("expected ^todo-dup1 deduplicated to 1 occurrence:\n%s", pBytes)
+		}
+		if !strings.Contains(string(pBytes), "^todo-new1") || !strings.Contains(string(pBytes), "^todo-fbk1") {
+			t.Errorf("expected personal + fallback tasks in personal/todos.md:\n%s", pBytes)
+		}
+
+		wBytes, err := os.ReadFile(filepath.Join(todosDir, "work", "todos.md"))
+		if err != nil {
+			t.Fatalf("expected uppercase Work normalized to work/todos.md: %v", err)
+		}
+		if !strings.Contains(string(wBytes), "^todo-wrk1") {
+			t.Errorf("missing work task:\n%s", wBytes)
+		}
+		if _, err := os.Stat(filepath.Join(todosDir, "2026 Plans")); !os.IsNotExist(err) {
+			t.Errorf("invalid frame folder '2026 Plans' must not be created under todosDir")
+		}
+	})
+}

@@ -167,7 +167,7 @@ func mergeConceptOverwrite(rel string, existingRaw, incomingRaw []byte, ts strin
 			return prepareNewConcept(rel, incomingRaw, ts)
 		}
 		headerOnly := append([]byte(nil), existingRaw[:existingFM.BodyStart]...)
-		patched, err := refreshGeneratedTimestamp(headerOnly, existingFM.Root, ts)
+		patched, err := refreshGeneratedTimestamp(headerOnly, ts)
 		if err != nil {
 			return nil, fmt.Errorf("notes_write: splice frontmatter: %w", err)
 		}
@@ -193,11 +193,17 @@ func mergeConceptOverwrite(rel string, existingRaw, incomingRaw []byte, ts strin
 		return incomingRaw, nil
 	}
 
-	// If every key in the incoming frontmatter is a top-level string scalar
-	// (no complex sequences/maps), splice each updated scalar directly onto
-	// existingRaw[:existingFM.BodyStart] so comments, key order, and omitted
-	// extension/provenance keys stay intact byte-for-byte.
-	if allTopLevelStringScalars(incomingFM.Root) && hasAnyOmittedPreservedKey(existingFM.Root, incomingFM.Root, isConceptPreservedKey) {
+	// Only use the SpliceScalar byte-range fast path when:
+	//  - every incoming key is a top-level string scalar with no '.' in its name
+	//    (SpliceScalar interprets '.' as a nested path separator),
+	//  - no existing non-preserved key (e.g. tags, status, description) was
+	//    removed by the caller,
+	//  - existing frontmatter is a block mapping (not a flow mapping), and
+	//  - at least one preserved key was omitted so byte-range patching adds value.
+	if allSafeSpliceScalars(incomingFM.Root) &&
+		!hasRemovedNonPreservedKey(existingFM.Root, incomingFM.Root, isConceptPreservedKey) &&
+		!isFlowRootMapping(existingRaw, existingFM) &&
+		hasAnyOmittedPreservedKey(existingFM.Root, incomingFM.Root, isConceptPreservedKey) {
 		patched := append([]byte(nil), existingRaw[:existingFM.BodyStart]...)
 		for _, entry := range incomingFM.Root.Entries {
 			val, _ := entry.Value.AsString()
@@ -208,7 +214,7 @@ func mergeConceptOverwrite(rel string, existingRaw, incomingRaw []byte, ts strin
 			}
 		}
 		if incomingFM.Root.Get("generated") == nil {
-			patched, err = refreshGeneratedTimestamp(patched, existingFM.Root, ts)
+			patched, err = refreshGeneratedTimestamp(patched, ts)
 			if err != nil {
 				return nil, fmt.Errorf("notes_write: refresh generated.at: %w", err)
 			}
@@ -216,43 +222,62 @@ func mergeConceptOverwrite(rel string, existingRaw, incomingRaw []byte, ts strin
 		body := incomingRaw[incomingFM.BodyStart:]
 		var out bytes.Buffer
 		out.Write(patched)
+		if len(body) > 0 && !bytes.HasSuffix(patched, []byte("\n")) && !bytes.HasPrefix(body, []byte("\n")) {
+			out.WriteByte('\n')
+		}
 		out.Write(body)
 		return out.Bytes(), nil
 	}
 
 	// General case: splice any omitted preserved blocks (x-*, verified,
-	// sources, stale_after, superseded_by, aliases) verbatim from existingRaw
-	// into incomingRaw, and refresh generated.at when not explicitly updated.
+	// sources, stale_after, superseded_by, aliases) from existingRaw into
+	// incomingRaw, and refresh generated.at when not explicitly updated.
 	merged, err := mergePreservedFrontmatterKeys(existingRaw, incomingRaw, isConceptPreservedKey)
 	if err != nil {
 		return nil, err
 	}
 	if incomingFM.Root.Get("generated") == nil {
-		mergedDoc, perr := frontmatter.Parse(merged)
-		if perr == nil && mergedDoc.HasFrontmatter && mergedDoc.Root != nil {
-			if existingFM.Root.Get("generated") != nil {
-				// Preserve existing generated block if present before updating at.
-				if withGen, merr := mergePreservedFrontmatterKeys(existingRaw, merged, func(k string) bool { return k == "generated" }); merr == nil {
-					merged = withGen
-				}
+		if existingFM.Root.Get("generated") != nil {
+			if withGen, merr := mergePreservedFrontmatterKeys(existingRaw, merged, func(k string) bool { return k == "generated" }); merr == nil {
+				merged = withGen
 			}
-			if refreshed, rerr := refreshGeneratedTimestamp(merged, existingFM.Root, ts); rerr == nil {
-				merged = refreshed
-			}
+		}
+		if refreshed, rerr := refreshGeneratedTimestamp(merged, ts); rerr == nil {
+			merged = refreshed
 		}
 	}
 	return merged, nil
 }
 
-func refreshGeneratedTimestamp(docBytes []byte, root *frontmatter.Node, ts string) ([]byte, error) {
-	if root != nil && root.Get("generated") != nil {
-		return frontmatter.SpliceScalar(docBytes, "generated.at", ts)
-	}
-	// If generated does not exist yet, insert a flow mapping entry before the
-	// closing --- fence so SpliceScalar can target it cleanly.
+func refreshGeneratedTimestamp(docBytes []byte, ts string) ([]byte, error) {
 	doc, err := frontmatter.Parse(docBytes)
-	if err != nil || !doc.HasFrontmatter {
+	if err != nil || !doc.HasFrontmatter || doc.Root == nil {
 		return docBytes, err
+	}
+	if gen := doc.Root.Get("generated"); gen != nil {
+		switch gen.Kind {
+		case frontmatter.KindMapping:
+			return frontmatter.SpliceScalar(docBytes, "generated.at", ts)
+		case frontmatter.KindNull:
+			// Leave explicit null untouched rather than failing SpliceScalar.
+			return docBytes, nil
+		default:
+			// Valid empty values such as `generated: []` are absent per OKF §11.2
+			// and must not fail SpliceScalar.
+			if gen.IsEmpty() {
+				return docBytes, nil
+			}
+			return docBytes, nil
+		}
+	}
+	if isFlowRootMapping(docBytes, doc) {
+		return rebuildHeaderWithField(docBytes, doc, frontmatter.HeaderField{
+			Key: "generated",
+			Value: []frontmatter.HeaderField{
+				{Key: "by", Value: "agent:carlos"},
+				{Key: "at", Value: ts},
+			},
+		})
 	}
 	line := fmt.Sprintf("generated: { by: %s, at: %s }\n", frontmatter.QuoteString("agent:carlos"), frontmatter.QuoteString(ts))
 	return insertBeforeClosingFence(docBytes, doc.EndLine, []byte(line))
@@ -273,11 +298,14 @@ func isRootIndexPreservedKey(key string) bool {
 	return key == "license" || strings.HasPrefix(key, "x-")
 }
 
-func allTopLevelStringScalars(root *frontmatter.Node) bool {
+func allSafeSpliceScalars(root *frontmatter.Node) bool {
 	if root == nil || root.Kind != frontmatter.KindMapping {
 		return false
 	}
 	for _, e := range root.Entries {
+		if strings.Contains(e.Key, ".") {
+			return false
+		}
 		if e.Value == nil {
 			return false
 		}
@@ -286,6 +314,21 @@ func allTopLevelStringScalars(root *frontmatter.Node) bool {
 		}
 	}
 	return true
+}
+
+func hasRemovedNonPreservedKey(existing, incoming *frontmatter.Node, keep func(string) bool) bool {
+	if existing == nil || incoming == nil {
+		return false
+	}
+	for _, e := range existing.Entries {
+		if e.Key == "generated" || keep(e.Key) {
+			continue
+		}
+		if incoming.Get(e.Key) == nil {
+			return true
+		}
+	}
+	return false
 }
 
 func hasAnyOmittedPreservedKey(existing, incoming *frontmatter.Node, keep func(string) bool) bool {
@@ -300,8 +343,32 @@ func hasAnyOmittedPreservedKey(existing, incoming *frontmatter.Node, keep func(s
 	return false
 }
 
-// mergePreservedFrontmatterKeys copies raw YAML key blocks for keys matching
-// keep(key) that exist in existingRaw but were omitted in incomingRaw.
+// isFlowRootMapping reports whether fm's YAML block begins with a flow mapping
+// `{ ... }` rather than standard block key: value lines.
+func isFlowRootMapping(raw []byte, fm frontmatter.Document) bool {
+	if !fm.HasFrontmatter || fm.BodyStart <= 0 || fm.BodyStart > len(raw) {
+		return false
+	}
+	header := raw[:fm.BodyStart]
+	nl := bytes.IndexByte(header, '\n')
+	if nl < 0 {
+		return false
+	}
+	rest := header[nl+1:]
+	for _, line := range bytes.Split(rest, []byte("\n")) {
+		trimmed := bytes.TrimSpace(line)
+		if len(trimmed) == 0 || bytes.HasPrefix(trimmed, []byte("#")) {
+			continue
+		}
+		return bytes.HasPrefix(trimmed, []byte("{"))
+	}
+	return false
+}
+
+// mergePreservedFrontmatterKeys copies omitted keys matching keep(key) from
+// existingRaw into incomingRaw. When either root uses a flow mapping, omitted
+// keys are serialized via frontmatter.FormatHeader so single-line `{ ... }`
+// frontmatter never drops or corrupts preserved entries.
 func mergePreservedFrontmatterKeys(existingRaw, incomingRaw []byte, keep func(string) bool) ([]byte, error) {
 	existingFM, err := frontmatter.Parse(existingRaw)
 	if err != nil || !existingFM.HasFrontmatter || existingFM.Root == nil {
@@ -310,6 +377,45 @@ func mergePreservedFrontmatterKeys(existingRaw, incomingRaw []byte, keep func(st
 	incomingFM, err := frontmatter.Parse(incomingRaw)
 	if err != nil || !incomingFM.HasFrontmatter || incomingFM.Root == nil {
 		return incomingRaw, err
+	}
+
+	var omitted []frontmatter.MapEntry
+	for _, entry := range existingFM.Root.Entries {
+		if keep(entry.Key) && incomingFM.Root.Get(entry.Key) == nil {
+			omitted = append(omitted, entry)
+		}
+	}
+	if len(omitted) == 0 {
+		return incomingRaw, nil
+	}
+
+	// If incoming itself is a flow mapping, rebuild the whole header cleanly via
+	// frontmatter.FormatHeader so we never append block lines after `{ ... }`.
+	if isFlowRootMapping(incomingRaw, incomingFM) {
+		fields := entriesToHeaderFields(incomingFM.Root.Entries)
+		fields = append(fields, entriesToHeaderFields(omitted)...)
+		header, ferr := frontmatter.FormatHeader(fields)
+		if ferr != nil {
+			return nil, fmt.Errorf("notes_write: format merged frontmatter: %w", ferr)
+		}
+		body := incomingRaw[incomingFM.BodyStart:]
+		var out bytes.Buffer
+		out.Write(header)
+		if len(body) > 0 && !bytes.HasPrefix(body, []byte("\n")) {
+			out.WriteByte('\n')
+		}
+		out.Write(body)
+		return out.Bytes(), nil
+	}
+
+	// If existing is a flow mapping, serialize omitted keys via FormatHeader
+	// instead of line-range slicing (all keys share one line in a flow mapping).
+	if isFlowRootMapping(existingRaw, existingFM) {
+		block, ferr := formatHeaderBodyOnly(entriesToHeaderFields(omitted))
+		if ferr != nil {
+			return nil, fmt.Errorf("notes_write: format preserved keys: %w", ferr)
+		}
+		return insertBeforeClosingFence(incomingRaw, incomingFM.EndLine, block)
 	}
 
 	var toInsert bytes.Buffer
@@ -322,17 +428,95 @@ func mergePreservedFrontmatterKeys(existingRaw, incomingRaw []byte, keep func(st
 			endLine = existingFM.Root.Entries[i+1].KeyLine
 		}
 		block := extractLineRange(existingRaw, entry.KeyLine, endLine)
-		if len(block) > 0 {
-			toInsert.Write(block)
-			if !bytes.HasSuffix(block, []byte("\n")) {
-				toInsert.WriteByte('\n')
+		if len(block) == 0 {
+			formatted, ferr := formatHeaderBodyOnly(entriesToHeaderFields([]frontmatter.MapEntry{entry}))
+			if ferr != nil {
+				return nil, fmt.Errorf("notes_write: format preserved key %s: %w", entry.Key, ferr)
 			}
+			block = formatted
+		}
+		toInsert.Write(block)
+		if !bytes.HasSuffix(block, []byte("\n")) {
+			toInsert.WriteByte('\n')
 		}
 	}
 	if toInsert.Len() == 0 {
 		return incomingRaw, nil
 	}
 	return insertBeforeClosingFence(incomingRaw, incomingFM.EndLine, toInsert.Bytes())
+}
+
+func rebuildHeaderWithField(raw []byte, fm frontmatter.Document, extra frontmatter.HeaderField) ([]byte, error) {
+	fields := entriesToHeaderFields(fm.Root.Entries)
+	fields = append(fields, extra)
+	header, err := frontmatter.FormatHeader(fields)
+	if err != nil {
+		return nil, err
+	}
+	body := raw[fm.BodyStart:]
+	var out bytes.Buffer
+	out.Write(header)
+	if len(body) > 0 && !bytes.HasPrefix(body, []byte("\n")) {
+		out.WriteByte('\n')
+	}
+	out.Write(body)
+	return out.Bytes(), nil
+}
+
+func formatHeaderBodyOnly(fields []frontmatter.HeaderField) ([]byte, error) {
+	full, err := frontmatter.FormatHeader(fields)
+	if err != nil {
+		return nil, err
+	}
+	trimmed := bytes.TrimPrefix(full, []byte("---\n"))
+	if idx := bytes.LastIndex(trimmed, []byte("\n---\n")); idx >= 0 {
+		trimmed = trimmed[:idx+1]
+	} else {
+		trimmed = bytes.TrimSuffix(trimmed, []byte("---\n"))
+	}
+	return trimmed, nil
+}
+
+func entriesToHeaderFields(entries []frontmatter.MapEntry) []frontmatter.HeaderField {
+	fields := make([]frontmatter.HeaderField, 0, len(entries))
+	for _, e := range entries {
+		fields = append(fields, frontmatter.HeaderField{
+			Key:   e.Key,
+			Value: nodeToHeaderValue(e.Value),
+		})
+	}
+	return fields
+}
+
+func nodeToHeaderValue(n *frontmatter.Node) any {
+	if n == nil {
+		return nil
+	}
+	switch n.Kind {
+	case frontmatter.KindNull:
+		return nil
+	case frontmatter.KindScalar:
+		switch n.ScalarKind {
+		case frontmatter.ScalarBool:
+			return n.BoolVal
+		case frontmatter.ScalarInt:
+			return n.IntVal
+		case frontmatter.ScalarFloat:
+			return n.FloatVal
+		default:
+			return n.Value
+		}
+	case frontmatter.KindSequence:
+		items := make([]any, 0, len(n.Items))
+		for _, item := range n.Items {
+			items = append(items, nodeToHeaderValue(item))
+		}
+		return items
+	case frontmatter.KindMapping:
+		return entriesToHeaderFields(n.Entries)
+	default:
+		return nil
+	}
 }
 
 // extractLineRange returns bytes covering 1-based lines [startLine, endLine).

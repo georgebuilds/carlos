@@ -143,3 +143,109 @@ func TestNotesMigrateCLI_FourStageSwitchAndThreeWayRollback(t *testing.T) {
 		t.Errorf("rollback must keep edited OKF directory intact on disk: %v", err)
 	}
 }
+
+func TestNotesMigrateCLI_TwoStepExportThenSwitch(t *testing.T) {
+	home := t.TempDir()
+	cfgPath := filepath.Join(home, ".carlos", "config.yaml")
+	t.Setenv("CARLOS_CONFIG", cfgPath)
+
+	obsDir := filepath.Join(home, "legacy-vault")
+	if err := os.MkdirAll(obsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(obsDir, "note.md"), []byte("# Note\n\nBody.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Save(cfgPath, &config.Config{
+		UserName: "Boss",
+		Vault:    config.VaultConfig{Path: obsDir},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	targetDir := filepath.Join(home, ".carlos", "notes")
+	var out, errBuf bytes.Buffer
+
+	// Step 1: Export without --switch.
+	if err := runNotesIO([]string{"migrate", "--to", targetDir}, &out, &errBuf); err != nil {
+		t.Fatalf("step 1 export failed: %v\n%s", err, out.String())
+	}
+	cfgBefore, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfgBefore.Vault.Path != obsDir {
+		t.Fatalf("config should stay on source before --switch, got %+v", cfgBefore.Vault)
+	}
+
+	// Step 2: Re-run with --switch against the already-exported target.
+	out.Reset()
+	if err := runNotesIO([]string{"migrate", "--to", targetDir, "--switch"}, &out, &errBuf); err != nil {
+		t.Fatalf("step 2 --switch failed: %v\n%s", err, out.String())
+	}
+	cfgAfter, err := config.Load(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfgAfter.Vault.Path != targetDir || cfgAfter.Vault.Format != config.VaultFormatOKF {
+		t.Fatalf("config after two-step --switch = %+v, want path=%s format=okf", cfgAfter.Vault, targetDir)
+	}
+
+	// Verify drifted target refuses two-step --switch.
+	targetDir2 := filepath.Join(home, ".carlos", "notes2")
+	out.Reset()
+	if err := config.Save(cfgPath, &config.Config{UserName: "Boss", Vault: config.VaultConfig{Path: obsDir}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := runNotesIO([]string{"migrate", "--to", targetDir2}, &out, &errBuf); err != nil {
+		t.Fatalf("second export failed: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(targetDir2, "tampered.md"), []byte("---\ntype: \"Note\"\n---\nTampered.\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := runNotesIO([]string{"migrate", "--to", targetDir2, "--switch"}, &out, &errBuf); err == nil {
+		t.Fatalf("expected --switch to refuse drifted target")
+	} else if !strings.Contains(err.Error(), "drifted") {
+		t.Errorf("expected drift error, got %v", err)
+	}
+}
+
+func TestNotesMigrateCLI_RollbackRejectsDryRunManifest(t *testing.T) {
+	home := t.TempDir()
+	cfgPath := filepath.Join(home, ".carlos", "config.yaml")
+	t.Setenv("CARLOS_CONFIG", cfgPath)
+
+	obsDir := filepath.Join(home, "legacy-vault")
+	if err := os.MkdirAll(obsDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(obsDir, "note.md"), []byte("# Note\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := config.Save(cfgPath, &config.Config{
+		UserName: "Boss",
+		Vault:    config.VaultConfig{Path: obsDir},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errBuf bytes.Buffer
+	if err := runNotesIO([]string{"migrate", "--dry-run", "--json"}, &out, &errBuf); err != nil {
+		t.Fatalf("dry-run failed: %v", err)
+	}
+	var payload struct {
+		ManifestPath string `json:"manifest_path"`
+	}
+	if err := json.Unmarshal(out.Bytes(), &payload); err != nil {
+		t.Fatalf("unmarshal dry-run JSON: %v", err)
+	}
+	out.Reset()
+	err := runNotesIO([]string{"migrate", "--rollback", payload.ManifestPath}, &out, &errBuf)
+	if err == nil {
+		t.Fatal("expected rollback of dry-run manifest to fail")
+	}
+	if !strings.Contains(err.Error(), "dry-run") {
+		t.Errorf("expected dry-run rejection message, got %v", err)
+	}
+}

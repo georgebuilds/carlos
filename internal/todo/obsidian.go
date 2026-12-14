@@ -162,6 +162,9 @@ func (s *ObsidianStore) listScope(sc Scope, filter Filter) ([]Item, error) {
 	if subtree != "" {
 		root = filepath.Join(s.vault, subtree)
 	}
+	if !isInside(root, s.vault) {
+		return nil, fmt.Errorf("todo: scope %s escapes vault", root)
+	}
 	info, err := os.Stat(root)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -283,6 +286,9 @@ func (s *ObsidianStore) mutate(sc Scope, id string, fn func(line string) (string
 	root := s.vault
 	if subtree != "" {
 		root = filepath.Join(s.vault, subtree)
+	}
+	if !isInside(root, s.vault) {
+		return Item{}, fmt.Errorf("todo: scope %s escapes vault", root)
 	}
 
 	var (

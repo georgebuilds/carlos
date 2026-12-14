@@ -211,25 +211,32 @@ func ScaffoldOKFBundle(absRoot string) (bool, error) {
 	return true, nil
 }
 
-// writeFileAtomic writes data to target using temp + fsync + atomic rename.
+// writeFileAtomic writes data to target using a unique temp file + chmod +
+// fsync + atomic rename so concurrent writers never collide on a shared tmp path.
 func writeFileAtomic(target string, data []byte, perm os.FileMode) error {
 	dir := filepath.Dir(target)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("notes: mkdir %s: %w", dir, err)
 	}
-	tmp := target + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	f, err := os.CreateTemp(dir, "."+filepath.Base(target)+".tmp-*")
 	if err != nil {
-		return fmt.Errorf("notes: open tmp %s: %w", tmp, err)
+		return fmt.Errorf("notes: create tmp in %s: %w", dir, err)
 	}
-	if _, err := f.Write(data); err != nil {
+	tmp := f.Name()
+	cleanup := func() {
 		_ = f.Close()
 		_ = os.Remove(tmp)
+	}
+	if err := f.Chmod(perm); err != nil {
+		cleanup()
+		return fmt.Errorf("notes: chmod tmp %s: %w", tmp, err)
+	}
+	if _, err := f.Write(data); err != nil {
+		cleanup()
 		return fmt.Errorf("notes: write tmp %s: %w", tmp, err)
 	}
 	if err := f.Sync(); err != nil {
-		_ = f.Close()
-		_ = os.Remove(tmp)
+		cleanup()
 		return fmt.Errorf("notes: sync tmp %s: %w", tmp, err)
 	}
 	if err := f.Close(); err != nil {

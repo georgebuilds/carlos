@@ -332,6 +332,24 @@ func runNotesMigrate(args []string, stdout, stderr io.Writer) error {
 		}
 	}
 
+	// Two-step cutover: if --switch is requested against a destination that
+	// already has a pending (non-switched) export manifest, verify integrity
+	// (3-way CheckRollback + in-process okf.LoadContext) and cut config.yaml
+	// over atomically without re-running export.
+	if !dryRun && doSwitch && strings.TrimSpace(toDir) != "" {
+		absFrom, ferr := notes.ResolveVaultPath(fromDir, "")
+		absTo, terr := notes.ResolveVaultPath(toDir, "")
+		if ferr == nil && terr == nil {
+			pending, pendingPath, perr := notes.FindPendingMigrationManifest(manifestDir, absFrom, absTo)
+			if perr != nil {
+				return perr
+			}
+			if pending != nil {
+				return runNotesMigrateSwitchExisting(cfgPath, cfg, cfgErr, manifestDir, pending, pendingPath, todosPath, jsonOut, stdout)
+			}
+		}
+	}
+
 	manifest, manifestPath, err := notes.RunMigration(context.Background(), notes.MigrateOptions{
 		SourceDir:      fromDir,
 		TargetDir:      toDir,
@@ -389,10 +407,78 @@ func runNotesMigrate(args []string, stdout, stderr io.Writer) error {
 	return nil
 }
 
+func runNotesMigrateSwitchExisting(
+	cfgPath string,
+	cfg *config.Config,
+	cfgErr error,
+	manifestDir string,
+	manifest *notes.MigrationManifest,
+	manifestPath string,
+	todosPath string,
+	jsonOut bool,
+	stdout io.Writer,
+) error {
+	if cfg == nil {
+		return fmt.Errorf("notes migrate: --switch requires an existing config at %s (%v)", cfgPath, cfgErr)
+	}
+	check, err := notes.CheckRollback(manifest)
+	if err != nil {
+		return err
+	}
+	if !check.Clean {
+		return fmt.Errorf(
+			"notes migrate --switch: staged target %s drifted since export (modified=%d added=%d deleted=%d); re-export to a clean destination",
+			manifest.TargetBundle, len(check.Modified), len(check.Added), len(check.Deleted),
+		)
+	}
+	bundle, err := okf.LoadContext(context.Background(), manifest.TargetBundle, okf.LoadOptions{Workers: 4})
+	if err != nil {
+		return fmt.Errorf("notes migrate --switch: validate target bundle: %w", err)
+	}
+	if bundle.HasErrors() {
+		errs, _ := bundle.DiagnosticCounts()
+		return fmt.Errorf("notes migrate --switch: target bundle %s failed OKF validation with %d error(s)", manifest.TargetBundle, errs)
+	}
+	if manifest.PreviousConfig == nil {
+		manifest.PreviousConfig = &notes.MigrationConfigSnap{
+			VaultPath:   cfg.Vault.Path,
+			VaultFormat: cfg.Vault.Format,
+			TodosPath:   cfg.Todos.Path,
+		}
+	}
+	cfg.Vault.Path = manifest.TargetBundle
+	cfg.Vault.Format = config.VaultFormatOKF
+	if strings.TrimSpace(todosPath) != "" {
+		cfg.Todos.Path = todosPath
+	}
+	if err := config.Save(cfgPath, cfg); err != nil {
+		return fmt.Errorf("notes migrate: save config for --switch: %w", err)
+	}
+	manifest.Switched = true
+	manifest.SwitchedAt = time.Now().UTC().Format(time.RFC3339)
+	if mp, merr := notes.SaveMigrationManifest(manifestDir, manifest); merr == nil {
+		manifestPath = mp
+	}
+	if jsonOut {
+		return writeJSON(stdout, struct {
+			ManifestPath string                   `json:"manifest_path,omitempty"`
+			Manifest     *notes.MigrationManifest `json:"manifest"`
+		}{
+			ManifestPath: manifestPath,
+			Manifest:     manifest,
+		})
+	}
+	printMigrationSummary(stdout, manifest, manifestPath)
+	return nil
+}
+
 func runNotesMigrateRollback(cfgPath, manifestDir, idOrPath string, force, jsonOut bool, stdout io.Writer) error {
 	manifest, manifestPath, err := notes.LoadMigrationManifest(manifestDir, idOrPath)
 	if err != nil {
 		return err
+	}
+	if manifest.DryRun {
+		return fmt.Errorf("notes migrate --rollback: manifest %s is a dry-run snapshot (nothing was migrated)", manifest.ID)
 	}
 	if manifest.PreviousConfig == nil {
 		return fmt.Errorf("notes migrate --rollback: manifest %s has no previous_config snapshot", manifest.ID)

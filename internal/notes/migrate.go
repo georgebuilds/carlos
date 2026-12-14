@@ -19,7 +19,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/georgebuilds/carlos/internal/miniyaml"
 	"github.com/georgebuilds/knopher/frontmatter"
 	"github.com/georgebuilds/knopher/mdscan"
 	"github.com/georgebuilds/knopher/okf"
@@ -117,7 +116,9 @@ type RollbackCheck struct {
 
 var (
 	migrateTaskLineRe = regexp.MustCompile(`^\s*[-*+]\s+\[[ xX]\]\s+`)
+	migrateTodoIDRe   = regexp.MustCompile(`\^(todo-[A-Za-z0-9_-]+)\b`)
 	migrateEmbedRe    = regexp.MustCompile(`(!?)\[\[([^\]|#]+)(?:#([^\]|]+))?(?:\|([^\]]+))?\]\]`)
+	validFrameNameRe  = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,30}$`)
 )
 
 // RunMigration executes Stages 1-3 of the non-destructive Obsidian -> OKF v0.3
@@ -299,9 +300,15 @@ func RunMigration(ctx context.Context, opts MigrateOptions) (*MigrationManifest,
 	}
 	var outputs []plannedOutput
 	extractedTodos := map[string][]string{} // frame -> raw task lines
-	defaultFrame := strings.TrimSpace(opts.DefaultFrame)
-	if defaultFrame == "" {
-		defaultFrame = "personal"
+	defaultFrame := normalizeFrameKey(opts.DefaultFrame, "personal")
+
+	// Pre-collect standalone todos.md paths skipped from OKF export so
+	// rewriteWikilinks never emits dangling CommonMark links to them.
+	skippedTodos := map[string]bool{}
+	for _, f := range allFiles {
+		if f.isMD && strings.EqualFold(path.Base(f.rel), "todos.md") {
+			skippedTodos[f.rel] = true
+		}
 	}
 
 	hasRootIndex := false
@@ -397,6 +404,7 @@ func RunMigration(ctx context.Context, opts MigrateOptions) (*MigrationManifest,
 			obsIdx,
 			assetPaths,
 			assetsByBase,
+			skippedTodos,
 			opts.AllowAmbiguous,
 		)
 		manifest.Summary.WikilinksRewritten += rwResult.rewritten
@@ -608,6 +616,50 @@ func RunMigration(ctx context.Context, opts MigrateOptions) (*MigrationManifest,
 		return manifest, "", fmt.Errorf("migrate: staged OKF bundle failed validation with %d error(s)", len(manifest.Blockers))
 	}
 
+	// Prepare optional todo export BEFORE atomic publish so unreadable or
+	// invalid todo destinations fail before modifying absTarget.
+	type plannedTodoWrite struct {
+		dst   string
+		data  []byte
+		added int
+	}
+	var todoWrites []plannedTodoWrite
+	absTodosDir := ""
+	if opts.ExportTodos && strings.TrimSpace(opts.TodosDir) != "" && len(extractedTodos) > 0 {
+		var terr error
+		absTodosDir, terr = canonicalisePath(opts.TodosDir)
+		if terr != nil {
+			return manifest, "", fmt.Errorf("migrate: todos dir: %w", terr)
+		}
+		frameKeys := make([]string, 0, len(extractedTodos))
+		for k := range extractedTodos {
+			frameKeys = append(frameKeys, k)
+		}
+		sort.Strings(frameKeys)
+		for _, fk := range frameKeys {
+			lines := extractedTodos[fk]
+			if len(lines) == 0 {
+				continue
+			}
+			dst := filepath.Join(absTodosDir, fk, "todos.md")
+			if !isPathDescendant(dst, absTodosDir) {
+				return manifest, "", fmt.Errorf("migrate: todo destination %s escapes todos root %s", dst, absTodosDir)
+			}
+			existing, rerr := os.ReadFile(dst)
+			if rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+				return manifest, "", fmt.Errorf("migrate: read existing todos %s: %w", dst, rerr)
+			}
+			merged, added := mergeDeduplicatedTodos(existing, lines)
+			if added > 0 {
+				todoWrites = append(todoWrites, plannedTodoWrite{
+					dst:   dst,
+					data:  merged,
+					added: added,
+				})
+			}
+		}
+	}
+
 	// Stage 3: Atomic publish to absTarget.
 	if err := checkTargetAvailable(absTarget); err != nil {
 		return manifest, "", err
@@ -624,48 +676,8 @@ func RunMigration(ctx context.Context, opts MigrateOptions) (*MigrationManifest,
 	}
 	published = true
 
-	// Optional todo export outside the OKF bundle.
-	if opts.ExportTodos && strings.TrimSpace(opts.TodosDir) != "" && len(extractedTodos) > 0 {
-		absTodos, err := canonicalisePath(opts.TodosDir)
-		if err != nil {
-			return manifest, "", fmt.Errorf("migrate: todos dir: %w", err)
-		}
-		if err := os.MkdirAll(absTodos, 0o700); err != nil {
-			return manifest, "", fmt.Errorf("migrate: mkdir todos dir: %w", err)
-		}
-		exportedCount := 0
-		frameKeys := make([]string, 0, len(extractedTodos))
-		for k := range extractedTodos {
-			frameKeys = append(frameKeys, k)
-		}
-		sort.Strings(frameKeys)
-		for _, fk := range frameKeys {
-			lines := extractedTodos[fk]
-			if len(lines) == 0 {
-				continue
-			}
-			dst := filepath.Join(absTodos, fk, "todos.md")
-			existing, _ := os.ReadFile(dst)
-			var buf bytes.Buffer
-			if len(existing) > 0 {
-				buf.Write(existing)
-				if !bytes.HasSuffix(existing, []byte("\n")) {
-					buf.WriteByte('\n')
-				}
-			}
-			for _, l := range lines {
-				buf.WriteString(l)
-				buf.WriteByte('\n')
-				exportedCount++
-			}
-			if err := writeFileAtomic(dst, buf.Bytes(), 0o644); err != nil {
-				return manifest, "", fmt.Errorf("migrate: write exported todos %s: %w", dst, err)
-			}
-		}
-		manifest.TodosExported = exportedCount
-		manifest.TodosDir = absTodos
-	}
-
+	// Persist manifest immediately after publish so rollback always has an
+	// authoritative record even if optional post-publish todo writes fail.
 	manifestPath := ""
 	if strings.TrimSpace(opts.ManifestDir) != "" {
 		mp, err := SaveMigrationManifest(opts.ManifestDir, manifest)
@@ -673,6 +685,27 @@ func RunMigration(ctx context.Context, opts MigrateOptions) (*MigrationManifest,
 			return manifest, "", err
 		}
 		manifestPath = mp
+	}
+
+	// Optional todo export outside the OKF bundle (deduplicated by ^todo-* ID).
+	if len(todoWrites) > 0 {
+		if err := os.MkdirAll(absTodosDir, 0o700); err != nil {
+			return manifest, manifestPath, fmt.Errorf("migrate: mkdir todos dir: %w", err)
+		}
+		exportedCount := 0
+		for _, tw := range todoWrites {
+			if err := writeFileAtomic(tw.dst, tw.data, 0o644); err != nil {
+				return manifest, manifestPath, fmt.Errorf("migrate: write exported todos %s: %w", tw.dst, err)
+			}
+			exportedCount += tw.added
+		}
+		manifest.TodosExported = exportedCount
+		manifest.TodosDir = absTodosDir
+		if strings.TrimSpace(opts.ManifestDir) != "" {
+			if mp, merr := SaveMigrationManifest(opts.ManifestDir, manifest); merr == nil {
+				manifestPath = mp
+			}
+		}
 	}
 	return manifest, manifestPath, nil
 }
@@ -764,6 +797,51 @@ func FindLatestMigrationManifest(manifestDir string) (string, error) {
 		return latestExport, nil
 	}
 	return "", fmt.Errorf("migrate: no non-dry-run migration manifests found in %s", manifestDir)
+}
+
+// FindPendingMigrationManifest returns the newest non-dry-run, non-switched
+// manifest in manifestDir whose target (and source, when provided) matches
+// absTarget and absSource. Returns (nil, "", nil) if none exists.
+func FindPendingMigrationManifest(manifestDir, absSource, absTarget string) (*MigrationManifest, string, error) {
+	entries, err := os.ReadDir(manifestDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, "", nil
+		}
+		return nil, "", fmt.Errorf("migrate: read manifests dir %s: %w", manifestDir, err)
+	}
+	var names []string
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".json") {
+			names = append(names, e.Name())
+		}
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(names)))
+
+	wantTarget := filepath.Clean(absTarget)
+	wantSource := ""
+	if strings.TrimSpace(absSource) != "" {
+		wantSource = filepath.Clean(absSource)
+	}
+	for _, name := range names {
+		full := filepath.Join(manifestDir, name)
+		raw, rerr := os.ReadFile(full)
+		if rerr != nil {
+			continue
+		}
+		var m MigrationManifest
+		if json.Unmarshal(raw, &m) != nil || m.DryRun || m.Switched {
+			continue
+		}
+		if filepath.Clean(m.TargetBundle) != wantTarget {
+			continue
+		}
+		if wantSource != "" && filepath.Clean(m.SourceVault) != wantSource {
+			continue
+		}
+		return &m, full, nil
+	}
+	return nil, "", nil
 }
 
 // CheckRollback performs a three-way comparison between manifest's recorded
@@ -866,6 +944,7 @@ func rewriteWikilinks(
 	obsIdx *VaultIndex,
 	assetPaths map[string]bool,
 	assetsByBase map[string][]string,
+	skippedTodos map[string]bool,
 	allowAmbiguous bool,
 ) wikilinkRewriteResult {
 	res := wikilinkRewriteResult{}
@@ -908,7 +987,20 @@ func rewriteWikilinks(
 					section := strings.TrimSpace(parts[3])
 					display := strings.TrimSpace(parts[4])
 
-					targetRel, cands, found := resolveMigrationTarget(rawTarget, obsIdx, assetPaths, assetsByBase)
+					targetRel, cands, found, skippedPath := resolveMigrationTarget(rawTarget, obsIdx, assetPaths, assetsByBase, skippedTodos)
+					if skippedPath != "" {
+						res.unresolved++
+						res.warnings = append(res.warnings, MigrationIssue{
+							Code:    "migrate/skipped-todo-wikilink",
+							Path:    srcRel,
+							Line:    line,
+							Message: fmt.Sprintf("wikilink %s targets skipped legacy task file %s; converted to plain text", match, skippedPath),
+						})
+						if display != "" {
+							return display
+						}
+						return rawTarget
+					}
 					if !found {
 						res.unresolved++
 						res.warnings = append(res.warnings, MigrationIssue{
@@ -1011,27 +1103,45 @@ func rewriteLineOutsideInlineCode(line []byte, fn func(string) string) string {
 	return out.String()
 }
 
-func resolveMigrationTarget(rawTarget string, obsIdx *VaultIndex, assetPaths map[string]bool, assetsByBase map[string][]string) (string, []string, bool) {
+func resolveMigrationTarget(rawTarget string, obsIdx *VaultIndex, assetPaths map[string]bool, assetsByBase map[string][]string, skippedTodos map[string]bool) (string, []string, bool, string) {
 	clean := strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(rawTarget), "./"), "/")
 	if clean == "" {
-		return "", nil, false
+		return "", nil, false, ""
 	}
-	// Try Markdown note resolution via Obsidian index first.
+	// Try Markdown note resolution via Obsidian index first, excluding skipped
+	// standalone todos.md files so no dangling links are emitted.
 	if resolved, cands, err := obsIdx.Resolve(clean); err == nil && resolved != "" {
-		paths := make([]string, 0, len(cands))
+		var kept []string
+		firstSkipped := ""
 		for _, c := range cands {
-			paths = append(paths, c.Path)
+			if skippedTodos[c.Path] {
+				if firstSkipped == "" {
+					firstSkipped = c.Path
+				}
+				continue
+			}
+			kept = append(kept, c.Path)
 		}
-		return resolved, paths, true
+		if len(kept) == 0 {
+			if firstSkipped == "" && skippedTodos[resolved] {
+				firstSkipped = resolved
+			}
+			return "", nil, false, firstSkipped
+		}
+		chosen := resolved
+		if skippedTodos[chosen] {
+			chosen = kept[0]
+		}
+		return chosen, kept, true, ""
 	}
 	// Try exact asset path, then basename lookup.
 	if assetPaths[clean] {
-		return clean, []string{clean}, true
+		return clean, []string{clean}, true, ""
 	}
 	if hits := assetsByBase[strings.ToLower(path.Base(clean))]; len(hits) > 0 {
-		return hits[0], hits, true
+		return hits[0], hits, true, ""
 	}
-	return "", nil, false
+	return "", nil, false, ""
 }
 
 func exactPathMatch(rawTarget, resolved string) bool {
@@ -1333,15 +1443,76 @@ func collectCarlosTaskLines(body string) []string {
 }
 
 func inferFrameForTodoPath(rel, fallback string) string {
+	fb := normalizeFrameKey(fallback, "personal")
 	dir := path.Dir(rel)
 	if dir == "." || dir == "" {
-		return fallback
+		return fb
 	}
 	first := strings.Split(dir, "/")[0]
-	if first == "" {
-		return fallback
+	return normalizeFrameKey(first, fb)
+}
+
+// normalizeFrameKey lowercases candidate and checks it against the carlos frame
+// identifier grammar (^[a-z][a-z0-9_-]{0,30}$), falling back when invalid.
+func normalizeFrameKey(candidate, fallback string) string {
+	c := strings.ToLower(strings.TrimSpace(candidate))
+	if validFrameNameRe.MatchString(c) {
+		return c
 	}
-	return first
+	fb := strings.ToLower(strings.TrimSpace(fallback))
+	if validFrameNameRe.MatchString(fb) {
+		return fb
+	}
+	return "personal"
+}
+
+// mergeDeduplicatedTodos appends newLines onto existing, skipping any line
+// whose ^todo-* block-ref ID (or exact trimmed text when ID-less) already exists.
+func mergeDeduplicatedTodos(existing []byte, newLines []string) ([]byte, int) {
+	seenIDs := map[string]bool{}
+	seenExact := map[string]bool{}
+	if len(existing) > 0 {
+		for _, raw := range strings.Split(string(existing), "\n") {
+			l := strings.TrimRight(raw, "\r")
+			if t := strings.TrimSpace(l); t != "" {
+				seenExact[t] = true
+			}
+			if m := migrateTodoIDRe.FindStringSubmatch(l); len(m) > 1 {
+				seenIDs[m[1]] = true
+			}
+		}
+	}
+
+	var buf bytes.Buffer
+	if len(existing) > 0 {
+		buf.Write(existing)
+		if !bytes.HasSuffix(existing, []byte("\n")) {
+			buf.WriteByte('\n')
+		}
+	}
+	added := 0
+	for _, raw := range newLines {
+		l := strings.TrimRight(raw, "\r")
+		trimmed := strings.TrimSpace(l)
+		if trimmed == "" {
+			continue
+		}
+		if m := migrateTodoIDRe.FindStringSubmatch(l); len(m) > 1 {
+			if seenIDs[m[1]] {
+				continue
+			}
+			seenIDs[m[1]] = true
+		} else {
+			if seenExact[trimmed] {
+				continue
+			}
+			seenExact[trimmed] = true
+		}
+		buf.WriteString(l)
+		buf.WriteByte('\n')
+		added++
+	}
+	return buf.Bytes(), added
 }
 
 func pathsOverlap(a, b string) bool {
@@ -1394,6 +1565,3 @@ func shortRandHex(n int) string {
 	}
 	return hex.EncodeToString(b)
 }
-
-// silence unused import if miniyaml is not directly referenced after refactors.
-var _ = miniyaml.SplitFrontmatter

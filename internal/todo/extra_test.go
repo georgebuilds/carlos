@@ -157,3 +157,21 @@ func TestWithInbox_CustomFilename(t *testing.T) {
 }
 
 func ptr(s string) *string { return &s }
+
+func TestObsidianStore_RejectsEscapingScopeInListAndMutate(t *testing.T) {
+	vault := t.TempDir()
+	store := NewObsidianStore(vault)
+	escaping := Scope{Frame: "personal", Subtree: "../outside"}
+
+	if _, err := store.List(context.Background(), Query{Scopes: []Scope{escaping}, Filter: FilterAll}); err == nil {
+		t.Fatal("expected List to reject escaping scope")
+	} else if !strings.Contains(err.Error(), "escapes vault") {
+		t.Errorf("expected escapes vault error from List, got %v", err)
+	}
+
+	if _, err := store.Complete(context.Background(), escaping, "todo-abc123"); err == nil {
+		t.Fatal("expected Complete to reject escaping scope")
+	} else if !strings.Contains(err.Error(), "escapes vault") {
+		t.Errorf("expected escapes vault error from Complete, got %v", err)
+	}
+}

@@ -492,3 +492,162 @@ func TestCarlosAbout_SurfacesVaultFormat(t *testing.T) {
 		t.Errorf("carlos_about legacy vault.format = %v, want obsidian", v2["format"])
 	}
 }
+
+func TestNotesWrite_OKFOverwriteEdgeCasesAndConcurrency(t *testing.T) {
+	root := filepath.Join(t.TempDir(), "notes")
+	if _, err := notes.ScaffoldOKFBundle(root); err != nil {
+		t.Fatal(err)
+	}
+	env := newNotesEnvWithFrames(
+		config.VaultConfig{Path: root, Format: config.VaultFormatOKF},
+		frame.Config{
+			Default: "personal",
+			Active:  "personal",
+			List:    []frame.Frame{{Name: "personal", VaultSubtree: "personal"}},
+		},
+		"personal",
+	)
+	tool := NewNotesWriteTool(env)
+
+	t.Run("removing non-preserved keys drops them while keeping preserved keys", func(t *testing.T) {
+		initial := `---
+type: "Concept"
+title: "Service"
+description: "Old description"
+tags: ["legacy"]
+status: "draft"
+x-owner: "platform"
+---
+
+# Service
+
+Original.
+`
+		mustWrite(t, tool, notesWriteInput{Path: "service.md", Content: initial})
+
+		// Overwrite omitting description and tags (non-preserved) and omitting x-owner (preserved).
+		mustWrite(t, tool, notesWriteInput{
+			Path:    "service.md",
+			Mode:    "overwrite",
+			Content: "---\ntype: \"Concept\"\ntitle: \"Service v2\"\nstatus: \"stable\"\n---\n\n# Service v2\n\nUpdated.\n",
+		})
+		raw, err := os.ReadFile(filepath.Join(root, "personal", "service.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc, err := frontmatter.Parse(raw)
+		if err != nil {
+			t.Fatalf("Parse: %v\n%s", err, raw)
+		}
+		if doc.Root.Get("description") != nil {
+			t.Errorf("removed non-preserved key 'description' should not be retained:\n%s", raw)
+		}
+		if doc.Root.Get("tags") != nil {
+			t.Errorf("removed non-preserved key 'tags' should not be retained:\n%s", raw)
+		}
+		if doc.Root.Get("x-owner") == nil {
+			t.Errorf("preserved key 'x-owner' should be kept:\n%s", raw)
+		}
+	})
+
+	t.Run("dotted top-level keys are not corrupted into nested mappings", func(t *testing.T) {
+		initial := `---
+type: "Concept"
+title: "Dotted"
+x-owner: "team"
+---
+
+# Dotted
+`
+		mustWrite(t, tool, notesWriteInput{Path: "dotted.md", Content: initial})
+		mustWrite(t, tool, notesWriteInput{
+			Path:    "dotted.md",
+			Mode:    "overwrite",
+			Content: "---\ntype: \"Concept\"\ntitle: \"Dotted\"\nx-meta.v1: \"ok\"\n---\n\n# Dotted\n",
+		})
+		raw, _ := os.ReadFile(filepath.Join(root, "personal", "dotted.md"))
+		doc, err := frontmatter.Parse(raw)
+		if err != nil {
+			t.Fatalf("Parse dotted: %v\n%s", err, raw)
+		}
+		if v, ok := doc.Root.Get("x-meta.v1").AsString(); !ok || v != "ok" {
+			t.Errorf("dotted key corrupted:\n%s", raw)
+		}
+	})
+
+	t.Run("empty generated list does not fail overwrite", func(t *testing.T) {
+		initial := "---\ntype: \"Concept\"\ntitle: \"EmptyGen\"\ngenerated: []\nx-keep: \"yes\"\n---\n\n# EmptyGen\n"
+		mustWrite(t, tool, notesWriteInput{Path: "emptygen.md", Content: initial})
+		mustWrite(t, tool, notesWriteInput{
+			Path:    "emptygen.md",
+			Mode:    "overwrite",
+			Content: "# EmptyGen\n\nBody updated.\n",
+		})
+		raw, _ := os.ReadFile(filepath.Join(root, "personal", "emptygen.md"))
+		if !strings.Contains(string(raw), "Body updated.") || !strings.Contains(string(raw), `x-keep: "yes"`) {
+			t.Errorf("unexpected output for empty generated list:\n%s", raw)
+		}
+	})
+
+	t.Run("flow-mapping existing frontmatter preserves omitted keys via FormatHeader", func(t *testing.T) {
+		initial := "---\n{ type: \"Concept\", title: \"Flow\", x-owner: \"fin\", aliases: [\"f1\"] }\n---\n\n# Flow\n"
+		mustWrite(t, tool, notesWriteInput{Path: "flow.md", Content: initial})
+		mustWrite(t, tool, notesWriteInput{
+			Path:    "flow.md",
+			Mode:    "overwrite",
+			Content: "---\ntype: \"Concept\"\ntitle: \"Flow v2\"\n---\n\n# Flow v2\n",
+		})
+		raw, _ := os.ReadFile(filepath.Join(root, "personal", "flow.md"))
+		doc, err := frontmatter.Parse(raw)
+		if err != nil {
+			t.Fatalf("Parse flow overwrite: %v\n%s", err, raw)
+		}
+		if v, ok := doc.Root.Get("x-owner").AsString(); !ok || v != "fin" {
+			t.Errorf("flow-mapping x-owner lost:\n%s", raw)
+		}
+		if doc.Root.Get("aliases") == nil {
+			t.Errorf("flow-mapping aliases lost:\n%s", raw)
+		}
+	})
+
+	t.Run("concurrent overwrites on same note do not race or leave temp files", func(t *testing.T) {
+		mustWrite(t, tool, notesWriteInput{
+			Path:    "concurrent.md",
+			Content: "---\ntype: \"Concept\"\ntitle: \"Concurrent\"\nx-owner: \"ops\"\n---\n\n# Concurrent\n",
+		})
+
+		const workers = 12
+		errs := make(chan error, workers)
+		for i := 0; i < workers; i++ {
+			go func(id int) {
+				payload, _ := json.Marshal(notesWriteInput{
+					Path:    "concurrent.md",
+					Mode:    "overwrite",
+					Content: "# Concurrent\n\nRevision body.\n",
+				})
+				_, err := tool.Execute(context.Background(), payload)
+				errs <- err
+			}(i)
+		}
+		for i := 0; i < workers; i++ {
+			if err := <-errs; err != nil {
+				t.Errorf("concurrent write failed: %v", err)
+			}
+		}
+
+		entries, err := os.ReadDir(filepath.Join(root, "personal"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, e := range entries {
+			if strings.Contains(e.Name(), ".tmp-") {
+				t.Errorf("leftover temp file found: %s", e.Name())
+			}
+		}
+		raw, _ := os.ReadFile(filepath.Join(root, "personal", "concurrent.md"))
+		doc, err := frontmatter.Parse(raw)
+		if err != nil || doc.Root.Get("x-owner") == nil {
+			t.Errorf("final concurrent note invalid or lost preserved key: err=%v\n%s", err, raw)
+		}
+	})
+}
