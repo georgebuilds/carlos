@@ -250,7 +250,7 @@
             <tbody>
               <tr>
                 <td class="row-label"><code>carlos_about</code></td>
-                <td>Returns carlos's own state: vault path, active frame, all configured frames, capabilities, providers, user name. Auto-approved. Never leaks API keys. The <code>carlos_about</code> tool cards are hidden from chat (v0.7.7) to avoid clutter.</td>
+                <td>Returns carlos's own state: vault path and resolved format (<code>okf</code> or <code>obsidian</code>), active frame, all configured frames, capabilities, providers, user name. Auto-approved. Never leaks API keys. The <code>carlos_about</code> tool cards are hidden from chat (v0.7.7) to avoid clutter.</td>
               </tr>
             </tbody>
           </table>
@@ -279,7 +279,7 @@
               </tr>
               <tr>
                 <td class="row-label"><code>notes_search</code></td>
-                <td>Full-text query over the configured vault.</td>
+                <td>Full-text query over the configured vault (BM25F with lifecycle demotion in OKF v0.3 mode; substring ranking in legacy Obsidian mode).</td>
               </tr>
               <tr>
                 <td class="row-label"><code>notes_backlinks</code></td>
@@ -303,7 +303,7 @@
               </tr>
               <tr>
                 <td class="row-label"><code>notes_write</code></td>
-                <td>Append or overwrite a note in the configured vault. Scoped to the active frame's <code>vault_subtree</code>.</td>
+                <td>Atomically create or overwrite a note in the configured vault. Scoped to the active frame's <code>vault_subtree</code>. In OKF v0.3 mode, enforces YAML 1.2 frontmatter, reserved <code>index.md</code>/<code>log.md</code> rules, and CommonMark relative links.</td>
               </tr>
             </tbody>
           </table>

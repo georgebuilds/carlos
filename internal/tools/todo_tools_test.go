@@ -88,7 +88,14 @@ func TestTodoList_MasterLens(t *testing.T) {
 
 func TestTodoAdd_WritesToActiveFrame(t *testing.T) {
 	vault := todoVault(t, nil)
-	tool := NewTodoAddTool(newTodoTestEnv(t, vault))
+	env := newTodoEnv(
+		config.VaultConfig{Path: vault, Format: config.VaultFormatObsidian},
+		config.TodosConfig{},
+		todoFrames(),
+		"personal",
+		notes.NewCache(nil),
+	)
+	tool := NewTodoAddTool(env)
 	out, err := tool.Execute(context.Background(), []byte(`{"text":"buy milk","due":"2026-07-01","tags":["errand"]}`))
 	if err != nil {
 		t.Fatal(err)

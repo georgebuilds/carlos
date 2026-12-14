@@ -1,6 +1,6 @@
 module github.com/georgebuilds/carlos
 
-go 1.26.3
+go 1.27.4
 
 require (
 	github.com/alecthomas/chroma/v2 v2.26.1
@@ -11,6 +11,7 @@ require (
 	github.com/charmbracelet/x/exp/golden v0.0.0-20241011142426-46044092ad91
 	github.com/charmbracelet/x/term v0.2.2
 	github.com/creack/pty v1.1.24
+	github.com/georgebuilds/knopher v0.3.0
 	github.com/modelcontextprotocol/go-sdk v1.4.1
 	github.com/muesli/termenv v0.16.0
 	github.com/oklog/ulid/v2 v2.1.1

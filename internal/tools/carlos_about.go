@@ -10,6 +10,7 @@ import (
 
 	"github.com/georgebuilds/carlos/internal/config"
 	"github.com/georgebuilds/carlos/internal/frame"
+	"github.com/georgebuilds/carlos/internal/notes"
 )
 
 // CarlosAboutTool registers as `carlos_about` - a read-only
@@ -120,6 +121,7 @@ type carlosAboutResponse struct {
 
 type vaultSummary struct {
 	Path    string   `json:"path,omitempty"`
+	Format  string   `json:"format,omitempty"`
 	Exclude []string `json:"exclude,omitempty"`
 }
 
@@ -168,8 +170,17 @@ func (t *CarlosAboutTool) Execute(_ context.Context, input []byte) ([]byte, erro
 		resp.User = t.userName
 	}
 	if all || section == "vault" {
+		format := t.cfg.Format
+		if strings.TrimSpace(t.cfg.Path) != "" {
+			if abs, err := notes.ResolveVaultPath(t.cfg.Path, ""); err == nil {
+				if resolved, ferr := notes.ResolveVaultFormat(t.cfg.Format, abs); ferr == nil {
+					format = resolved
+				}
+			}
+		}
 		resp.Vault = &vaultSummary{
 			Path:    t.cfg.Path,
+			Format:  format,
 			Exclude: append([]string(nil), t.cfg.Exclude...),
 		}
 	}

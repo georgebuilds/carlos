@@ -22,7 +22,7 @@ func NewNotesNeighborsTool(env *notesEnv) *NotesNeighborsTool {
 func (*NotesNeighborsTool) Name() string { return "notes_neighbors" }
 
 func (*NotesNeighborsTool) Description() string {
-	return "Return a note's outgoing + incoming neighbors in one call, plus the list of unresolved (`ghost`) wikilinks. Operates on your configured Obsidian vault. Use obsidian_neighbors to query a different vault. Pass `frame:` to restrict the target note to that frame's vault_subtree; when omitted, defaults to the active frame's subtree."
+	return "Return a note's outgoing + incoming neighbors in one call, plus the list of unresolved links. Operates on your configured notes vault. Use obsidian_neighbors to query a different vault. Pass `frame:` to restrict the target note to that frame's vault_subtree; when omitted, defaults to the active frame's subtree."
 }
 
 func (*NotesNeighborsTool) Schema() []byte {

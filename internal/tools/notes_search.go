@@ -26,7 +26,7 @@ func NewNotesSearchTool(env *notesEnv) *NotesSearchTool { return &NotesSearchToo
 func (*NotesSearchTool) Name() string { return "notes_search" }
 
 func (*NotesSearchTool) Description() string {
-	return "Search your configured Obsidian vault by free-text query, returning paragraph snippets with the matching note's title and line number. Supports tag and frontmatter filters. Always operates on your default vault, use obsidian_search to query a different vault. Prefer this over `grep` for vault-scoped lookups: results are paragraph-bounded and ranked. When frames are configured an omitted `frame:` fans out across every frame's vault_subtree and labels each hit with its source frame name; pass `frame:` to restrict to that one frame's subtree."
+	return "Search your configured notes vault (OKF v0.3 or Obsidian) by free-text query, returning ranked snippets with each matching note's title and line number. Supports tag and frontmatter filters. Always operates on your default vault, use obsidian_search to query a different vault. Prefer this over `grep` for vault-scoped lookups. When frames are configured an omitted `frame:` fans out across every frame's vault_subtree and labels each hit with its source frame name; pass `frame:` to restrict to that one frame's subtree."
 }
 
 func (*NotesSearchTool) Schema() []byte {
@@ -99,9 +99,6 @@ func (t *NotesSearchTool) Execute(_ context.Context, input []byte) ([]byte, erro
 		Limit: in.Limit,
 	}
 
-	// Fan out across the target frames. For each, we run the same
-	// Search + filter results to its subtree. Results are merged and
-	// re-sorted by score so the truncation cap is still meaningful.
 	limit := opts.Limit
 	if limit <= 0 {
 		limit = 10
@@ -110,42 +107,20 @@ func (t *NotesSearchTool) Execute(_ context.Context, input []byte) ([]byte, erro
 		limit = 50
 	}
 
-	// Wide-net options: ask the index for the hard cap so we have
-	// enough room to filter per-frame without dropping the hit the
-	// caller cares about.
-	wideOpts := opts
-	wideOpts.Limit = 50
-
-	hits, err := v.Search(in.Query, wideOpts)
-	if err != nil {
-		return jsonErr("notes_search: %v", err)
-	}
-	total, err := v.SearchTotal(in.Query, opts)
-	if err != nil {
-		return jsonErr("notes_search: %v", err)
-	}
-
-	// Build a per-target match slice, with prefix labels when frames
-	// are wired. A single hit may appear once per frame whose subtree
-	// covers it, which in practice never happens because frame
-	// subtrees are disjoint by design; even if a user nests one frame
-	// inside another the dedup-by-path step below collapses it to the
-	// first match.
-	seen := map[string]bool{}
-	combined := make([]notesSearchMatch, 0, len(hits))
-	totalFiltered := 0
-	for _, tg := range targets {
+	// Single-frame query (or legacy single-shelf mode): push the subtree prefix
+	// straight into the index so BM25F corpus IDF covers the whole bundle while
+	// results and totals are filtered before limit truncation.
+	if len(targets) == 1 {
+		opts.Prefix = targets[0].Subtree
+		opts.Limit = limit
+		hits, total, err := v.SearchWithTotal(in.Query, opts)
+		if err != nil {
+			return jsonErr("notes_search: %v", err)
+		}
+		combined := make([]notesSearchMatch, 0, len(hits))
 		for _, h := range hits {
-			if !inSubtree(h.Path, tg.Subtree) {
-				continue
-			}
-			if seen[h.Path] {
-				continue
-			}
-			seen[h.Path] = true
-			totalFiltered++
 			combined = append(combined, notesSearchMatch{
-				Frame:   tg.Name,
+				Frame:   targets[0].Name,
 				Path:    h.Path,
 				Title:   h.Title,
 				Snippet: h.Snippet,
@@ -153,27 +128,52 @@ func (t *NotesSearchTool) Execute(_ context.Context, input []byte) ([]byte, erro
 				Score:   h.Score,
 			})
 		}
+		return jsonOK(notesSearchResponse{
+			Query:     in.Query,
+			Vault:     abs,
+			Matches:   combined,
+			Total:     total,
+			Truncated: total > len(combined),
+		})
 	}
 
-	// Stable sort by score desc so the merged view across frames is
-	// still ranked. Equal-score ties keep their fan-out order, which
-	// is deterministic (config list order).
+	// Cross-frame fan-out: query the bundle and attribute each hit to its
+	// most-specific matching frame VaultSubtree (so a specific "work" frame
+	// is not shadowed by an empty "" whole-vault frame).
+	wideOpts := opts
+	wideOpts.Limit = 50
+
+	hits, _, err := v.SearchWithTotal(in.Query, wideOpts)
+	if err != nil {
+		return jsonErr("notes_search: %v", err)
+	}
+
+	seen := map[string]bool{}
+	combined := make([]notesSearchMatch, 0, len(hits))
+	for _, h := range hits {
+		if seen[h.Path] {
+			continue
+		}
+		frameName, matched := bestFrameForPath(targets, h.Path)
+		if !matched {
+			continue
+		}
+		seen[h.Path] = true
+		combined = append(combined, notesSearchMatch{
+			Frame:   frameName,
+			Path:    h.Path,
+			Title:   h.Title,
+			Snippet: h.Snippet,
+			Line:    h.Line,
+			Score:   h.Score,
+		})
+	}
+
 	sort.SliceStable(combined, func(i, j int) bool {
 		return combined[i].Score > combined[j].Score
 	})
 
-	// When a single frame was targeted, the index's own total is a
-	// tight upper bound on the filtered set; we take min(total,
-	// totalFiltered) so the truncated flag stays honest even if the
-	// wide-net cap dropped a tail entry.
-	if in.Frame != "" || !t.env.hasFrames() {
-		if totalFiltered < total {
-			total = totalFiltered
-		}
-	} else {
-		total = totalFiltered
-	}
-
+	total := len(combined)
 	if len(combined) > limit {
 		combined = combined[:limit]
 	}

@@ -5,26 +5,32 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 )
 
 // Cache is the process-wide registry of opened vaults, keyed by
-// absolute path. The 7 notes_* tools share one Cache so a vault opened
-// by notes_get is reused by notes_search, notes_backlinks, etc.
+// (absolute path, resolved format). The 7 notes_* tools share one Cache so a
+// vault opened by notes_get is reused by notes_search, notes_backlinks, etc.
 //
 // Opens are lazy + idempotent: calling Open(path) twice returns the
 // SAME *VaultIndex without re-walking the tree. Concurrent first-opens
-// for the same path are coalesced via sync.Once per entry.
+// for the same key are coalesced via sync.Once per entry.
 type Cache struct {
 	excludes []string
 
 	mu     sync.Mutex
-	vaults map[string]*cacheEntry
+	vaults map[cacheKey]*cacheEntry
+}
+
+type cacheKey struct {
+	abs    string
+	format string
 }
 
 // cacheEntry wraps a VaultIndex with a sync.Once so the lazy build
-// happens at most once per path. err is captured under the same Once
+// happens at most once per (path, format). err is captured under the same Once
 // so a failed first-open propagates to every concurrent caller without
 // re-trying.
 type cacheEntry struct {
@@ -40,22 +46,21 @@ type cacheEntry struct {
 func NewCache(excludes []string) *Cache {
 	out := &Cache{
 		excludes: append([]string(nil), excludes...),
-		vaults:   map[string]*cacheEntry{},
+		vaults:   map[cacheKey]*cacheEntry{},
 	}
 	return out
 }
 
-// Open returns the VaultIndex for vault rooted at path. Lazy build:
-// first call walks the tree, later calls return the cached *VaultIndex.
-//
-// path is canonicalised (~ expansion + filepath.Abs + Clean) before
-// lookup, so `~/.carlos/vault`, `/Users/me/.carlos/vault`, and
-// `/Users/me/.carlos/vault/` all hit the same cache entry.
-//
-// An open failure (missing dir, parse error, walk error) is cached: a
-// later Open(path) for the same broken path returns the same error
-// without retrying. Use ResetPath if a caller wants to force a retry.
+// Open returns the VaultIndex for vault rooted at path using automatic format
+// resolution (OKF v0.3 for declared OKF or empty directories; legacy Obsidian
+// for existing vaults with .obsidian/ or untyped .md notes).
 func (c *Cache) Open(path string) (*VaultIndex, error) {
+	return c.OpenWithFormat(path, "")
+}
+
+// OpenWithFormat returns the VaultIndex for vault rooted at path under the
+// requested format ("okf", "obsidian", or "" for auto-detection).
+func (c *Cache) OpenWithFormat(path, format string) (*VaultIndex, error) {
 	if path == "" {
 		return nil, ErrNoVaultConfigured
 	}
@@ -63,45 +68,75 @@ func (c *Cache) Open(path string) (*VaultIndex, error) {
 	if err != nil {
 		return nil, err
 	}
+	resolvedFormat, err := ResolveVaultFormat(format, abs)
+	if err != nil {
+		return nil, err
+	}
+	return c.openKey(cacheKey{abs: abs, format: resolvedFormat})
+}
 
+// OpenExternal opens an arbitrary external vault (used by obsidian_* tools):
+// defaults to Obsidian mode unless root index.md explicitly declares okf_version.
+func (c *Cache) OpenExternal(path string) (*VaultIndex, error) {
+	if path == "" {
+		return nil, ErrNoVaultConfigured
+	}
+	abs, err := canonicalisePath(path)
+	if err != nil {
+		return nil, err
+	}
+	resolvedFormat := ResolveExternalVaultFormat(abs)
+	return c.openKey(cacheKey{abs: abs, format: resolvedFormat})
+}
+
+func (c *Cache) openKey(key cacheKey) (*VaultIndex, error) {
 	c.mu.Lock()
-	entry, ok := c.vaults[abs]
+	entry, ok := c.vaults[key]
 	if !ok {
 		entry = &cacheEntry{}
-		c.vaults[abs] = entry
+		c.vaults[key] = entry
 	}
 	c.mu.Unlock()
 
 	entry.once.Do(func() {
-		vi, oerr := newVaultIndex(abs, c.excludes)
+		vi, oerr := newVaultIndexWithFormat(key.abs, key.format, c.excludes)
 		entry.index = vi
 		entry.err = oerr
 	})
 	return entry.index, entry.err
 }
 
-// ResetPath drops the cached entry for path, letting a subsequent
-// Open(path) re-walk from scratch. Useful in tests + reserved for a
-// future "vault watcher detected a directory rename" code path.
+// ResetPath drops all cached entries for path (across all formats), letting a
+// subsequent Open(path) re-walk from scratch.
 func (c *Cache) ResetPath(path string) {
 	abs, err := canonicalisePath(path)
 	if err != nil {
 		return
 	}
 	c.mu.Lock()
-	delete(c.vaults, abs)
+	for k := range c.vaults {
+		if k.abs == abs {
+			delete(c.vaults, k)
+		}
+	}
 	c.mu.Unlock()
 }
 
-// Keys returns every cached vault path, sorted. Test-only; not used
+// Keys returns every unique cached vault path, sorted. Test-only; not used
 // from the tool layer.
 func (c *Cache) Keys() []string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	seen := make(map[string]bool, len(c.vaults))
 	out := make([]string, 0, len(c.vaults))
 	for k := range c.vaults {
-		out = append(out, k)
+		if seen[k.abs] {
+			continue
+		}
+		seen[k.abs] = true
+		out = append(out, k.abs)
 	}
+	sort.Strings(out)
 	return out
 }
 

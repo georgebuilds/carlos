@@ -22,7 +22,7 @@ func NewNotesResolveTool(env *notesEnv) *NotesResolveTool {
 func (*NotesResolveTool) Name() string { return "notes_resolve" }
 
 func (*NotesResolveTool) Description() string {
-	return "Resolve a wikilink (with or without `[[brackets]]`) to its target relpath in your configured Obsidian vault. Returns the candidate list when the target title appears in multiple folders. Use obsidian_resolve to query a different vault. Pass `frame:` to restrict resolution to that frame's vault_subtree; when omitted, defaults to the active frame's subtree."
+	return "Resolve a note reference (relative Markdown path, bare stem, or legacy wikilink) to its target relpath in your configured notes vault. Returns the candidate list when the target appears in multiple folders. Use obsidian_resolve to query a different vault. Pass `frame:` to restrict resolution to that frame's vault_subtree; when omitted, defaults to the active frame's subtree."
 }
 
 func (*NotesResolveTool) Schema() []byte {

@@ -193,9 +193,17 @@ type GatewayRetry struct {
 	BackoffMax     string `json:"backoff_max,omitempty"`
 }
 
-// VaultConfig captures the user's primary vault location + the glob
-// patterns excluded from indexing. The same patterns are applied to
-// any ad-hoc vault opened via the per-call `vault:` override.
+// VaultFormat* are the valid explicit values for VaultConfig.Format.
+// Empty string triggers non-destructive auto-detection in internal/notes.
+const (
+	VaultFormatOKF      = "okf"
+	VaultFormatObsidian = "obsidian"
+)
+
+// VaultConfig captures the user's primary notes root, its format ("okf" or
+// "obsidian"; empty auto-detects), and glob patterns excluded from indexing.
+// The same patterns are applied to any ad-hoc vault opened via the per-call
+// `vault:` override.
 //
 // Path may use `~` for the home directory; the notes package canonicalises
 // it (filepath.Abs + Clean) on first Open. An empty Path means "no vault
@@ -207,12 +215,15 @@ type GatewayRetry struct {
 // and everything under it" (e.g. `templates/**`).
 type VaultConfig struct {
 	Path    string   `json:"path,omitempty"`
+	Format  string   `json:"format,omitempty"`
 	Exclude []string `json:"exclude,omitempty"`
 }
 
-// TodosConfig is the on-disk shape of the todos: block. Out of the box, todos
-// live as `- [ ] task` checkbox lines in the Obsidian vault, scoped per frame
-// via each frame's vault_subtree. Users who keep tasks elsewhere declare
+// TodosConfig is the on-disk shape of the todos: block. On OKF v0.3 setups,
+// built-in local tasks live under ~/.carlos/todos/<frame>/todos.md outside
+// the knowledge bundle (overridable via Path). On legacy Obsidian setups,
+// tasks default to checkbox lines inside the vault, scoped per frame via
+// each frame's vault_subtree. Users who keep tasks elsewhere declare
 // external backends here and point individual frames at them through the
 // frame's capabilities.todos.backend setting.
 //
@@ -220,12 +231,16 @@ type VaultConfig struct {
 // `todos: {}` line.
 type TodosConfig struct {
 	// DefaultBackend is the backend a frame uses when it does not pin one in
-	// capabilities.todos.backend. Empty means "obsidian".
+	// capabilities.todos.backend. Empty means "obsidian" (the built-in file store).
 	DefaultBackend string `json:"default_backend,omitempty"`
-	// Inbox is the vault-relative filename (within a frame's subtree) that
-	// todo_add appends new tasks to. Empty means "todos.md".
+	// Path overrides the root directory for the built-in local markdown task
+	// store. When empty, resolves to ~/.carlos/todos on OKF setups and to
+	// vault.path on legacy Obsidian setups.
+	Path string `json:"path,omitempty"`
+	// Inbox is the per-frame inbox filename that todo_add appends new tasks
+	// to. Empty means "todos.md".
 	Inbox string `json:"inbox,omitempty"`
-	// Backends declares external (non-Obsidian) task backends, keyed by the
+	// Backends declares external (non-built-in) task backends, keyed by the
 	// name a frame references in capabilities.todos.backend.
 	Backends map[string]TodoBackendConfig `json:"backends,omitempty"`
 }
@@ -332,6 +347,18 @@ func DefaultDir() string {
 	return filepath.Dir(DefaultPath())
 }
 
+// DefaultTodosDir returns the default root directory for decoupled built-in
+// local task files on OKF v0.3 setups (~/.carlos/todos).
+func DefaultTodosDir() string {
+	return filepath.Join(DefaultDir(), "todos")
+}
+
+// DefaultMigrationsDir returns the directory where migration manifests are
+// recorded outside the knowledge bundle (~/.carlos/migrations).
+func DefaultMigrationsDir() string {
+	return filepath.Join(DefaultDir(), "migrations")
+}
+
 // Load parses the YAML at path. Returns (nil, os.ErrNotExist) - wrapped - if
 // the file is absent, so callers can distinguish "no config yet, run
 // onboarding" from "config exists but failed to parse".
@@ -360,6 +387,11 @@ func Load(path string) (*Config, error) {
 		if !frame.IsValidName(f.Name) {
 			return nil, fmt.Errorf("config: invalid frame name %q in %s: must match ^[a-z][a-z0-9_-]{0,30}$", f.Name, path)
 		}
+	}
+	switch cfg.Vault.Format {
+	case "", VaultFormatOKF, VaultFormatObsidian:
+	default:
+		return nil, fmt.Errorf("config: invalid vault.format %q in %s (want %q or %q)", cfg.Vault.Format, path, VaultFormatOKF, VaultFormatObsidian)
 	}
 	// Validate external todo backends at load so a hand-edited typo fails
 	// loudly at startup rather than surfacing only when a frame routes a todo

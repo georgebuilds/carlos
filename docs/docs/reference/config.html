@@ -74,6 +74,11 @@
 ├── <span class="key">trusted-workspaces.json</span>    <span class="com"># Phase T-2 trust store; 0600; atomic writes</span>
 ├── <span class="key">shell-history</span>              <span class="com"># Phase U history file (shared across frames)</span>
 ├── <span class="key">daemon.sock</span>                <span class="com"># UDS for daemon IPC (when enabled)</span>
+├── <span class="key">notes/</span>                     <span class="com"># default OKF v0.3 bundle (index.md, log.md, personal/index.md)</span>
+├── <span class="key">todos/</span>
+│   └── <span class="key">&lt;frame&gt;/</span><span class="val">todos.md</span>       <span class="com"># decoupled built-in local tasks on OKF setups</span>
+├── <span class="key">migrations/</span>
+│   └── <span class="val">&lt;id&gt;.json</span>              <span class="com"># Obsidian-to-OKF migration manifests (0600)</span>
 └── <span class="key">frames/</span>
     └── <span class="key">&lt;name&gt;/</span>
         ├── <span class="key">research/</span><span class="val">&lt;slug&gt;-&lt;unix-ts&gt;.md</span>
@@ -116,7 +121,11 @@
   <span class="key">convention</span>: <span class="val">agents</span>   <span class="com"># "agents" (default, open standard) or "claude"</span>
 
 <span class="key">vault</span>:
-  <span class="key">path</span>: <span class="str">~/.carlos/vault</span>        <span class="com"># or an Obsidian root using &lt;root&gt;/carlos/</span>
+  <span class="key">path</span>: <span class="str">~/.carlos/notes</span>        <span class="com"># default OKF v0.3 bundle (existing Obsidian vaults auto-detect)</span>
+  <span class="key">format</span>: <span class="val">okf</span>                  <span class="com"># "okf" (default for new setups) or "obsidian" (legacy, deprecated)</span>
+
+<span class="key">todos</span>:
+  <span class="key">path</span>: <span class="str">~/.carlos/todos</span>        <span class="com"># optional override; defaults to ~/.carlos/todos on OKF setups</span>
 
 <span class="key">daemon</span>:
   <span class="key">enabled</span>: <span class="val">false</span>

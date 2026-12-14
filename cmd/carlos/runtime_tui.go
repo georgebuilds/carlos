@@ -141,6 +141,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 	// the timeout is the same 2s ceiling.
 	defer checkBrewAtExit(panel)
 	queueGatewayOrphaned(cfg, panel)
+	queueLegacyObsidianVault(cfg, panel)
 	home, _ := os.UserHomeDir()
 	queueFrameMigration(home, panel)
 	dbPath := filepath.Join(home, ".carlos", "state.db")
@@ -430,6 +431,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 				Append:       activeFrame.SystemPromptAppend,
 				Mode:         frame.EffectiveMode(activeFrame),
 				VaultPath:    cfg.Vault.Path,
+				VaultFormat:  tools.ResolveVaultFormat(cfg.Vault),
 				VaultSubtree: activeFrame.VaultSubtree,
 				CwdHints:     activeFrame.CwdHints,
 				Capabilities: extractCapabilityBackends(activeFrame),
@@ -602,6 +604,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 			Append:       f.SystemPromptAppend,
 			Mode:         frame.EffectiveMode(*f),
 			VaultPath:    cfg.Vault.Path,
+			VaultFormat:  tools.ResolveVaultFormat(cfg.Vault),
 			VaultSubtree: f.VaultSubtree,
 			CwdHints:     f.CwdHints,
 			Capabilities: extractCapabilityBackends(*f),
@@ -672,6 +675,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 				Append:       af.SystemPromptAppend,
 				Mode:         frame.EffectiveMode(*af),
 				VaultPath:    cfg.Vault.Path,
+				VaultFormat:  tools.ResolveVaultFormat(cfg.Vault),
 				VaultSubtree: af.VaultSubtree,
 				CwdHints:     af.CwdHints,
 				Capabilities: extractCapabilityBackends(*af),

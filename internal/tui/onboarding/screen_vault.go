@@ -8,6 +8,7 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/georgebuilds/carlos/internal/notes"
 )
 
 // DefaultVaultPath returns the suggested vault location. We keep notes
@@ -28,28 +29,56 @@ func DefaultVaultPath() string {
 
 // vaultModel is the vault-path picker. Single text input prefilled with
 // the default; empty input falls back to the default; on submit we
-// MkdirAll the chosen path at 0o700 so the notes_* tools have somewhere
-// to land on the very next launch.
+// MkdirAll the chosen path at 0o700, detect OKF vs legacy Obsidian, and
+// scaffold a valid OKF v0.3 bundle when the target directory is empty.
 type vaultModel struct {
 	input textinput.Model
-	// mkdirErr captures a failure to create the chosen directory so
+	// detected holds the live non-destructive format probe for the typed path.
+	detected notes.VaultInspection
+	// mkdirErr captures a failure to create or scaffold the chosen directory so
 	// we can surface it without crashing the onboarding flow.
 	mkdirErr error
 }
 
 // vaultResult is what Flow consumes on advance.
-type vaultResult struct{ path string }
+type vaultResult struct {
+	path   string
+	format string
+}
 
 func newVaultModel() vaultModel {
+	return newVaultModelWithInitial(DefaultVaultPath())
+}
+
+func newVaultModelWithInitial(initial string) vaultModel {
 	def := DefaultVaultPath()
+	val := strings.TrimSpace(initial)
+	if val == "" {
+		val = def
+	}
 	ti := textinput.New()
 	ti.Placeholder = def
-	ti.SetValue(def)
+	ti.SetValue(val)
 	ti.CharLimit = 256
 	ti.Width = vaultInputMax
 	ti.Prompt = "> "
 	ti.Focus()
-	return vaultModel{input: ti}
+	m := vaultModel{input: ti}
+	m.refreshDetection()
+	return m
+}
+
+func (m *vaultModel) refreshDetection() {
+	raw := strings.TrimSpace(m.input.Value())
+	if raw == "" {
+		raw = DefaultVaultPath()
+	}
+	insp, err := notes.InspectVaultDir(expandTilde(raw))
+	if err != nil {
+		m.detected = notes.VaultInspection{Format: notes.FormatOKF}
+		return
+	}
+	m.detected = insp
 }
 
 // vaultInputMax is the vault-path input's design width on a roomy pane;
@@ -78,11 +107,24 @@ func (m vaultModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.mkdirErr = err
 				return m, nil
 			}
-			return m, nextScreen(vaultResult{path: path})
+			format, err := notes.ResolveVaultFormat("", path)
+			if err != nil {
+				m.mkdirErr = err
+				return m, nil
+			}
+			if format == notes.FormatOKF {
+				if _, err := notes.ScaffoldOKFBundle(path); err != nil {
+					m.mkdirErr = err
+					return m, nil
+				}
+			}
+			m.mkdirErr = nil
+			return m, nextScreen(vaultResult{path: path, format: format})
 		}
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
+	m.refreshDetection()
 	return m, cmd
 }
 
@@ -93,20 +135,35 @@ func (m vaultModel) View() string {
 		"Where should carlos store notes the notes_* tools read and write?"))
 	sb.WriteString("\n")
 	sb.WriteString(styleHint.Render(
-		"Press enter for the default, or paste an existing Obsidian vault path."))
+		"Press enter for the default OKF v0.3 bundle, or paste an existing vault path."))
 	sb.WriteString("\n\n")
 	sb.WriteString(m.input.View())
-	sb.WriteString("\n")
+	sb.WriteString("\n\n")
+	sb.WriteString(m.renderDetectedBadge())
 	if m.mkdirErr != nil {
 		// Stay on the screen so the user can correct the path. Errors
 		// here are usually "you typed /Volumes/missing" or "perm
 		// denied" - both recoverable by editing the field.
 		errStyle := lipgloss.NewStyle().Foreground(colorAccent).Bold(true)
-		sb.WriteString("\n")
+		sb.WriteString("\n\n")
 		sb.WriteString(errStyle.Render("couldn't create that path: "))
 		sb.WriteString(styleHint.Render(m.mkdirErr.Error()))
 	}
 	return sb.String()
+}
+
+func (m vaultModel) renderDetectedBadge() string {
+	label := styleKey.Render("format: ")
+	switch {
+	case m.detected.HasOKFIndex:
+		return label + styleHint.Render("OKF v0.3 (existing bundle detected; will attach without overwriting)")
+	case m.detected.Format == notes.FormatObsidian:
+		return label + styleHint.Render("legacy Obsidian (deprecated; attaches non-destructively; run 'carlos notes migrate' when ready)")
+	case !m.detected.Exists || m.detected.Empty:
+		return label + styleHint.Render("OKF v0.3 (new bundle; will scaffold index.md, log.md, personal/index.md)")
+	default:
+		return label + styleHint.Render("OKF v0.3")
+	}
 }
 
 // expandTilde resolves a leading "~" or "~/" against $HOME. Anything

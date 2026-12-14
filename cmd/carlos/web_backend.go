@@ -140,6 +140,7 @@ func newCarlosBackend(ctx context.Context, cfg *config.Config, log *agent.SQLite
 				Append:       f.SystemPromptAppend,
 				Mode:         frame.EffectiveMode(*f),
 				VaultPath:    cfg.Vault.Path,
+				VaultFormat:  tools.ResolveVaultFormat(cfg.Vault),
 				VaultSubtree: f.VaultSubtree,
 				CwdHints:     f.CwdHints,
 				Capabilities: extractCapabilityBackends(*f),

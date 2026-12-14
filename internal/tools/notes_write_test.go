@@ -16,7 +16,7 @@ func newWriteEnv(t *testing.T) (*notesEnv, string) {
 	t.Helper()
 	dir := t.TempDir()
 	return newNotesEnvWithFrames(
-		config.VaultConfig{Path: dir},
+		config.VaultConfig{Path: dir, Format: config.VaultFormatObsidian},
 		frame.Config{
 			Default: "personal",
 			Active:  "personal",

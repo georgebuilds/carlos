@@ -23,7 +23,7 @@ func NewNotesRecentTool(env *notesEnv) *NotesRecentTool { return &NotesRecentToo
 func (*NotesRecentTool) Name() string { return "notes_recent" }
 
 func (*NotesRecentTool) Description() string {
-	return "Return the most-recently-modified notes in your configured Obsidian vault. Optional `since` window (e.g. `24h`, `7d`). For \"what was I working on\" context recovery. Use obsidian_recent to query a different vault. When frames are configured, an omitted `frame:` fans out across every frame's vault_subtree and labels each hit with its source frame; pass `frame:` to restrict to that one frame's subtree."
+	return "Return the most-recently-modified notes in your configured notes vault. Optional `since` window (e.g. `24h`, `7d`). For \"what was I working on\" context recovery. Use obsidian_recent to query a different vault. When frames are configured, an omitted `frame:` fans out across every frame's vault_subtree and labels each hit with its source frame; pass `frame:` to restrict to that one frame's subtree."
 }
 
 func (*NotesRecentTool) Schema() []byte {
@@ -101,23 +101,22 @@ func (t *NotesRecentTool) Execute(_ context.Context, input []byte) ([]byte, erro
 
 	seen := map[string]bool{}
 	combined := make([]notesRecentEntry, 0, len(hits))
-	for _, tg := range targets {
-		for _, n := range hits {
-			if !inSubtree(n.Path, tg.Subtree) {
-				continue
-			}
-			if seen[n.Path] {
-				continue
-			}
-			seen[n.Path] = true
-			combined = append(combined, notesRecentEntry{
-				Frame:    tg.Name,
-				Path:     n.Path,
-				Title:    n.Title,
-				Modified: n.ModTime.UTC().Format("2006-01-02T15:04:05Z"),
-				Tags:     n.Tags,
-			})
+	for _, n := range hits {
+		if seen[n.Path] {
+			continue
 		}
+		frameName, matched := bestFrameForPath(targets, n.Path)
+		if !matched {
+			continue
+		}
+		seen[n.Path] = true
+		combined = append(combined, notesRecentEntry{
+			Frame:    frameName,
+			Path:     n.Path,
+			Title:    n.Title,
+			Modified: n.ModTime.UTC().Format("2006-01-02T15:04:05Z"),
+			Tags:     n.Tags,
+		})
 	}
 	// Re-sort by modtime desc across frames (Recent returns desc per
 	// scan but our fan out interleaves them).
