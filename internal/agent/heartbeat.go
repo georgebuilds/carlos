@@ -211,6 +211,14 @@ func (h *HeartbeatTicker) Active() int {
 	return len(h.tickers)
 }
 
+// Has reports whether a heartbeat ticker is currently registered for agentID.
+func (h *HeartbeatTicker) Has(agentID string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	_, ok := h.tickers[agentID]
+	return ok
+}
+
 // OnOrphanFunc is invoked once per agent the sweeper transitions to
 // orphaned. The callback runs synchronously on the sweep goroutine;
 // keep it fast or hand off to a worker.

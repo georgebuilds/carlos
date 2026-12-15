@@ -995,6 +995,24 @@ func (s *Supervisor) StartHeartbeat(ctx context.Context, agentID string) {
 	s.heartbeat.Start(ctx, agentID)
 }
 
+// StopHeartbeat cancels and drains the heartbeat ticker for agentID.
+// Idempotent: a no-op if no ticker is running for agentID.
+func (s *Supervisor) StopHeartbeat(agentID string) {
+	if s == nil || s.heartbeat == nil || agentID == "" {
+		return
+	}
+	s.heartbeat.Stop(agentID)
+}
+
+// HasHeartbeat reports whether the supervisor currently tracks a live
+// heartbeat ticker for agentID.
+func (s *Supervisor) HasHeartbeat(agentID string) bool {
+	if s == nil || s.heartbeat == nil || agentID == "" {
+		return false
+	}
+	return s.heartbeat.Has(agentID)
+}
+
 func (s *Supervisor) RunTracker() *Tracker {
 	s.mu.Lock()
 	defer s.mu.Unlock()

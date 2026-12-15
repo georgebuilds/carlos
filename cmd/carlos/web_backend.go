@@ -206,6 +206,10 @@ func (b *carlosBackend) newLayered(fallback agent.Approver) *agent.LayeredApprov
 // Refuses with ErrThreadOwned when another live process holds the thread
 // (fresh heartbeat), the single-owner guard (spec §11.1).
 func (b *carlosBackend) Attach(ctx context.Context, id string) error {
+	return b.attachWithTitle(ctx, id, "")
+}
+
+func (b *carlosBackend) attachWithTitle(ctx context.Context, id, title string) error {
 	b.mu.Lock()
 	if _, ok := b.attached[id]; ok {
 		b.mu.Unlock()
@@ -226,7 +230,7 @@ func (b *carlosBackend) Attach(ctx context.Context, id string) error {
 	// of ensureDefaultAgent; run it inline on the brand-new branch to keep
 	// this path's behaviour identical (diagnostics were io.Discard before
 	// the split too).
-	created, err := ensureDefaultAgent(ctx, b.log, id, b.dispatch.name, b.dispatch.model, b.cfg.UserName)
+	created, err := ensureDefaultAgentWithTitle(ctx, b.log, id, b.dispatch.name, b.dispatch.model, b.cfg.UserName, title)
 	if err != nil {
 		return err
 	}
@@ -285,6 +289,7 @@ func (b *carlosBackend) Detach(id string) error {
 	wt.loop.Stop()
 	wt.approver.Close()
 	wt.cancel()
+	b.sup.StopHeartbeat(id)
 	return nil
 }
 
@@ -321,21 +326,12 @@ func (b *carlosBackend) CreateThread(ctx context.Context, title string) (web.Thr
 	if err != nil {
 		return web.ThreadSummary{}, err
 	}
-	// Slice 9f: prune split out of ensureDefaultAgent; CreateThread always
-	// takes the brand-new branch, so fire it inline exactly as before.
-	created, err := ensureDefaultAgent(ctx, b.log, id, b.dispatch.name, b.dispatch.model, b.cfg.UserName)
-	if err != nil {
-		return web.ThreadSummary{}, err
-	}
-	if created {
-		pruneEmptyOrphans(ctx, b.log, io.Discard)
-	}
-	if err := b.Attach(ctx, id); err != nil {
-		return web.ThreadSummary{}, err
-	}
 	t := title
 	if t == "" {
 		t = "chat with " + b.cfg.UserName + " (" + b.dispatch.name + ")"
+	}
+	if err := b.attachWithTitle(ctx, id, t); err != nil {
+		return web.ThreadSummary{}, err
 	}
 	now := time.Now().UTC().Format(time.RFC3339Nano)
 	return web.ThreadSummary{
