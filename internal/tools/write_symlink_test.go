@@ -116,3 +116,53 @@ func TestAtomicCreate_WritesNewLeavingNoTemp(t *testing.T) {
 		t.Errorf("expected only the created file, got %d dir entries", len(entries))
 	}
 }
+
+func TestEdit_RejectsSymlinkEscapeFromSandbox(t *testing.T) {
+	root := t.TempDir()
+	base := filepath.Join(root, "worktree")
+	outside := filepath.Join(root, "outside")
+	for _, d := range []string{base, outside} {
+		if err := os.Mkdir(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	victim := filepath.Join(outside, "secret.txt")
+	if err := os.WriteFile(victim, []byte("original"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(base, "escape")); err != nil {
+		t.Fatal(err)
+	}
+
+	in, _ := json.Marshal(map[string]any{
+		"path": "escape/secret.txt", "search": "original", "replace": "pwned",
+	})
+	_, err := (&EditTool{BaseDir: base}).Execute(context.Background(), in)
+	if err == nil || !strings.Contains(err.Error(), "containment") {
+		t.Fatalf("want symlink-containment error, got %v", err)
+	}
+	if got, _ := os.ReadFile(victim); string(got) != "original" {
+		t.Errorf("victim modified through symlink: %q", got)
+	}
+}
+
+func TestEdit_AbsolutePathBypassesContainment(t *testing.T) {
+	root := t.TempDir()
+	base := filepath.Join(root, "worktree")
+	if err := os.Mkdir(base, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target := filepath.Join(root, "explicit.txt")
+	if err := os.WriteFile(target, []byte("old"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	in, _ := json.Marshal(map[string]any{
+		"path": target, "search": "old", "replace": "new",
+	})
+	if _, err := (&EditTool{BaseDir: base}).Execute(context.Background(), in); err != nil {
+		t.Fatalf("absolute edit should be honoured: %v", err)
+	}
+	if b, _ := os.ReadFile(target); string(b) != "new" {
+		t.Errorf("absolute edit content = %q", b)
+	}
+}

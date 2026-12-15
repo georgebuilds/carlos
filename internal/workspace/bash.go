@@ -74,7 +74,7 @@ var readOnlyVerbs = map[string]map[string]bool{
 // goal is to make the classifier dumb on purpose: "git status" is
 // allowed; `"git status && rm -rf /"` is not.
 var disallowedShellMetacharacters = []string{
-	";", "&&", "||", "|", ">", "<", "`", "$(", "$((", ">>", "<<", "\n", "\r",
+	";", "&", "&&", "||", "|", ">", "<", "`", "$(", "$((", ">>", "<<", "\n", "\r",
 }
 
 // disallowedFlagsByVerb - fine-grained denial for verbs that have a
@@ -141,14 +141,6 @@ func IsReadOnly(cmd string) bool {
 	tokens := tokenize(cmd)
 	if len(tokens) == 0 {
 		return false
-	}
-	// Plain `&` as its own token is shell backgrounding -
-	// `cat foo & rm` splits into ["cat","foo","&","rm"] and slips
-	// past the `&&` substring check above.
-	for _, tok := range tokens {
-		if tok == "&" {
-			return false
-		}
 	}
 	verb := tokens[0]
 	subAllow, ok := readOnlyVerbs[verb]
