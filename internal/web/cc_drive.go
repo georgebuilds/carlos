@@ -107,14 +107,59 @@ func (b *CCBackend) Attach(ctx context.Context, id string) error {
 		cwd = ccScanSession(data).Cwd
 	}
 
-	drv, err := startCCDriver(b.lifeCtx, id, uuid, cwd, b.hookCommand(id), b.hub.Publish, false)
+	drv, err := startCCDriver(b.lifeCtx, id, uuid, cwd, b.hookCommand(id), b.hub.Publish, false, func(d *ccDriver) {
+		b.handleDriverExit(id, d)
+	})
 	if err != nil {
 		return fmt.Errorf("cc: start driver: %w", err)
 	}
 	b.driveMu.Lock()
-	b.drivers[id] = drv
-	b.driveMu.Unlock()
+	select {
+	case <-drv.done:
+		b.driveMu.Unlock()
+		b.denyPendingForThread(id)
+		return fmt.Errorf("cc: driver exited immediately")
+	default:
+		b.drivers[id] = drv
+		b.driveMu.Unlock()
+	}
 	return nil
+}
+
+func (b *CCBackend) handleDriverExit(id string, drv *ccDriver) {
+	b.driveMu.Lock()
+	if b.drivers[id] != drv {
+		b.driveMu.Unlock()
+		return
+	}
+	delete(b.drivers, id)
+	delete(b.created, id)
+	b.driveMu.Unlock()
+	b.denyPendingForThread(id)
+}
+
+// Shutdown stops every driven CC subprocess and denies any pending approvals.
+// Safe to call in observe-only mode and idempotent.
+func (b *CCBackend) Shutdown() {
+	if !b.driveEnabled() {
+		return
+	}
+	b.driveMu.Lock()
+	ids := make([]string, 0, len(b.drivers))
+	for id := range b.drivers {
+		ids = append(ids, id)
+	}
+	for reqID, p := range b.pending {
+		delete(b.pending, reqID)
+		select {
+		case p.reply <- "deny":
+		default:
+		}
+	}
+	b.driveMu.Unlock()
+	for _, id := range ids {
+		_ = b.Detach(id)
+	}
 }
 
 // Detach stops the subprocess and denies any approval still blocked on it.
@@ -168,7 +213,16 @@ func (b *CCBackend) RequestApproval(thread, name string, input json.RawMessage) 
 	b.driveMu.Unlock()
 
 	b.hub.Publish(ev)
-	decision := <-p.reply // blocks; detach/resolve send here
+	var doneCh <-chan struct{}
+	if b.lifeCtx != nil {
+		doneCh = b.lifeCtx.Done()
+	}
+	var decision string
+	select {
+	case decision = <-p.reply: // detach/resolve/shutdown send here
+	case <-doneCh:
+		decision = "deny"
+	}
 
 	b.driveMu.Lock()
 	delete(b.pending, reqID)
@@ -197,10 +251,12 @@ func (b *CCBackend) Resolve(thread, requestID, decision string) error {
 	}
 	b.driveMu.Lock()
 	p, ok := b.pending[requestID]
-	b.driveMu.Unlock()
-	if !ok {
+	if !ok || p.thread != thread {
+		b.driveMu.Unlock()
 		return fmt.Errorf("cc: unknown or expired approval %q", requestID)
 	}
+	delete(b.pending, requestID)
+	b.driveMu.Unlock()
 	select {
 	case p.reply <- d:
 	default:
@@ -211,8 +267,9 @@ func (b *CCBackend) Resolve(thread, requestID, decision string) error {
 func (b *CCBackend) denyPendingForThread(thread string) {
 	b.driveMu.Lock()
 	defer b.driveMu.Unlock()
-	for _, p := range b.pending {
+	for reqID, p := range b.pending {
 		if p.thread == thread {
+			delete(b.pending, reqID)
 			select {
 			case p.reply <- "deny":
 			default:
@@ -269,13 +326,12 @@ func (b *CCBackend) CreateThread(ctx context.Context, title string) (ThreadSumma
 	id := ccBackendName + ":" + uuid
 	cwd := b.newCwd
 
-	drv, err := startCCDriver(b.lifeCtx, id, uuid, cwd, b.hookCommand(id), b.hub.Publish, true)
+	drv, err := startCCDriver(b.lifeCtx, id, uuid, cwd, b.hookCommand(id), b.hub.Publish, true, func(d *ccDriver) {
+		b.handleDriverExit(id, d)
+	})
 	if err != nil {
 		return ThreadSummary{}, fmt.Errorf("cc: start session: %w", err)
 	}
-	b.driveMu.Lock()
-	b.drivers[id] = drv
-	b.driveMu.Unlock()
 
 	t := title
 	if t == "" {
@@ -291,11 +347,20 @@ func (b *CCBackend) CreateThread(ctx context.Context, title string) (ThreadSumma
 		Attached: true, CreatedAt: now, UpdatedAt: now,
 		Frame: frame, Backend: ccBackendName, Capabilities: b.caps(),
 	}
-	// Stash the summary so GetThread (and thus the roster) can surface this
-	// session in the window before its JSONL is written on the first turn.
+	// Register the driver and stash the summary atomically so GetThread
+	// surfaces the session before its JSONL is written, and an immediate
+	// subprocess exit leaves no stale driver or summary behind.
 	b.driveMu.Lock()
-	b.created[id] = summary
-	b.driveMu.Unlock()
+	select {
+	case <-drv.done:
+		b.driveMu.Unlock()
+		b.denyPendingForThread(id)
+		return ThreadSummary{}, fmt.Errorf("cc: session exited immediately")
+	default:
+		b.drivers[id] = drv
+		b.created[id] = summary
+		b.driveMu.Unlock()
+	}
 	return summary, nil
 }
 

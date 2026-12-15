@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http/httptest"
+	"os/exec"
 	"strings"
 	"testing"
 	"time"
@@ -176,5 +177,189 @@ func TestServer_CCHookEndpoint(t *testing.T) {
 	_ = json.Unmarshal(rec.Body.Bytes(), &out)
 	if out.Decision != "deny" {
 		t.Errorf("hook decision = %q, want deny", out.Decision)
+	}
+}
+
+func TestCCBackend_ResolveRejectsCrossThreadAndDuplicate(t *testing.T) {
+	b := driveBackend(t)
+	got := make(chan string, 1)
+	go func() {
+		got <- b.RequestApproval("cc:t1", "Bash", json.RawMessage(`{"command":"ls"}`))
+	}()
+
+	var reqID string
+	for i := 0; i < 200 && reqID == ""; i++ {
+		for _, ev := range b.PendingApprovals("cc:t1") {
+			reqID = ev.Data.(map[string]any)["request_id"].(string)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if reqID == "" {
+		t.Fatal("approval never registered")
+	}
+
+	// Wrong thread must be rejected and must not resolve cc:t1's prompt.
+	if err := b.Resolve("cc:t2", reqID, "allow"); err == nil {
+		t.Fatalf("Resolve with wrong thread succeeded, want error")
+	}
+	if pend := b.PendingApprovals("cc:t1"); len(pend) != 1 {
+		t.Fatalf("PendingApprovals(cc:t1) = %d after wrong-thread resolve, want 1", len(pend))
+	}
+
+	// Right thread resolves once; a duplicate call must return an error.
+	if err := b.Resolve("cc:t1", reqID, "allow"); err != nil {
+		t.Fatalf("Resolve on owning thread failed: %v", err)
+	}
+	if err := b.Resolve("cc:t1", reqID, "deny"); err == nil {
+		t.Fatalf("duplicate Resolve succeeded, want error")
+	}
+	select {
+	case d := <-got:
+		if d != "allow" {
+			t.Fatalf("decision = %q, want allow", d)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("RequestApproval never returned")
+	}
+}
+
+func TestCCBackend_RequestApprovalUnblocksOnLifeCtxCancel(t *testing.T) {
+	lifeCtx, cancel := context.WithCancel(context.Background())
+	b := newCCBackendAt(t.TempDir())
+	b.EnableDrive(lifeCtx, newEphemeralHub(), "http://127.0.0.1:0", "tok", "/bin/carlos")
+
+	got := make(chan string, 1)
+	go func() {
+		got <- b.RequestApproval("cc:t1", "Bash", nil)
+	}()
+	for i := 0; i < 200; i++ {
+		if len(b.PendingApprovals("cc:t1")) == 1 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+
+	select {
+	case d := <-got:
+		if d != "deny" {
+			t.Fatalf("decision on lifeCtx cancel = %q, want deny", d)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("RequestApproval blocked after lifeCtx cancellation")
+	}
+	if pend := b.PendingApprovals("cc:t1"); len(pend) != 0 {
+		t.Fatalf("PendingApprovals = %d after shutdown, want 0", len(pend))
+	}
+}
+
+func TestCCBackend_ShutdownStopsDriversAndDeniesPending(t *testing.T) {
+	orig := newCCCommand
+	newCCCommand = func(ctx context.Context, _ ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "/bin/sh", "-c", "exec sleep 30")
+	}
+	t.Cleanup(func() { newCCCommand = orig })
+
+	b := driveBackend(t)
+	summary, err := b.CreateThread(context.Background(), "shutdown test")
+	if err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+	if !b.Attached(summary.ID) {
+		t.Fatalf("thread %s should be attached", summary.ID)
+	}
+
+	b.driveMu.Lock()
+	drv := b.drivers[summary.ID]
+	b.driveMu.Unlock()
+
+	got := make(chan string, 1)
+	go func() {
+		got <- b.RequestApproval(summary.ID, "Bash", nil)
+	}()
+	for i := 0; i < 200; i++ {
+		if len(b.PendingApprovals(summary.ID)) == 1 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	b.Shutdown()
+
+	if b.Attached(summary.ID) {
+		t.Fatalf("thread %s still attached after Shutdown", summary.ID)
+	}
+	select {
+	case d := <-got:
+		if d != "deny" {
+			t.Fatalf("decision after Shutdown = %q, want deny", d)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("RequestApproval did not unblock on Shutdown")
+	}
+	if drv.cmd.ProcessState == nil {
+		t.Fatalf("driver subprocess was not reaped on Shutdown")
+	}
+}
+
+func TestCCBackend_DriverExitReapsDetachesAndDeniesPending(t *testing.T) {
+	orig := newCCCommand
+	newCCCommand = func(ctx context.Context, _ ...string) *exec.Cmd {
+		// Exit as soon as one line is read from stdin.
+		return exec.CommandContext(ctx, "/bin/sh", "-c", "IFS= read -r _")
+	}
+	t.Cleanup(func() { newCCCommand = orig })
+
+	b := driveBackend(t)
+	summary, err := b.CreateThread(context.Background(), "exit test")
+	if err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+	b.driveMu.Lock()
+	drv := b.drivers[summary.ID]
+	b.driveMu.Unlock()
+
+	got := make(chan string, 1)
+	go func() {
+		got <- b.RequestApproval(summary.ID, "Bash", nil)
+	}()
+	for i := 0; i < 200; i++ {
+		if len(b.PendingApprovals(summary.ID)) == 1 {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	// Sending a turn causes the fake subprocess to exit cleanly on its own.
+	if _, err := b.Send(context.Background(), summary.ID, "trigger exit"); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	// Driver exit callback must reap the process, detach the thread, and deny pending approvals.
+	deadline := time.Now().Add(2 * time.Second)
+	for b.Attached(summary.ID) && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if b.Attached(summary.ID) {
+		t.Fatalf("thread %s remained attached after subprocess exit", summary.ID)
+	}
+	if _, err := b.Send(context.Background(), summary.ID, "after exit"); err == nil {
+		t.Fatalf("Send after subprocess exit succeeded, want not-attached error")
+	}
+	select {
+	case d := <-got:
+		if d != "deny" {
+			t.Fatalf("decision after driver exit = %q, want deny", d)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("pending approval was not denied when driver exited")
+	}
+	select {
+	case <-drv.done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("driver done channel not closed")
+	}
+	if drv.cmd.ProcessState == nil {
+		t.Fatalf("exited driver subprocess was not reaped by cmd.Wait()")
 	}
 }

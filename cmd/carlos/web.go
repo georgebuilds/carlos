@@ -112,6 +112,7 @@ func runWeb(args []string, cfg *config.Config) error {
 		}
 	}
 	srv.Register(cc)
+	defer cc.Shutdown()
 
 	// Top-level mux: /api/* is token-gated (srv.Handler wraps the auth
 	// middleware); everything else serves the embedded SPA without the
