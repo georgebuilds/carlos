@@ -304,7 +304,9 @@ func TestCCBackend_ShutdownStopsDriversAndDeniesPending(t *testing.T) {
 
 func TestCCBackend_DriverExitReapsDetachesAndDeniesPending(t *testing.T) {
 	orig := newCCCommand
+	var derivedCtx context.Context
 	newCCCommand = func(ctx context.Context, _ ...string) *exec.Cmd {
+		derivedCtx = ctx
 		// Exit as soon as one line is read from stdin.
 		return exec.CommandContext(ctx, "/bin/sh", "-c", "IFS= read -r _")
 	}
@@ -335,7 +337,8 @@ func TestCCBackend_DriverExitReapsDetachesAndDeniesPending(t *testing.T) {
 		t.Fatalf("Send: %v", err)
 	}
 
-	// Driver exit callback must reap the process, detach the thread, and deny pending approvals.
+	// Driver exit callback must reap the process, cancel the derived context,
+	// detach the thread, and deny pending approvals.
 	deadline := time.Now().Add(2 * time.Second)
 	for b.Attached(summary.ID) && time.Now().Before(deadline) {
 		time.Sleep(5 * time.Millisecond)
@@ -361,5 +364,62 @@ func TestCCBackend_DriverExitReapsDetachesAndDeniesPending(t *testing.T) {
 	}
 	if drv.cmd.ProcessState == nil {
 		t.Fatalf("exited driver subprocess was not reaped by cmd.Wait()")
+	}
+	if derivedCtx.Err() == nil {
+		t.Fatalf("derived driver context leaked (not cancelled) after subprocess self-exit")
+	}
+}
+
+func TestCCBackend_DriverScannerErrorCancelsLiveProcessAndDetaches(t *testing.T) {
+	origCmd := newCCCommand
+	origMax := ccMaxScanTokenSize
+	ccMaxScanTokenSize = 128
+	var derivedCtx context.Context
+	newCCCommand = func(ctx context.Context, _ ...string) *exec.Cmd {
+		derivedCtx = ctx
+		// After reading one turn, emit an oversized line (>128 bytes) to
+		// trigger bufio.ErrTooLong, then remain alive so Wait() would block
+		// unless readLoop cancels first.
+		return exec.CommandContext(ctx, "/bin/sh", "-c", "IFS= read -r _; printf '%0256d\n' 0; exec sleep 30")
+	}
+	t.Cleanup(func() {
+		newCCCommand = origCmd
+		ccMaxScanTokenSize = origMax
+	})
+
+	b := driveBackend(t)
+	summary, err := b.CreateThread(context.Background(), "scanner err test")
+	if err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+	b.driveMu.Lock()
+	drv := b.drivers[summary.ID]
+	b.driveMu.Unlock()
+	if drv == nil {
+		t.Fatal("expected live driver after CreateThread")
+	}
+
+	if _, err := b.Send(context.Background(), summary.ID, "trigger long line"); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+
+	select {
+	case <-drv.done:
+	case <-time.After(2 * time.Second):
+		drv.stop()
+		t.Fatal("readLoop blocked in Wait() after bufio.ErrTooLong on a live child")
+	}
+	if drv.cmd.ProcessState == nil {
+		t.Fatalf("subprocess was not reaped after scanner error")
+	}
+	if derivedCtx.Err() == nil {
+		t.Fatalf("derived driver context was not cancelled after scanner error")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for b.Attached(summary.ID) && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if b.Attached(summary.ID) {
+		t.Fatalf("thread %s remained attached after scanner error", summary.ID)
 	}
 }
