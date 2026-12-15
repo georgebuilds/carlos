@@ -281,6 +281,11 @@ func (d *Daemon) Run(ctx context.Context) error {
 			return fmt.Errorf("daemon: open state.db: %w", err)
 		}
 		d.log = log
+		defer func() {
+			if d.log != nil {
+				_ = d.log.Close()
+			}
+		}()
 		// Boot-time prune: a daemon restart is a natural moment to
 		// sweep empty orphan rows (top-level chats the user never
 		// typed in plus sub-agents that never made a tool call)
@@ -297,9 +302,6 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// 2. UDS listener.
 	l, err := Listen(d.opts.SocketPath)
 	if err != nil {
-		if d.log != nil {
-			_ = d.log.Close()
-		}
 		return err
 	}
 	d.listener = l
@@ -307,9 +309,6 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// 3. Load config + schedules.
 	if err := d.loadConfig(); err != nil {
 		_ = l.Close()
-		if d.log != nil {
-			_ = d.log.Close()
-		}
 		return err
 	}
 
@@ -327,12 +326,21 @@ func (d *Daemon) Run(ctx context.Context) error {
 			d.mu.Lock()
 			d.fireLog = fl
 			d.mu.Unlock()
+			defer func() {
+				d.mu.Lock()
+				fl := d.fireLog
+				d.mu.Unlock()
+				if fl != nil {
+					_ = fl.Close()
+				}
+			}()
 		}
 	}
 
 	// 4. Signal handlers - derive a cancellable ctx so SIGTERM and
 	//    the IPC stop verb both unwind through the same path.
 	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
 	d.mu.Lock()
 	d.stopFn = cancel
 	d.mu.Unlock()
@@ -404,7 +412,6 @@ func (d *Daemon) Run(ctx context.Context) error {
 		gw, err := startGateway(runCtx, d.log, gwCfg, d.slogger())
 		if err != nil {
 			_ = d.listener.Close()
-			_ = d.log.Close()
 			return fmt.Errorf("daemon: gateway: %w", err)
 		}
 		d.mu.Lock()
@@ -460,20 +467,10 @@ func (d *Daemon) Run(ctx context.Context) error {
 		select {
 		case <-runCtx.Done():
 			// Close the listener first so acceptLoop's blocking Accept()
-			// returns, then join all long-lived goroutines before closing
-			// the log handles they read from. Closing the logs before the
-			// join would race a watcher mid log.Read().
+			// returns, then join all long-lived goroutines before deferred
+			// gateway/supervisor shutdown and log closes unwind.
 			_ = d.listener.Close()
 			d.wg.Wait()
-			d.mu.Lock()
-			fl := d.fireLog
-			d.mu.Unlock()
-			if fl != nil {
-				_ = fl.Close()
-			}
-			if d.log != nil {
-				_ = d.log.Close()
-			}
 			return nil
 		case <-ticker.C:
 			d.tick(runCtx)

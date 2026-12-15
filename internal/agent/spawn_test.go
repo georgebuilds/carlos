@@ -633,3 +633,49 @@ func TestSpawn_CannedFakeProviderRunsCleanly(t *testing.T) {
 	// matters is that we got A result, not a panic.
 	_ = res
 }
+
+func TestSpawn_CancelledChildPersistsFailedStateAndArtifact(t *testing.T) {
+	dir := t.TempDir()
+	log, err := agent.OpenStateDB(filepath.Join(dir, "state.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer agent.CloseStateDB(log)
+
+	sup := agent.NewSupervisor(log, newHangingProvider(), nil)
+	defer sup.Shutdown()
+
+	spawnCtx, cancel := context.WithCancel(context.Background())
+	sub, ch, err := sup.Spawn(spawnCtx, "", agent.SpawnContract{Objective: "cancel me"})
+	if err != nil {
+		t.Fatalf("spawn: %v", err)
+	}
+	// Wait until the child reaches running before cancelling.
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		row, ok, err := log.GetAgent(context.Background(), sub.ID)
+		if err == nil && ok && row.State == agent.StateRunning {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("child never transitioned to running")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	cancel()
+	res := drainResult(t, ch, 5*time.Second)
+	if res.Err == nil {
+		t.Fatalf("expected non-nil error after cancellation")
+	}
+	if res.FinalArtifact.ID == "" {
+		t.Fatalf("expected final artifact to be persisted after cancellation")
+	}
+	row, ok, err := log.GetAgent(context.Background(), sub.ID)
+	if err != nil || !ok {
+		t.Fatalf("GetAgent(%s): ok=%v err=%v", sub.ID, ok, err)
+	}
+	if row.State != agent.StateFailed {
+		t.Fatalf("cancelled child state = %s, want %s", row.State, agent.StateFailed)
+	}
+}

@@ -531,3 +531,51 @@ func TestRenderMarkdown_NilReport(t *testing.T) {
 // adapter glue. This is a compile-only assertion; if the surface ever
 // diverges the build breaks here rather than at the call site.
 var _ research.ResearchLog = (*agent.SQLiteEventLog)(nil)
+
+func TestSpawnResearch_CancelledRunPersistsFailedTransition(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("CARLOS_ARTIFACT_BASE", filepath.Join(dir, "artifacts"))
+
+	log, err := agent.OpenStateDB(filepath.Join(dir, "state.db"))
+	if err != nil {
+		t.Fatalf("OpenStateDB: %v", err)
+	}
+	defer agent.CloseStateDB(log)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	eng := happyEngine(t)
+	eng.OnPhaseStart = func(phase string) {
+		if phase == "decompose" {
+			cancel()
+		}
+	}
+
+	id, done, err := research.SpawnResearch(ctx, log, eng, "what happens on cancel?")
+	if err != nil {
+		t.Fatalf("SpawnResearch: %v", err)
+	}
+	res := drainResearch(t, done, 5*time.Second)
+	if res.Err == nil {
+		t.Fatalf("expected error on cancelled research run")
+	}
+
+	evs, err := log.Read(context.Background(), id, 0)
+	if err != nil {
+		t.Fatalf("log.Read: %v", err)
+	}
+	var sawFailed bool
+	for _, ev := range evs {
+		if ev.Type != agent.EvtStateChange {
+			continue
+		}
+		var sc agent.StateChangePayload
+		if err := json.Unmarshal(ev.Payload, &sc); err == nil && sc.Kind == agent.StateChangeTransition && sc.To != nil && *sc.To == agent.StateFailed {
+			sawFailed = true
+		}
+	}
+	if !sawFailed {
+		t.Fatalf("cancelled research run did not persist terminal StateFailed transition (events=%d)", len(evs))
+	}
+}

@@ -258,7 +258,9 @@ func (s *Supervisor) runChild(ctx context.Context, child *runningChild, p provid
 	if err := s.transition(ctx, child.id, StateRunning); err != nil {
 		// State machine refusal here means we couldn't even start the
 		// loop; bail out with a failed transition and report.
-		_ = s.transition(ctx, child.id, StateFailed)
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		_ = s.transition(cleanupCtx, child.id, StateFailed)
+		cleanupCancel()
 		s.cleanupChild(child)
 		s.notifyChild(child.parentID)
 		resultCh <- SpawnResult{AgentID: child.id, Err: fmt.Errorf("supervisor.runChild: transition to running: %w", err)}
@@ -352,12 +354,17 @@ func (s *Supervisor) runChild(ctx context.Context, child *runningChild, p provid
 		OnToolResult: func(use, result providers.Block) { s.persistChildToolResult(ctx, child.id, use, result) },
 	}, initial)
 
-	// 3. Classify.
+	// 3. Classify. Use a bounded WithoutCancel context for terminal
+	//    persistence so a cancelled or timed-out child still lands its
+	//    failed transition, usage flush, and final artifact.
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cleanupCancel()
+
 	terminal := StateDone
 	if runErr != nil {
 		terminal = StateFailed
 	}
-	if err := s.transition(ctx, child.id, terminal); err != nil {
+	if err := s.transition(cleanupCtx, child.id, terminal); err != nil {
 		// Couldn't record the terminal state; fold into the result
 		// error rather than dropping silently.
 		if runErr == nil {
@@ -370,7 +377,7 @@ func (s *Supervisor) runChild(ctx context.Context, child *runningChild, p provid
 	// column / TUI panel re-reads already carries the final numbers.
 	// Persisted under WithoutCancel: a child that terminated because the
 	// parent ctx was cancelled must still get its spend on the books.
-	s.persistChildUsage(context.WithoutCancel(ctx), child)
+	s.persistChildUsage(cleanupCtx, child)
 
 	// 4. Persist final turn via the Slice 3d artifact helper. Best-
 	//    effort: write failures are NOT promoted to loop failures, but
@@ -382,7 +389,7 @@ func (s *Supervisor) runChild(ctx context.Context, child *runningChild, p provid
 	}
 	var finalArtifact ArtifactRef
 	if turnBytes, marshalErr := json.Marshal(finalTurn); marshalErr == nil {
-		if ref, writeErr := WriteArtifact(ctx, s.log, child.id, "agent_final", turnBytes); writeErr == nil {
+		if ref, writeErr := WriteArtifact(cleanupCtx, s.log, child.id, "agent_final", turnBytes); writeErr == nil {
 			finalArtifact = ref
 		}
 		// Write/marshal errors are swallowed by design - the event log
