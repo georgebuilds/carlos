@@ -7,6 +7,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -107,6 +108,7 @@ func TestPTYRunner_Smoke(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
+	defer closeIfCloser(reader)
 	buf := make([]byte, 4096)
 	out := []byte{}
 	for {
@@ -141,10 +143,11 @@ func TestPTYRunner_Cancel(t *testing.T) {
 		t.Skipf("cancel: shell %s unavailable: %v", shellPicker(), err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	_, wait, kill, err := ptyRunner{}.Start(ctx, "sleep 30", "")
+	reader, wait, kill, err := ptyRunner{}.Start(ctx, "sleep 30", "")
 	if err != nil {
 		t.Fatalf("Start: %v", err)
 	}
+	defer closeIfCloser(reader)
 	go func() {
 		time.Sleep(50 * time.Millisecond)
 		cancel()
@@ -200,11 +203,12 @@ func TestPTYRunner_OrphanedCallerDoesNotLeak(t *testing.T) {
 	// Warm up so caches / one-time init land before baseline.
 	{
 		ctx, cancel := context.WithCancel(context.Background())
-		_, w, k, err := ptyRunner{}.Start(ctx, "true", "")
+		r, w, k, err := ptyRunner{}.Start(ctx, "true", "")
 		if err != nil {
 			t.Fatalf("warmup Start: %v", err)
 		}
 		_, _ = w()
+		closeIfCloser(r)
 		k()
 		cancel()
 		time.Sleep(20 * time.Millisecond)
@@ -259,6 +263,7 @@ func TestPTYRunner_OrphanedCallerDoesNotLeak(t *testing.T) {
 		}
 
 		<-readDone
+		closeIfCloser(reader)
 	}
 
 	// Assert no "pty close" warnings landed. Pre-fix this also
@@ -291,4 +296,246 @@ func TestPickShell_FallbackWhenUnset(t *testing.T) {
 	if got == "" {
 		t.Error("pickShell with empty SHELL should fall back")
 	}
+}
+
+// TestPTYRunner_WaitBeforeReadPreservesBufferedOutput pins the regression
+// where wait() closed the PTY master fd immediately after cmd.Wait()
+// returned, racing with Manager.runJob's reader goroutine and silently
+// dropping fast command output. Waiting first and reading second forces the
+// exact losing interleaving deterministically.
+func TestPTYRunner_WaitBeforeReadPreservesBufferedOutput(t *testing.T) {
+	if testing.Short() {
+		t.Skip("pty: -short")
+	}
+	if _, err := os.Stat(shellPicker()); err != nil {
+		t.Skipf("pty: shell %s unavailable: %v", shellPicker(), err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	reader, wait, _, err := ptyRunner{}.Start(ctx, "echo hello-after-wait", "")
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer closeIfCloser(reader)
+
+	// Reap the subprocess BEFORE reading a single byte from the PTY.
+	exit, werr := wait()
+	if werr != nil {
+		t.Fatalf("wait: %v", werr)
+	}
+	if exit != 0 {
+		t.Fatalf("exit: want 0 got %d", exit)
+	}
+
+	var out bytes.Buffer
+	buf := make([]byte, 4096)
+	for {
+		n, rerr := reader.Read(buf)
+		if n > 0 {
+			out.Write(buf[:n])
+		}
+		if rerr != nil {
+			break
+		}
+	}
+	if !strings.Contains(out.String(), "hello-after-wait") {
+		t.Fatalf("output missing expected marker after wait-before-read: %q", out.String())
+	}
+}
+
+// hangingReaderRunner simulates a subprocess whose direct child exits while
+// a detached grandchild keeps the PTY slave fd open, so Read stays blocked
+// until Close is called.
+type hangingReaderRunner struct {
+	initial string
+	closed  chan struct{}
+}
+
+func closeIfCloser(r io.Reader) {
+	if c, ok := r.(io.Closer); ok {
+		_ = c.Close()
+	}
+}
+
+func (r *hangingReaderRunner) Start(ctx context.Context, command, cwd string) (io.Reader, func() (int, error), func(), error) {
+	pr, pw := io.Pipe()
+	wrote := make(chan struct{})
+	go func() {
+		if r.initial != "" {
+			_, _ = pw.Write([]byte(r.initial))
+		}
+		close(wrote)
+		// Keep pw open until the reader closes pr (simulating a detached
+		// grandchild holding the PTY slave fd open).
+	}()
+	rc := &trackingReadCloser{
+		ReadCloser: pr,
+		onClose: func() {
+			_ = pw.Close()
+			select {
+			case <-r.closed:
+			default:
+				close(r.closed)
+			}
+		},
+	}
+	wait := func() (int, error) {
+		select {
+		case <-wrote:
+		case <-ctx.Done():
+		}
+		return 0, nil
+	}
+	kill := func() {}
+	return rc, wait, kill, nil
+}
+
+type trackingReadCloser struct {
+	io.ReadCloser
+	once    sync.Once
+	onClose func()
+}
+
+func (t *trackingReadCloser) Close() error {
+	t.once.Do(func() {
+		if t.onClose != nil {
+			t.onClose()
+		}
+	})
+	return t.ReadCloser.Close()
+}
+
+// TestManager_DrainReaderUnblocksHangingStream verifies that when a child
+// exits while its stream never hits EOF (e.g. a detached grandchild still
+// holds the PTY slave fd), Manager.runJob closes the reader after
+// drainGrace, preserves the already-read output, and transitions to Done.
+func TestManager_DrainReaderUnblocksHangingStream(t *testing.T) {
+	hr := &hangingReaderRunner{
+		initial: "partial-output\n",
+		closed:  make(chan struct{}),
+	}
+	m := New(Options{Runner: hr})
+	m.drainGrace = 40 * time.Millisecond
+	defer m.Close()
+
+	job, err := m.Submit(context.Background(), "echo partial; sleep 30 &", Background)
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	if err := waitForState(t, m, job.ID, StateDone, 2*time.Second); err != nil {
+		t.Fatalf("job hung with open stream: %v", err)
+	}
+	select {
+	case <-hr.closed:
+	case <-time.After(time.Second):
+		t.Fatal("expected reader to be closed after drainGrace")
+	}
+	if got := string(m.Output(job.ID)); !strings.Contains(got, "partial-output") {
+		t.Errorf("output missing initial bytes: %q", got)
+	}
+}
+
+// delayedEOFRunner emits its output AFTER wait() returns, then closes the
+// stream cleanly. Exercises drainReader's non-timeout drain path
+// deterministically without relying on OS PTY scheduling.
+type delayedEOFRunner struct {
+	output string
+	delay  time.Duration
+}
+
+func (r *delayedEOFRunner) Start(ctx context.Context, command, cwd string) (io.Reader, func() (int, error), func(), error) {
+	pr, pw := io.Pipe()
+	waited := make(chan struct{})
+	go func() {
+		defer pw.Close()
+		select {
+		case <-waited:
+		case <-ctx.Done():
+			return
+		}
+		time.Sleep(r.delay)
+		_, _ = pw.Write([]byte(r.output))
+	}()
+	wait := func() (int, error) {
+		close(waited)
+		return 0, nil
+	}
+	return pr, wait, func() { _ = pw.Close() }, nil
+}
+
+// TestManager_DrainReaderWaitsForTrailingOutput verifies that Manager.runJob
+// waits for the reader goroutine to finish draining trailing output after
+// wait() returns rather than closing the reader prematurely.
+func TestManager_DrainReaderWaitsForTrailingOutput(t *testing.T) {
+	dr := &delayedEOFRunner{
+		output: "trailing-output\n",
+		delay:  15 * time.Millisecond,
+	}
+	m := New(Options{Runner: dr})
+	m.drainGrace = 500 * time.Millisecond
+	defer m.Close()
+
+	job, err := m.Submit(context.Background(), "echo trailing", Background)
+	if err != nil {
+		t.Fatalf("Submit: %v", err)
+	}
+	if err := waitForState(t, m, job.ID, StateDone, 2*time.Second); err != nil {
+		t.Fatalf("job did not complete: %v", err)
+	}
+	if got := string(m.Output(job.ID)); got != "trailing-output\n" {
+		t.Errorf("captured output: want %q got %q", "trailing-output\n", got)
+	}
+}
+
+// TestPTYReader_CloseLogsWarningWhenMasterAlreadyClosed verifies that
+// closeTTY logs via warnf when tty.Close fails (for example, if the master fd
+// was already closed before closeTTY runs).
+func TestPTYReader_CloseLogsWarningWhenMasterAlreadyClosed(t *testing.T) {
+	if _, err := os.Stat(shellPicker()); err != nil {
+		t.Skipf("shell %s unavailable: %v", shellPicker(), err)
+	}
+	var buf bytes.Buffer
+	var mu sync.Mutex
+	prev := SetErrLog(&syncWriter{mu: &mu, buf: &buf})
+	t.Cleanup(func() { SetErrLog(prev) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	reader, wait, _, err := ptyRunner{}.Start(ctx, "true", "")
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if _, err := wait(); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	pr, ok := reader.(*ptyReader)
+	if !ok {
+		t.Fatalf("reader type = %T, want *ptyReader", reader)
+	}
+	// Close the underlying fd directly so closeTTY observes an error on Close.
+	if err := pr.tty.Close(); err != nil {
+		t.Fatalf("direct tty close: %v", err)
+	}
+	if err := pr.Close(); err != nil {
+		t.Fatalf("ptyReader.Close: %v", err)
+	}
+
+	mu.Lock()
+	logged := buf.String()
+	mu.Unlock()
+	if !strings.Contains(logged, "pty close (pid") {
+		t.Errorf("expected pty close warning in log, got %q", logged)
+	}
+}
+
+type syncWriter struct {
+	mu  *sync.Mutex
+	buf *bytes.Buffer
+}
+
+func (w *syncWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
 }

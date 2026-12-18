@@ -26,6 +26,17 @@ import (
 // parity with the TUI (the preflight flagged the ~60s default as too short).
 const ccHookTimeoutSec = 86400 // 24h
 
+// ccMaxScanTokenSize is the maximum stdout line size accepted by ccDriver's
+// scanner. Variable so tests can exercise bufio.ErrTooLong cheaply.
+var ccMaxScanTokenSize = 16 << 20
+
+// newCCCommand constructs the subprocess command for a driven CC thread.
+// Swappable in package tests to exercise subprocess exit and shutdown paths
+// without spawning a real `claude` binary.
+var newCCCommand = func(ctx context.Context, args ...string) *exec.Cmd {
+	return exec.CommandContext(ctx, "claude", args...)
+}
+
 // ccDriver is the live handle for one driven CC thread.
 type ccDriver struct {
 	threadID string
@@ -33,6 +44,8 @@ type ccDriver struct {
 	stdin    io.WriteCloser
 	publish  func(WireEvent)
 	cancel   context.CancelFunc
+	onExit   func(*ccDriver)
+	done     chan struct{}
 
 	mu  sync.Mutex
 	buf strings.Builder // live assistant text, for the SSE reconnect snapshot
@@ -43,7 +56,9 @@ type ccDriver struct {
 // command injected via --settings so every gated tool routes to the browser
 // approval bridge; cwd is the session's working directory (--add-dir +
 // process Dir). The returned driver outlives the call; stop() tears it down.
-func startCCDriver(ctx context.Context, threadID, uuid, cwd, hookCmd string, publish func(WireEvent), newSession bool) (*ccDriver, error) {
+// onExit, when non-nil, runs after the subprocess stdout closes and the
+// child process has been reaped.
+func startCCDriver(ctx context.Context, threadID, uuid, cwd, hookCmd string, publish func(WireEvent), newSession bool, onExit func(*ccDriver)) (*ccDriver, error) {
 	args := []string{
 		"-p",
 		"--input-format", "stream-json",
@@ -66,7 +81,7 @@ func startCCDriver(ctx context.Context, threadID, uuid, cwd, hookCmd string, pub
 	}
 
 	dctx, cancel := context.WithCancel(ctx)
-	cmd := exec.CommandContext(dctx, "claude", args...)
+	cmd := newCCCommand(dctx, args...)
 	if cwd != "" {
 		cmd.Dir = cwd
 	}
@@ -86,7 +101,15 @@ func startCCDriver(ctx context.Context, threadID, uuid, cwd, hookCmd string, pub
 		return nil, err
 	}
 
-	d := &ccDriver{threadID: threadID, cmd: cmd, stdin: stdin, publish: publish, cancel: cancel}
+	d := &ccDriver{
+		threadID: threadID,
+		cmd:      cmd,
+		stdin:    stdin,
+		publish:  publish,
+		cancel:   cancel,
+		onExit:   onExit,
+		done:     make(chan struct{}),
+	}
 	go d.readLoop(stdout)
 	return d, nil
 }
@@ -96,10 +119,25 @@ func startCCDriver(ctx context.Context, threadID, uuid, cwd, hookCmd string, pub
 // `delta_reset` at each new assistant turn (clearing it). The sealed
 // persisted messages arrive separately via the file-tail.
 func (d *ccDriver) readLoop(stdout io.Reader) {
+	defer func() {
+		d.mu.Lock()
+		_ = d.stdin.Close()
+		d.mu.Unlock()
+		_ = d.cmd.Wait()
+		d.cancel()
+		close(d.done)
+		if d.onExit != nil {
+			d.onExit(d)
+		}
+	}()
 	sc := bufio.NewScanner(stdout)
 	// claude lines can be large (a full assistant message echoed as one
 	// line); raise the scanner ceiling well above the 64KB default.
-	sc.Buffer(make([]byte, 0, 1<<20), 16<<20)
+	initBuf := 1 << 20
+	if ccMaxScanTokenSize < initBuf {
+		initBuf = ccMaxScanTokenSize
+	}
+	sc.Buffer(make([]byte, 0, initBuf), ccMaxScanTokenSize)
 	for sc.Scan() {
 		sig, text, _ := parseCCStream(sc.Bytes())
 		switch sig {
@@ -120,6 +158,11 @@ func (d *ccDriver) readLoop(stdout io.Reader) {
 				Data: map[string]any{},
 			})
 		}
+	}
+	if sc.Err() != nil {
+		// Terminate a live subprocess on non-EOF scanner errors (e.g.
+		// bufio.ErrTooLong) so d.cmd.Wait() in the defer cannot block.
+		d.cancel()
 	}
 }
 
@@ -146,11 +189,13 @@ func (d *ccDriver) liveText() string {
 	return d.buf.String()
 }
 
-// stop kills the process and reaps it. Idempotent via the cancel func.
+// stop kills the process and waits for readLoop to reap it. Idempotent.
 func (d *ccDriver) stop() {
 	d.cancel()
+	d.mu.Lock()
 	_ = d.stdin.Close()
-	_ = d.cmd.Wait()
+	d.mu.Unlock()
+	<-d.done
 }
 
 // ccHookSettings builds the --settings JSON string that installs hookCmd as

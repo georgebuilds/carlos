@@ -137,6 +137,47 @@ func TestSupervisor_StartHeartbeat_NilSafeAndIdempotent(t *testing.T) {
 	s2.StartHeartbeat(context.Background(), "alpha")
 }
 
+func TestSupervisor_StopAndHasHeartbeat_NilSafeAndLifecycle(t *testing.T) {
+	var sup *agent.Supervisor
+	if sup.HasHeartbeat("x") {
+		t.Fatalf("nil supervisor HasHeartbeat = true, want false")
+	}
+	sup.StopHeartbeat("x")
+
+	s := agent.NewSupervisor(nil, nil, nil)
+	defer s.Shutdown()
+	if s.HasHeartbeat("y") {
+		t.Fatalf("supervisor without log HasHeartbeat = true, want false")
+	}
+	s.StopHeartbeat("y")
+
+	dir := t.TempDir()
+	log, err := agent.OpenStateDB(dir + "/state.db")
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer agent.CloseStateDB(log)
+
+	s2 := agent.NewSupervisor(log, nil, nil)
+	defer s2.Shutdown()
+	if s2.HasHeartbeat("") {
+		t.Fatalf("HasHeartbeat(\"\") = true, want false")
+	}
+	s2.StopHeartbeat("")
+	if s2.HasHeartbeat("alpha") {
+		t.Fatalf("HasHeartbeat(alpha) before start = true, want false")
+	}
+	s2.StartHeartbeat(context.Background(), "alpha")
+	if !s2.HasHeartbeat("alpha") {
+		t.Fatalf("HasHeartbeat(alpha) after start = false, want true")
+	}
+	s2.StopHeartbeat("alpha")
+	if s2.HasHeartbeat("alpha") {
+		t.Fatalf("HasHeartbeat(alpha) after stop = true, want false")
+	}
+	s2.StopHeartbeat("alpha")
+}
+
 func TestTracker_Elapsed_NonNegative(t *testing.T) {
 	tr := agent.NewTracker(nil)
 	if e := tr.Elapsed(); e < 0 {

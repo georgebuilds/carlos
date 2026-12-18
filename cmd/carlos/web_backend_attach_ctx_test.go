@@ -130,6 +130,8 @@ func newTestWebBackend(t *testing.T, serverCtx context.Context, log *agent.SQLit
 		attached:  map[string]*webThread{},
 		frameRoot: map[string]string{},
 	}
+	b.CarlosReader = web.NewCarlosReader(log, "carlos", b.Caps(),
+		func(id string) (bool, string) { return b.Attached(id), b.Frame(id) })
 	t.Cleanup(b.Shutdown)
 	return b
 }
@@ -329,4 +331,37 @@ func TestWebDetach_StoppedThreadStillOrphans(t *testing.T) {
 		t.Fatalf("sweep: %v", err)
 	}
 	requireState(t, log, id, agent.StateOrphaned)
+}
+
+func TestWebCreateThread_AutoAttachesAndPersistsTitle(t *testing.T) {
+	log := openWebTestLog(t)
+	serverCtx, cancelServer := context.WithCancel(context.Background())
+	t.Cleanup(cancelServer)
+	b := newTestWebBackend(t, serverCtx, log, "hello from new thread")
+
+	reqCtx, cancelReq := context.WithCancel(context.Background())
+	summary, err := b.CreateThread(reqCtx, "release checklist")
+	cancelReq()
+	if err != nil {
+		t.Fatalf("CreateThread: %v", err)
+	}
+	if !summary.Attached || !b.Attached(summary.ID) {
+		t.Fatalf("newly created thread %s must be attached", summary.ID)
+	}
+	if summary.Title != "release checklist" {
+		t.Fatalf("summary.Title = %q, want %q", summary.Title, "release checklist")
+	}
+
+	row, ok, err := log.GetAgent(context.Background(), summary.ID)
+	if err != nil || !ok {
+		t.Fatalf("GetAgent(%s): ok=%v err=%v", summary.ID, ok, err)
+	}
+	if row.Title != "release checklist" {
+		t.Fatalf("persisted row.Title = %q, want %q", row.Title, "release checklist")
+	}
+
+	if _, err := b.Send(context.Background(), summary.ID, "ping"); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	waitForWebAssistant(t, log, summary.ID, "hello from new thread")
 }

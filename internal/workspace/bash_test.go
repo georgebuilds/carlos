@@ -188,12 +188,15 @@ func TestIsReadOnly_DeniesNewlineBypass(t *testing.T) {
 }
 
 func TestIsReadOnly_DeniesBackgroundAmpersand(t *testing.T) {
-	// `cat foo & rm` is a plain `&` (shell backgrounding), not `&&`,
-	// so the substring metachar check misses it. Token-level reject.
+	// Plain `&` is shell backgrounding whether whitespace-delimited or attached
+	// to adjacent tokens (`ls /tmp&touch /tmp/pwned`).
 	cases := []string{
 		"cat foo & rm",
 		"ls & pwd",
 		"git status & whoami",
+		"ls /tmp&touch /tmp/pwned",
+		"ls&",
+		"git status&rm -rf /tmp/x",
 	}
 	for _, c := range cases {
 		if IsReadOnly(c) {

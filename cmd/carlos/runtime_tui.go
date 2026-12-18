@@ -571,13 +571,14 @@ func runDefault(cfg *config.Config, sessionID string) error {
 	_ = activeFrame // referenced by Phase F-9 provider re-resolution slice
 
 	systemPrompt := agent.SystemPromptWithFrame(cfg.UserName, chatCwd, chatProjectCtx, frameInfo)
+	liveSystem := systemPrompt
 
 	loop := chatglue.NewLoop(chatglue.Config{
 		Provider:   d.provider,
 		Model:      d.model,
 		Tools:      parentReg,
 		Approver:   layered,
-		System:     systemPrompt,
+		System:     liveSystem,
 		ToolSelect: toolSelector,
 	}, log, src, defaultAgentID)
 	if err := loop.Start(ctx); err != nil {
@@ -626,6 +627,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 		old := liveLoop
 		liveLoop = newLoop
 		liveDispatch = newDispatch
+		liveSystem = newSys
 		loopMu.Unlock()
 		old.Stop()
 		// Refresh the cross-frame approver's notion of which frame is
@@ -698,6 +700,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 		old := liveLoop
 		liveLoop = newLoop
 		liveDispatch = newDispatch
+		liveSystem = newSys
 		loopMu.Unlock()
 		old.Stop()
 		// Keep the supervisor's default model in sync so sub-agents
@@ -943,9 +946,25 @@ func runDefault(cfg *config.Config, sessionID string) error {
 		// id and re-enter the chat loop on the same iteration so the
 		// new transcript backfills inline.
 		if picked := m.ResumeRequested(); picked != "" {
-			createdNew, err := ensureDefaultAgent(ctx, log, picked, d.name, d.model, cfg.UserName)
+			loopMu.Lock()
+			old := liveLoop
+			curDispatch := liveDispatch
+			curSystem := liveSystem
+			loopMu.Unlock()
+			newLoop, createdNew, err := switchResumedSession(
+				ctx, log, sup, src, old, defaultAgentID, picked,
+				curDispatch.name, cfg.UserName,
+				chatglue.Config{
+					Provider:   curDispatch.provider,
+					Model:      curDispatch.model,
+					Tools:      parentReg,
+					Approver:   layered,
+					System:     curSystem,
+					ToolSelect: toolSelector,
+				},
+			)
 			if err != nil {
-				return fmt.Errorf("resume %s: %w", picked, err)
+				return err
 			}
 			if createdNew {
 				// Picking a zero-event session takes the brand-new
@@ -953,24 +972,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 				// the cadence identical, just async.
 				startJanitorPrune(ctx, log, diagWriter, &janitorWG)
 			}
-			loopMu.Lock()
-			old := liveLoop
-			loopMu.Unlock()
-			if old != nil {
-				old.Stop()
-			}
 			defaultAgentID = picked
-			newLoop := chatglue.NewLoop(chatglue.Config{
-				Provider:   liveDispatch.provider,
-				Model:      liveDispatch.model,
-				Tools:      parentReg,
-				Approver:   layered,
-				System:     systemPrompt,
-				ToolSelect: toolSelector,
-			}, log, src, defaultAgentID)
-			if err := newLoop.Start(ctx); err != nil {
-				return fmt.Errorf("resume %s: start loop: %w", picked, err)
-			}
 			loopMu.Lock()
 			liveLoop = newLoop
 			loopMu.Unlock()
@@ -987,6 +989,38 @@ func runDefault(cfg *config.Config, sessionID string) error {
 			return fmt.Errorf("manage: %w", err)
 		}
 	}
+}
+
+// switchResumedSession transitions the interactive TUI from oldAgentID to
+// picked: refreshes/seeds the resumed agent row, stops the previous loop and
+// its heartbeat, starts a fresh chatglue.Loop with the active frame's config,
+// and begins heartbeating the resumed session.
+func switchResumedSession(
+	ctx context.Context,
+	log *agent.SQLiteEventLog,
+	sup *agent.Supervisor,
+	src chatglue.TextSource,
+	oldLoop *chatglue.Loop,
+	oldAgentID, picked string,
+	providerName, userName string,
+	loopCfg chatglue.Config,
+) (*chatglue.Loop, bool, error) {
+	createdNew, err := ensureDefaultAgent(ctx, log, picked, providerName, loopCfg.Model, userName)
+	if err != nil {
+		return nil, false, fmt.Errorf("resume %s: %w", picked, err)
+	}
+	if oldLoop != nil {
+		oldLoop.Stop()
+	}
+	if oldAgentID != "" && oldAgentID != picked {
+		sup.StopHeartbeat(oldAgentID)
+	}
+	newLoop := chatglue.NewLoop(loopCfg, log, src, picked)
+	if err := newLoop.Start(ctx); err != nil {
+		return nil, createdNew, fmt.Errorf("resume %s: start loop: %w", picked, err)
+	}
+	sup.StartHeartbeat(ctx, picked)
+	return newLoop, createdNew, nil
 }
 
 // openDiagLog opens <home>/.carlos/carlos.log for append as a
@@ -1030,6 +1064,10 @@ func openDiagLog(home string) (io.Writer, func()) {
 // background - the prune used to run inline here and was the only
 // unbounded pre-frame cost on the boot path.
 func ensureDefaultAgent(ctx context.Context, log *agent.SQLiteEventLog, id, provider, model, userName string) (created bool, err error) {
+	return ensureDefaultAgentWithTitle(ctx, log, id, provider, model, userName, "")
+}
+
+func ensureDefaultAgentWithTitle(ctx context.Context, log *agent.SQLiteEventLog, id, provider, model, userName, title string) (created bool, err error) {
 	now := time.Now().UTC()
 	existing, err := log.Read(ctx, id, 0)
 	if err != nil {
@@ -1065,7 +1103,9 @@ func ensureDefaultAgent(ctx context.Context, log *agent.SQLiteEventLog, id, prov
 		}
 		return false, nil
 	}
-	title := "chat with " + userName + " (" + provider + ")"
+	if title == "" {
+		title = "chat with " + userName + " (" + provider + ")"
+	}
 	payload, err := agent.NewStateChangeCreated(agent.AgentCreated{
 		ID: id, RootID: id, Title: title, Model: model,
 	})

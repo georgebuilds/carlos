@@ -164,7 +164,9 @@ func runResearchSession(ctx context.Context, log ResearchLog, engine *Engine, ag
 		// Couldn't even mark the agent running; fold into failed and
 		// bail out. We attempt a failed transition next so the row
 		// doesn't get stuck in spawning forever.
-		_ = emitTransition(ctx, log, agentID, agent.StateFailed)
+		cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+		_ = emitTransition(cleanupCtx, log, agentID, agent.StateFailed)
+		cleanupCancel()
 		done <- ResearchResult{AgentID: agentID, Err: fmt.Errorf("research: transition to running: %w", err)}
 		return
 	}
@@ -216,11 +218,16 @@ func runResearchSession(ctx context.Context, log ResearchLog, engine *Engine, ag
 	report, runErr := localEng.Run(ctx, question)
 
 	// 4. Persist the rendered report (best-effort: write failure does
-	//    NOT degrade the engine's success/failure classification).
+	//    NOT degrade the engine's success/failure classification). Use a
+	//    bounded WithoutCancel context so a cancelled run still lands any
+	//    partial artifact and its terminal failed transition.
+	cleanupCtx, cleanupCancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cleanupCancel()
+
 	var artifactRef agent.ArtifactRef
 	if report != nil && report.Synthesis != "" {
 		md := RenderMarkdown(report)
-		ref, werr := agent.WriteArtifact(ctx, log, agentID, agent.ArtifactKindResearch, []byte(md))
+		ref, werr := agent.WriteArtifact(cleanupCtx, log, agentID, agent.ArtifactKindResearch, []byte(md))
 		if werr == nil {
 			artifactRef = ref
 			// Append an EvtArtifactRef so the projection cache /
@@ -229,7 +236,7 @@ func runResearchSession(ctx context.Context, log ResearchLog, engine *Engine, ag
 			// artifact-ref shape (id, kind, sha256, size) so any
 			// future renderer doesn't need a research-specific
 			// schema.
-			emitArtifactRef(ctx, log, agentID, ref)
+			emitArtifactRef(cleanupCtx, log, agentID, ref)
 		} else if runErr == nil {
 			// Surface the persistence failure on the result so the
 			// chat-side can render a "report ran but couldn't save"
@@ -255,7 +262,7 @@ func runResearchSession(ctx context.Context, log ResearchLog, engine *Engine, ag
 	if runErr != nil {
 		terminal = agent.StateFailed
 	}
-	if err := emitTransition(ctx, log, agentID, terminal); err != nil && runErr == nil {
+	if err := emitTransition(cleanupCtx, log, agentID, terminal); err != nil && runErr == nil {
 		runErr = fmt.Errorf("research: transition to %s: %w", terminal, err)
 	}
 

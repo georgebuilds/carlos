@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -100,6 +101,11 @@ func (t *EditTool) Execute(ctx context.Context, input []byte) ([]byte, error) {
 	path, err := resolveBaseDir(t.BaseDir, in.Path)
 	if err != nil {
 		return nil, fmt.Errorf("edit: %w", err)
+	}
+	if t.BaseDir != "" && !filepath.IsAbs(in.Path) {
+		if err := withinBase(t.BaseDir, path); err != nil {
+			return nil, fmt.Errorf("edit: %w", err)
+		}
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
