@@ -49,8 +49,33 @@ type runner interface {
 	// part of the point), a wait func that blocks until the
 	// process exits and returns its exit code or a fail error, and
 	// a kill func that requests termination of the whole process
-	// group.
+	// group. If the returned io.Reader also implements io.Closer,
+	// callers should close it once output has been drained (or when
+	// abandoning the stream).
 	Start(ctx context.Context, command, cwd string) (io.Reader, func() (int, error), func(), error)
+}
+
+// ptyReader wraps the PTY master fd so callers can drain buffered output
+// after the subprocess exits without wait() closing the fd out from under
+// an active reader. Closing runs at most once (via closeTTY's sync.Once)
+// when Read hits EOF/EIO, when Close is called explicitly, or when ctx
+// cancels.
+type ptyReader struct {
+	tty      *os.File
+	closeTTY func()
+}
+
+func (r *ptyReader) Read(p []byte) (int, error) {
+	n, err := r.tty.Read(p)
+	if err != nil {
+		r.closeTTY()
+	}
+	return n, err
+}
+
+func (r *ptyReader) Close() error {
+	r.closeTTY()
+	return nil
 }
 
 // ptyRunner is the production runner: spawns $SHELL -c <command> in
@@ -62,8 +87,9 @@ type ptyRunner struct{}
 // Start implements runner via creack/pty. Cancellation is two-
 // staged: ctx.Done OR the returned kill func send SIGTERM to the
 // negative pgid, wait killGrace, then SIGKILL if the process
-// is still alive. The PTY file descriptor is closed last so the
-// io.Reader returned to the caller sees EOF on a clean exit.
+// is still alive. The PTY master fd stays open after wait() returns so
+// an active reader can finish draining kernel-buffered output before
+// EOF/EIO closes it (or the caller closes it explicitly).
 func (ptyRunner) Start(ctx context.Context, command, cwd string) (io.Reader, func() (int, error), func(), error) {
 	shell := shellPicker()
 	cmd := exec.Command(shell, "-c", command)
@@ -79,6 +105,7 @@ func (ptyRunner) Start(ctx context.Context, command, cwd string) (io.Reader, fun
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("usershell: pty start: %w", err)
 	}
+	pid := cmd.Process.Pid
 
 	// Goroutine: react to ctx cancellation by killing the group.
 	// Separate from the wait func because cancellation can happen
@@ -87,7 +114,6 @@ func (ptyRunner) Start(ctx context.Context, command, cwd string) (io.Reader, fun
 	killOnce := sync.Once{}
 	doKill := func() {
 		killOnce.Do(func() {
-			pid := cmd.Process.Pid
 			// SIGTERM the group; give it killGrace to clean up.
 			_ = syscall.Kill(-pid, syscall.SIGTERM)
 			time.Sleep(killGrace)
@@ -126,15 +152,15 @@ func (ptyRunner) Start(ctx context.Context, command, cwd string) (io.Reader, fun
 		})
 	}
 
-	// closeTTY guards tty.Close behind a sync.Once so the wait-path
-	// and the ctx-watcher path can both attempt it without double-
-	// closing the fd (which would be reported as EBADF on macOS /
-	// Linux). The first caller wins; the second is a no-op.
+	// closeTTY guards tty.Close behind a sync.Once so the reader
+	// EOF/Close path and the ctx-watcher path can both attempt it
+	// without double-closing the fd (which would be reported as EBADF
+	// on macOS / Linux). The first caller wins; the second is a no-op.
 	var ttyCloseOnce sync.Once
 	closeTTY := func() {
 		ttyCloseOnce.Do(func() {
 			if err := tty.Close(); err != nil {
-				warnf("pty close (pid %d): %v", cmd.Process.Pid, err)
+				warnf("pty close (pid %d): %v", pid, err)
 			}
 		})
 	}
@@ -151,20 +177,17 @@ func (ptyRunner) Start(ctx context.Context, command, cwd string) (io.Reader, fun
 			doWait()
 			closeTTY()
 		case <-waitDone:
-			// wait() path is handling cleanup; nothing more to do.
+			// Subprocess exited normally; reader owns draining and
+			// closing the PTY fd.
 		}
 	}()
 
 	wait := func() (int, error) {
 		doWait()
-		// Always close the tty after wait returns so the reader
-		// goroutine sees EOF. Without this it parks on a pty fd
-		// no one will ever write to again.
-		closeTTY()
 		return waitExit, waitErr
 	}
 
-	return tty, wait, doKill, nil
+	return &ptyReader{tty: tty, closeTTY: closeTTY}, wait, doKill, nil
 }
 
 // RingBuffer is a fixed-capacity byte buffer that drops the OLDEST

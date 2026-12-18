@@ -33,6 +33,12 @@ const OutputBufferDroppedMarker = "\n[output buffer dropped]\n"
 // stuck SQLite log can't leave the runJob goroutine wedged forever.
 const finalizeAppendEndTimeout = 5 * time.Second
 
+// defaultPTYDrainGrace bounds how long runJob waits after wait() returns
+// for the reader goroutine to finish draining buffered PTY output. Normal
+// exits close the slave fd immediately so Read returns EIO/EOF in sub-ms;
+// the timer only trips if a detached grandchild kept the slave fd open.
+const defaultPTYDrainGrace = 500 * time.Millisecond
+
 // errLog is where this package writes warning-level surface for the
 // silent-error sites (setOutcome invalid transition, AppendEnd failure,
 // tty.Close failure, ring-buffer write failure). Tests swap this for a
@@ -177,6 +183,10 @@ type Manager struct {
 	// the per-job ring buffer with a writer that returns errors. nil
 	// in production - the reader goroutine writes straight to rb.
 	outputWriterFor func(jobID string, rb *RingBuffer) io.Writer
+
+	// drainGrace overrides defaultPTYDrainGrace in tests that exercise
+	// the detached-grandchild / stuck-reader timeout path.
+	drainGrace time.Duration
 
 	// subscribers is the in-process fan-out for state changes. Each
 	// Subscribe call appends a channel; publish sends best-effort
@@ -442,6 +452,17 @@ func (m *Manager) runJob(ctx context.Context, job *Job, rb *RingBuffer) {
 		m.finalize(job, rb, StateFailed, -1, err)
 		return
 	}
+	closeReader := func() {
+		if rc, ok := reader.(io.Closer); ok {
+			_ = rc.Close()
+		}
+	}
+	defer closeReader()
+
+	grace := m.drainGrace
+	if grace <= 0 {
+		grace = defaultPTYDrainGrace
+	}
 
 	// outputW is the sink the reader goroutine writes to. Production
 	// hands it the ring buffer directly; tests can wrap via
@@ -506,7 +527,7 @@ func (m *Manager) runJob(ctx context.Context, job *Job, rb *RingBuffer) {
 		case ec := <-exitCh:
 			exit = ec
 		case werr := <-errCh:
-			<-readDone
+			drainReader(closeReader, readDone, grace)
 			m.finalize(job, rb, StateFailed, -1, werr)
 			return
 		case <-ctx.Done():
@@ -520,7 +541,7 @@ func (m *Manager) runJob(ctx context.Context, job *Job, rb *RingBuffer) {
 		exit = ec
 	}
 
-	<-readDone
+	drainReader(closeReader, readDone, grace)
 
 	var next State
 	switch {
@@ -532,6 +553,26 @@ func (m *Manager) runJob(ctx context.Context, job *Job, rb *RingBuffer) {
 		next = StateFailed
 	}
 	m.finalize(job, rb, next, exit, nil)
+}
+
+// drainReader waits for the reader goroutine to finish draining buffered
+// subprocess output after wait() returns. If a detached grandchild still
+// holds the PTY slave fd open past grace, invoking closeReader unblocks
+// the reader so runJob cannot hang.
+func drainReader(closeReader func(), readDone <-chan struct{}, grace time.Duration) {
+	select {
+	case <-readDone:
+		return
+	default:
+	}
+	timer := time.NewTimer(grace)
+	defer timer.Stop()
+	select {
+	case <-readDone:
+	case <-timer.C:
+		closeReader()
+		<-readDone
+	}
 }
 
 // finalize is the single terminal-transition path: writes the per-
