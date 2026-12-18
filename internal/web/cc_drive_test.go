@@ -3,6 +3,7 @@ package web
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os/exec"
 	"strings"
@@ -421,5 +422,133 @@ func TestCCBackend_DriverScannerErrorCancelsLiveProcessAndDetaches(t *testing.T)
 	}
 	if b.Attached(summary.ID) {
 		t.Fatalf("thread %s remained attached after scanner error", summary.ID)
+	}
+}
+
+func TestCCBackend_ObserveOnlyShutdownIsNoOp(t *testing.T) {
+	b := newCCBackendAt(t.TempDir())
+	b.Shutdown()
+	if b.Attached("cc:x") {
+		t.Fatal("observe-only backend must remain unattached after Shutdown")
+	}
+}
+
+func TestCCBackend_AttachLifecycleAndIdempotent(t *testing.T) {
+	orig := newCCCommand
+	var derivedCtx context.Context
+	newCCCommand = func(ctx context.Context, _ ...string) *exec.Cmd {
+		derivedCtx = ctx
+		return exec.CommandContext(ctx, "/bin/sh", "-c", "IFS= read -r _")
+	}
+	t.Cleanup(func() { newCCCommand = orig })
+
+	workDir := t.TempDir()
+	fixture := fmt.Sprintf(`{"type":"user","timestamp":"2026-06-13T10:00:00.000Z","cwd":%q,"message":{"role":"user","content":"hello"}}`, workDir)
+	root, id := writeCCSession(t, "attach-uuid-1", fixture)
+
+	b := newCCBackendAt(root)
+	b.EnableDrive(context.Background(), newEphemeralHub(), "http://127.0.0.1:0", "tok", "/bin/carlos")
+
+	if err := b.Attach(context.Background(), "cc:nonexistent-session"); err == nil {
+		t.Fatal("Attach on missing session succeeded, want error")
+	}
+
+	if err := b.Attach(context.Background(), id); err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	if !b.Attached(id) {
+		t.Fatalf("thread %s not attached after Attach", id)
+	}
+	// Idempotent attach returns nil without spawning a duplicate driver.
+	if err := b.Attach(context.Background(), id); err != nil {
+		t.Fatalf("second Attach: %v", err)
+	}
+
+	// Trigger subprocess exit so the Attach onExit callback detaches it.
+	if _, err := b.Send(context.Background(), id, "quit"); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for b.Attached(id) && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if b.Attached(id) {
+		t.Fatalf("thread %s remained attached after driver exit", id)
+	}
+	if derivedCtx == nil || derivedCtx.Err() == nil {
+		t.Fatalf("derived driver context was not cancelled on exit")
+	}
+}
+
+func TestCCBackend_AttachAndCreateThreadImmediateExit(t *testing.T) {
+	orig := newCCCommand
+	t.Cleanup(func() { newCCCommand = orig })
+
+	workDir := t.TempDir()
+	fixture := fmt.Sprintf(`{"type":"user","timestamp":"2026-06-13T10:00:00.000Z","cwd":%q,"message":{"role":"user","content":"hello"}}`, workDir)
+	root, id := writeCCSession(t, "attach-imm-exit", fixture)
+
+	b := newCCBackendAt(root)
+	b.EnableDrive(context.Background(), newEphemeralHub(), "http://127.0.0.1:0", "tok", "/bin/carlos")
+
+	// Start-failure path (nonexistent binary) in both Attach and CreateThread.
+	newCCCommand = func(ctx context.Context, _ ...string) *exec.Cmd {
+		return exec.CommandContext(ctx, "/nonexistent-carlos-cc-binary")
+	}
+	if err := b.Attach(context.Background(), id); err == nil {
+		t.Fatal("Attach with failing start succeeded, want error")
+	}
+	if _, err := b.CreateThread(context.Background(), "fail start"); err == nil {
+		t.Fatal("CreateThread with failing start succeeded, want error")
+	}
+
+	// Gate b.driveMu across startCCDriver so the child exits and closes
+	// drv.done before Attach / CreateThread checks select { case <-drv.done: }.
+	gateImmediateExit := func() {
+		newCCCommand = func(ctx context.Context, _ ...string) *exec.Cmd {
+			b.driveMu.Lock()
+			go func() {
+				<-ctx.Done()
+				// readLoop calls d.cancel() right before close(d.done).
+				time.Sleep(10 * time.Millisecond)
+				b.driveMu.Unlock()
+			}()
+			return exec.CommandContext(ctx, "/bin/sh", "-c", "exit 0")
+		}
+	}
+
+	gateImmediateExit()
+	pendingAttach := make(chan string, 1)
+	go func() {
+		pendingAttach <- b.RequestApproval(id, "Bash", nil)
+	}()
+	for i := 0; i < 200 && len(b.PendingApprovals(id)) == 0; i++ {
+		time.Sleep(time.Millisecond)
+	}
+	if err := b.Attach(context.Background(), id); err == nil || !strings.Contains(err.Error(), "exited immediately") {
+		t.Fatalf("Attach immediate exit err = %v, want exited immediately", err)
+	}
+	if b.Attached(id) {
+		t.Fatalf("thread %s must not be attached after immediate exit", id)
+	}
+	select {
+	case d := <-pendingAttach:
+		if d != "deny" {
+			t.Fatalf("pending approval on immediate Attach exit = %q, want deny", d)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("pending approval did not unblock after immediate Attach exit")
+	}
+
+	gateImmediateExit()
+	if _, err := b.CreateThread(context.Background(), "imm exit"); err == nil || !strings.Contains(err.Error(), "exited immediately") {
+		t.Fatalf("CreateThread immediate exit err = %v, want exited immediately", err)
+	}
+	b.driveMu.Lock()
+	createdLen := len(b.created)
+	driversLen := len(b.drivers)
+	b.driveMu.Unlock()
+	if createdLen != 0 || driversLen != 0 {
+		t.Fatalf("stale state left after CreateThread immediate exit: created=%d drivers=%d", createdLen, driversLen)
 	}
 }

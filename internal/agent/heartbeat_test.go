@@ -218,8 +218,17 @@ func TestHeartbeatTicker_StopIdempotent(t *testing.T) {
 	seedAgent(t, ctx, log, "alpha", "a", agent.StateRunning, clk.Now())
 
 	hb := agent.NewHeartbeatTicker(log, clk, agent.HeartbeatInterval)
+	if hb.Has("alpha") {
+		t.Fatalf("Has(alpha) = true before Start, want false")
+	}
 	hb.Start(ctx, "alpha")
+	if !hb.Has("alpha") {
+		t.Fatalf("Has(alpha) = false while active, want true")
+	}
 	hb.Stop("alpha")
+	if hb.Has("alpha") {
+		t.Fatalf("Has(alpha) = true after Stop, want false")
+	}
 	hb.Stop("alpha") // must not panic
 	hb.Stop("never-started")
 }

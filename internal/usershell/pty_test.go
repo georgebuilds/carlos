@@ -487,3 +487,55 @@ func TestManager_DrainReaderWaitsForTrailingOutput(t *testing.T) {
 		t.Errorf("captured output: want %q got %q", "trailing-output\n", got)
 	}
 }
+
+// TestPTYReader_CloseLogsWarningWhenMasterAlreadyClosed verifies that
+// closeTTY logs via warnf when tty.Close fails (for example, if the master fd
+// was already closed before closeTTY runs).
+func TestPTYReader_CloseLogsWarningWhenMasterAlreadyClosed(t *testing.T) {
+	if _, err := os.Stat(shellPicker()); err != nil {
+		t.Skipf("shell %s unavailable: %v", shellPicker(), err)
+	}
+	var buf bytes.Buffer
+	var mu sync.Mutex
+	prev := SetErrLog(&syncWriter{mu: &mu, buf: &buf})
+	t.Cleanup(func() { SetErrLog(prev) })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	reader, wait, _, err := ptyRunner{}.Start(ctx, "true", "")
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	if _, err := wait(); err != nil {
+		t.Fatalf("wait: %v", err)
+	}
+	pr, ok := reader.(*ptyReader)
+	if !ok {
+		t.Fatalf("reader type = %T, want *ptyReader", reader)
+	}
+	// Close the underlying fd directly so closeTTY observes an error on Close.
+	if err := pr.tty.Close(); err != nil {
+		t.Fatalf("direct tty close: %v", err)
+	}
+	if err := pr.Close(); err != nil {
+		t.Fatalf("ptyReader.Close: %v", err)
+	}
+
+	mu.Lock()
+	logged := buf.String()
+	mu.Unlock()
+	if !strings.Contains(logged, "pty close (pid") {
+		t.Errorf("expected pty close warning in log, got %q", logged)
+	}
+}
+
+type syncWriter struct {
+	mu  *sync.Mutex
+	buf *bytes.Buffer
+}
+
+func (w *syncWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
