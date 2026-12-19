@@ -36,20 +36,20 @@ func TestUpdate_CtrlFOpensFrameSwitcher(t *testing.T) {
 		Active:    "work",
 		Available: []string{"personal", "work"},
 	})
-	if m.showFrameSwitcher {
+	if m.frameSwitcherOv.active {
 		t.Fatal("switcher should start closed")
 	}
 	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlF})
 	m = updated.(*Model)
-	if !m.showFrameSwitcher {
+	if !m.frameSwitcherOv.active {
 		t.Error("ctrl+f with an active frame should open the switcher")
 	}
 	if cmd != nil {
 		t.Errorf("ctrl+f open should not return a cmd; got %T", cmd)
 	}
 	// Cursor should snap to the active frame's index.
-	if m.switcherCursor != 1 {
-		t.Errorf("switcher cursor should snap to active; got %d", m.switcherCursor)
+	if m.frameSwitcherOv.cursor != 1 {
+		t.Errorf("switcher cursor should snap to active; got %d", m.frameSwitcherOv.cursor)
 	}
 }
 
@@ -62,7 +62,7 @@ func TestUpdate_CtrlFNoFrameIsNoOp(t *testing.T) {
 	}
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlF})
 	m = updated.(*Model)
-	if m.showFrameSwitcher {
+	if m.frameSwitcherOv.active {
 		t.Error("ctrl+f with no active frame must not open the switcher")
 	}
 }
@@ -77,7 +77,7 @@ func TestUpdate_CtrlOOpensModeSwitcher(t *testing.T) {
 	})
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
 	m = updated.(*Model)
-	if !m.showModeSwitcher {
+	if !m.modeSwitcherOv.active {
 		t.Error("ctrl+o with an active frame should open the mode switcher")
 	}
 }
@@ -88,23 +88,23 @@ func TestUpdate_CtrlJTogglesJobsOverlay(t *testing.T) {
 	m := updateModel(t)
 	m.usershell = minimalManager(t)
 	defer m.usershell.Close()
-	m.jobsCursor = 5
-	m.jobsFilter = "stale"
-	m.jobsFilterMode = true
+	m.jobsOv.cursor = 5
+	m.jobsOv.filter = "stale"
+	m.jobsOv.filterMode = true
 
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlJ})
 	m = updated.(*Model)
-	if !m.showJobs {
+	if !m.jobsOv.active {
 		t.Fatal("ctrl+j should open the jobs overlay")
 	}
-	if m.jobsCursor != 0 || m.jobsFilter != "" || m.jobsFilterMode {
+	if m.jobsOv.cursor != 0 || m.jobsOv.filter != "" || m.jobsOv.filterMode {
 		t.Errorf("opening jobs should reset cursor/filter; cursor=%d filter=%q mode=%v",
-			m.jobsCursor, m.jobsFilter, m.jobsFilterMode)
+			m.jobsOv.cursor, m.jobsOv.filter, m.jobsOv.filterMode)
 	}
 	// Second press closes it.
 	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlJ})
 	m = updated.(*Model)
-	if m.showJobs {
+	if m.jobsOv.active {
 		t.Error("second ctrl+j should close the jobs overlay")
 	}
 }
@@ -115,7 +115,7 @@ func TestUpdate_CtrlJNoManagerIsNoOp(t *testing.T) {
 	m := updateModel(t)
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlJ})
 	m = updated.(*Model)
-	if m.showJobs {
+	if m.jobsOv.active {
 		t.Error("ctrl+j with no manager should not open the overlay")
 	}
 }
@@ -159,10 +159,10 @@ func TestUpdate_CtrlLNoMatchCwdIsNoOp(t *testing.T) {
 // touching the textarea.
 func TestUpdate_ShowHelpDismissesOnNextKey(t *testing.T) {
 	m := updateModel(t)
-	m.showHelp = true
+	m.openHelp()
 	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
 	m = updated.(*Model)
-	if m.showHelp {
+	if m.helpOv.active {
 		t.Error("a keystroke should dismiss the help panel")
 	}
 	if cmd != nil {
@@ -236,13 +236,13 @@ func TestUpdate_ApprovalAllowAlways(t *testing.T) {
 	m.approver = NewTUIApprover()
 	defer m.approver.Close()
 	reply := make(chan ApprovalDecision, 1)
-	m.pendingApproval = &ApprovalRequest{
+	m.openApproval(&ApprovalRequest{
 		Tool:  "bash",
 		reply: reply,
-	}
+	})
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
 	m = updated.(*Model)
-	if m.pendingApproval != nil {
+	if m.approvalOv.pending != nil {
 		t.Error("'a' should clear the pending approval")
 	}
 	select {
@@ -259,7 +259,7 @@ func TestUpdate_ApprovalAllowAlways(t *testing.T) {
 // approval prompt is up is swallowed (no textarea accumulation).
 func TestUpdate_ApprovalSwallowsStrayKeys(t *testing.T) {
 	m := updateModel(t)
-	m.pendingApproval = &ApprovalRequest{Tool: "bash"}
+	m.openApproval(&ApprovalRequest{Tool: "bash"})
 	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("z")})
 	m = updated.(*Model)
 	if cmd != nil {
@@ -471,7 +471,7 @@ func TestUpdate_CtrlCDuringApprovalDeniesAndQuits(t *testing.T) {
 	m.approver = NewTUIApprover()
 	defer m.approver.Close()
 	reply := make(chan ApprovalDecision, 1)
-	m.pendingApproval = &ApprovalRequest{Tool: "bash", reply: reply}
+	m.openApproval(&ApprovalRequest{Tool: "bash", reply: reply})
 	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
 	m = updated.(*Model)
 	if !m.quitting {
@@ -508,28 +508,28 @@ func TestUpdate_FirstTrustYesDrainsQueuedCmds(t *testing.T) {
 	seedAgent(t, log, agentID, "ft", "claude-4.7-sonnet")
 	m := New(log, agentID, NewMemTextSource(), WithWorkspacePolicy(policy))
 	m = drive(t, m, 120, 30)
-	m.showFirstTrust = true
+	m.openFirstTrustPrompt()
 
 	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
 	m = updated.(*Model)
-	if m.showFirstTrust {
+	if m.firstTrustOv.active {
 		t.Error("'y' should dismiss the first-trust prompt")
 	}
-	if !m.firstTrustDismissed {
+	if !m.firstTrustOv.dismissed {
 		t.Error("'y' should mark the prompt dismissed for the session")
 	}
 	if cmd == nil {
-		t.Error("'y' should drain the queued trust command into a batched cmd")
+		t.Error("'y' should return the trust command")
 	}
 }
 
 // TestUpdate_FirstTrustNoDismisses walks the n/esc dismissal branch.
 func TestUpdate_FirstTrustNoDismisses(t *testing.T) {
 	m := updateModel(t)
-	m.showFirstTrust = true
+	m.openFirstTrustPrompt()
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
 	m = updated.(*Model)
-	if m.showFirstTrust {
+	if m.firstTrustOv.active {
 		t.Error("'n' should dismiss the first-trust prompt")
 	}
 }
@@ -543,10 +543,10 @@ func TestUpdate_FrameSwitcherKeyRoutedWhileOpen(t *testing.T) {
 		Available: []string{"personal", "work", "research"},
 	})
 	m.openFrameSwitcher()
-	before := m.switcherCursor
+	before := m.frameSwitcherOv.cursor
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRight})
 	m = updated.(*Model)
-	if m.switcherCursor == before {
+	if m.frameSwitcherOv.cursor == before {
 		t.Errorf("right-arrow should move the switcher cursor while open; stayed at %d", before)
 	}
 	if m.ta.Value() != "" {
@@ -563,12 +563,12 @@ func TestUpdate_ModeSwitcherKeyRoutedWhileOpen(t *testing.T) {
 		Mode:      "solo",
 	})
 	m.openModeSwitcher()
-	before := m.modeSwitcherCursor
+	before := m.modeSwitcherOv.cursor
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
 	m = updated.(*Model)
-	if m.modeSwitcherCursor == before && m.ta.Value() != "" {
+	if m.modeSwitcherOv.cursor == before && m.ta.Value() != "" {
 		t.Errorf("mode switcher should consume the nav key; cursor %d, composer %q",
-			m.modeSwitcherCursor, m.ta.Value())
+			m.modeSwitcherOv.cursor, m.ta.Value())
 	}
 	if m.ta.Value() != "" {
 		t.Errorf("mode switcher nav key must not reach the composer; got %q", m.ta.Value())
@@ -579,7 +579,7 @@ func TestUpdate_ModeSwitcherKeyRoutedWhileOpen(t *testing.T) {
 // permissions overlay handler while it's open (Update branch).
 func TestUpdate_PermsKeyRoutedWhileOpen(t *testing.T) {
 	m := updateModel(t)
-	m.showPerms = true
+	m.openPermsOverlay()
 	// Tab cycles the perms tab; it should be consumed by the overlay.
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyTab})
 	m = updated.(*Model)
@@ -592,11 +592,12 @@ func TestUpdate_PermsKeyRoutedWhileOpen(t *testing.T) {
 // the resume handler while the picker is open (Update branch).
 func TestUpdate_ResumeKeyRoutedWhileOpen(t *testing.T) {
 	m := updateModel(t)
-	m.showResume = true
-	m.resumeSessions = []resumeSession{
+	m.resumeOv.active = true
+	m.resumeOv.sessions = []resumeSession{
 		{ID: "01HV0000000000000000RES010", Preview: "a"},
 		{ID: "01HV0000000000000000RES011", Preview: "b"},
 	}
+	m.overlays.Push(&m.resumeOv)
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
 	m = updated.(*Model)
 	if m.ta.Value() != "" {
@@ -619,8 +620,8 @@ func TestUpdate_NewFrameKeyRoutedWhileOpen(t *testing.T) {
 	if m.ta.Value() != "" {
 		t.Errorf("wizard key must not reach the composer; got %q", m.ta.Value())
 	}
-	if !strings.Contains(m.newFrame.Name, "x") {
-		t.Errorf("wizard should capture the typed rune into the name field; got %q", m.newFrame.Name)
+	if !strings.Contains(m.newFrameOv.draft.Name, "x") {
+		t.Errorf("wizard should capture the typed rune into the name field; got %q", m.newFrameOv.draft.Name)
 	}
 }
 

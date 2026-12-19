@@ -23,6 +23,8 @@ package chat
 
 import (
 	"sync"
+
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 // ApprovalDecision is the y/N/Always tri-state returned via Reply.
@@ -182,3 +184,58 @@ func (t *TUIApprover) Close() {
 		}
 	}
 }
+
+// approvalOverlay implements Overlay for in-flight tool-call approvals.
+// Pinned at PriorityApproval so it always renders and captures keys above any
+// open modal overlay.
+type approvalOverlay struct {
+	pending *ApprovalRequest
+}
+
+func (o *approvalOverlay) ID() OverlayID             { return OverlayApproval }
+func (o *approvalOverlay) Priority() OverlayPriority { return PriorityApproval }
+func (o *approvalOverlay) Active(_ *Model) bool      { return o.pending != nil }
+
+func (o *approvalOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+	switch msg.String() {
+	case "y", "Y":
+		return m.resolveApproval(ApprovalAllow), true
+	case "n", "N", "esc":
+		return m.resolveApproval(ApprovalDeny), true
+	case "a", "A":
+		return m.resolveApproval(ApprovalAllowAlways), true
+	case "ctrl+c":
+		// Treat ctrl-c during the prompt as a Deny + quit.
+		// chatglue's loop unblocks cleanly via the Deny.
+		_ = m.resolveApproval(ApprovalDeny)
+		m.quitting = true
+		if m.subCancel != nil {
+			m.subCancel()
+		}
+		if m.userShellUnsub != nil {
+			m.userShellUnsub()
+		}
+		return tea.Quit, true
+	default:
+		// Swallow other keys while overlay is active so the
+		// textarea doesn't accumulate stray input.
+		return nil, true
+	}
+}
+
+func (o *approvalOverlay) View(_ *Model, width, _ int) string {
+	if o.pending == nil {
+		return ""
+	}
+	return renderApprovalBox(o.pending, width)
+}
+
+func (o *approvalOverlay) Close(m *Model) tea.Cmd {
+	return m.resolveApproval(ApprovalDeny)
+}
+
+func (m *Model) openApproval(req *ApprovalRequest) {
+	m.approvalOv.pending = req
+	m.overlays.Push(&m.approvalOv)
+}
+

@@ -21,7 +21,6 @@ import (
 	"github.com/georgebuilds/carlos/internal/config"
 	"github.com/georgebuilds/carlos/internal/frame"
 	"github.com/georgebuilds/carlos/internal/memory"
-	"github.com/georgebuilds/carlos/internal/research"
 	"github.com/georgebuilds/carlos/internal/schedule"
 	"github.com/georgebuilds/carlos/internal/theme"
 	"github.com/georgebuilds/carlos/internal/tui/slash"
@@ -359,18 +358,6 @@ type Model struct {
 	// turns Requests() into approvalRequestMsg events.
 	approver *TUIApprover
 
-	// pendingApproval is the in-flight tool-call awaiting the user's
-	// y/N/Always decision. When non-nil, the overlay renders above
-	// the footer + keystroke routing intercepts y/n/A before the
-	// textarea sees them.
-	pendingApproval *ApprovalRequest
-
-	// showHelp is the slice-9d help-overlay state. Toggled by /help
-	// (open) and any keypress while open (close). Renders a panel
-	// listing every slash command with its description; the panel
-	// sits in the same slot as the approval overlay.
-	showHelp bool
-
 	// userName addresses the user in the empty-state greeting.
 	// Defaults to "Boss" - matches carlos's brand voice. Override
 	// via WithUserName(cfg.UserName).
@@ -408,16 +395,6 @@ type Model struct {
 	userShellSubCh <-chan usershell.Update
 	userShellUnsub func()
 
-	// Phase U S6: jobs overlay (Ctrl+J). When true, a bordered
-	// palette panel sits above the input listing every shell job
-	// grouped by state. jobsCursor is the highlighted row in the
-	// flattened list; jobsFilter mirrors the picker pattern with
-	// "/" entering filter-mode.
-	showJobs       bool
-	jobsCursor     int
-	jobsFilter     string
-	jobsFilterMode bool
-
 	// Phase U S7: separate shell-history file walked via ↑/↓ when
 	// the composer is in shell mode (input starts with "!"). nil
 	// disables - composer falls back to letting the textarea
@@ -443,32 +420,9 @@ type Model struct {
 	// here reach the next tool-call decision.
 	workspace *workspace.Policy
 
-	// Phase T-3: /permissions overlay state. showPerms toggles via
-	// the slash; permsTab is the active tab (Built-in / Workspace);
-	// permsCursor is the highlighted row within the tab + filter;
-	// permsFilter / permsFilterMode mirror the jobs-overlay sub-REPL.
-	showPerms       bool
-	permsTab        permsTab
-	permsCursor     int
-	permsFilter     string
-	permsFilterMode bool
-
-	// /mcp tool-management overlay state. mcpMgr is the runtime seam
-	// (nil => /mcp falls back to the text list). The overlay is two
-	// levels: mcpLevel 0 = servers, 1 = a server's tool picker.
-	// mcpWorking holds the focused server's raw-name -> enabled edits
-	// (flushed to an allowlist on leave); mcpDirty gates that flush.
-	showMCP       bool
-	mcpMgr        MCPManager
-	mcpServers    []MCPManagedServer
-	mcpLevel      int
-	mcpSrvCursor  int
-	mcpToolCursor int
-	mcpFilter     string
-	mcpFilterMode bool
-	mcpWorking    map[string]bool
-	mcpWorkingSrv string
-	mcpDirty      bool
+	// mcpMgr is the runtime seam for /mcp (nil => /mcp falls back to
+	// the text list).
+	mcpMgr MCPManager
 
 	// Phase F: per-frame view + switch hook. frame is the resolved
 	// active frame for this session; surface in the header pill and
@@ -479,26 +433,6 @@ type Model struct {
 	// switch updates the persisted active and prints a hint to
 	// restart for the new provider/model to take effect.
 	frame FrameUI
-
-	// Phase F-5: takeover frame switcher overlay (Ctrl+F). When
-	// showFrameSwitcher is true the chat content dims and a 3x2 grid
-	// of tiles renders above the transcript. switcherCursor is the
-	// focused tile (index into frame.Available); switcherPage flips
-	// between visible windows when more frames exist than tiles. The
-	// in-overlay ? toggle expands switcherHelp into a verbose
-	// keymap line.
-	showFrameSwitcher bool
-	switcherCursor    int
-	switcherPage      int
-	switcherHelp      bool
-
-	// Mode switcher overlay (Ctrl+O). Mirrors the frame switcher but
-	// renders a single row of 3 cards (tight / solo / orchestrator).
-	// modeSwitcherCursor is the focused card index; modeSwitcherHelp
-	// toggles the verbose footer the same way switcherHelp does.
-	showModeSwitcher   bool
-	modeSwitcherCursor int
-	modeSwitcherHelp   bool
 
 	// Header pill click hitboxes. Re-computed by renderHeader every
 	// frame; consumed by the tea.MouseMsg branch so clicking the
@@ -521,42 +455,27 @@ type Model struct {
 	hintsLocked bool
 	hintSeen    map[string]bool
 
-	// Phase F-10: new-frame wizard overlay. When showNewFrame is true
-	// a form panel takes over the switcher slot so the user can compose
-	// a fresh Frame and persist it via FrameUI.AddFrame.
-	showNewFrame    bool
-	newFrame        frame.Frame
-	newFrameField   int
-	newFrameAccent  int  // index into frame.AccentPalette
-	newFrameCopy    bool // true = copy personal; false = blank
-	newFrameGlyphEd bool // user touched the glyph field
-	newFrameError   string
+	// configStore is the serialized ~/.carlos/config.yaml owner shared
+	// across /config, /schedule, /mcp, and /model.
+	configStore *config.Store
 
-	// /config (alias /settings) overlay: a flowing settings panel that
-	// edits ~/.carlos/config.yaml post-onboarding. configCfg is the
-	// loaded-on-open working copy; edits mutate it and Save immediately.
-	// configFrame is which frame the (frame-first) Providers section is
-	// showing. configEditing + configEditBuf drive hand-rolled inline
-	// text editing (matching the new-frame wizard). See overlay_config.go.
-	showConfig           bool
-	configStore          *config.Store
-	configCfg            *config.Config
-	configCursor         int
-	configScroll         int
-	configFrame          string
-	configEditing        bool
-	configEditBuf        string
-	configAddingProvider bool
-	configErr            string
-	configNotice         string
-
-	// Phase T-2 follow-on: first-launch trust prompt.
-	showFirstTrust      bool
-	firstTrustDismissed bool
-
-	// queuedCmds carries tea.Cmds queued by overlay handlers that need
-	// to run on the next Update tick.
-	queuedCmds []tea.Cmd
+	// Overlay stack and extracted overlay sub-models. overlays is the
+	// single source of truth for both Update key routing and renderInner
+	// rendering precedence.
+	overlays        overlayStack
+	approvalOv      approvalOverlay
+	helpOv          helpOverlay
+	configOv        configOverlay
+	newFrameOv      newFrameOverlay
+	frameSwitcherOv frameSwitcherOverlay
+	modeSwitcherOv  modeSwitcherOverlay
+	resumeOv        resumeOverlay
+	paletteOv       paletteOverlay
+	preflightOv     preflightOverlay
+	jobsOv          jobsOverlay
+	permsOv         permsOverlay
+	mcpOv           mcpOverlay
+	firstTrustOv    firstTrustOverlay
 
 	// queuedUserMessages holds user messages submitted while the
 	// assistant was mid-turn (streaming, tool-calling, or in the
@@ -637,53 +556,6 @@ type Model struct {
 	// (not per-strip) so the toggle stays a single keypress with no
 	// cursor/focus model in the transcript.
 	expandTools bool
-
-	// /resume picker state. showResume gates the takeover overlay;
-	// resumeSessions is the list loaded from the SQLite log on
-	// open; resumeCursor is the focused card; resumeSelected is
-	// the picked session id (empty until Enter, populated when the
-	// outer loop should swap in that agent id). All defined in
-	// overlay_resume.go but lives here so the Model owns the only
-	// authoritative state slot.
-	showResume     bool
-	resumeSessions []resumeSession
-	resumeCursor   int
-	resumeSelected string
-
-	// Ctrl+P command palette state (slice 9k). showPalette gates the
-	// takeover overlay; paletteQuery/paletteCursor are the live query
-	// + selection; paletteItems is the ranked row list (recomputed on
-	// every query edit); paletteMRU is the cross-session recent-verbs
-	// list loaded from the event log on open. All behavior lives in
-	// overlay_palette.go; the fields live here because the Model owns
-	// the only authoritative state slot.
-	showPalette   bool
-	paletteQuery  string
-	paletteCursor int
-	paletteItems  []paletteItem
-	paletteMRU    []string
-
-	// Research pre-flight state (slice 11k). preflight is the wired
-	// Clarify -> Brief helper (nil disables the pre-flight; /research
-	// then dispatches straight through). preflightMode gates the
-	// takeover overlay + key routing; preflightAwaiting is set while an
-	// async clarify/brief model call is in flight. The remaining fields
-	// are the running state of the Clarify -> Brief loop:
-	// preflightQuestion is the original /research argument,
-	// preflightQuestions the model's clarifying questions,
-	// preflightIndex the current question, preflightAnswers the
-	// collected answers, and preflightBriefDraft the editable brief.
-	// All behavior lives in preflight.go; the fields live here because
-	// the Model owns the only authoritative state slot.
-	preflight           *research.Preflight
-	preflightFn         func() research.Preflight
-	preflightMode       preflightMode
-	preflightAwaiting   bool
-	preflightQuestion   string
-	preflightQuestions  []string
-	preflightIndex      int
-	preflightAnswers    []string
-	preflightBriefDraft string
 }
 
 // FrameUI is the Phase F display + switch contract the chat Model
@@ -1114,149 +986,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case tea.KeyMsg:
-		// Help overlay dismisses on the next keystroke. ctrl-c falls
-		// through to the normal quit path; everything else just
-		// closes the panel without affecting the textarea.
-		if m.showHelp {
-			if msg.String() == "ctrl+c" {
-				// fall through to the quit handler below
-			} else {
-				m.showHelp = false
-				m.rerenderViewport()
-				return m, nil
-			}
-		}
-		// /config settings overlay: while open it owns every key (except
-		// ctrl+c) so its inline edits aren't double-handled. A pending
-		// tool-approval is modal above it (View paints the approval box
-		// over the panel), so let approval keys through when one is up.
-		if m.showConfig && m.pendingApproval == nil {
-			next, cmd, handled := m.handleConfigKey(msg)
+		// Single-source-of-truth overlay routing: whichever overlay renders
+		// on top via overlays.Top(m) receives keystrokes first. PriorityApproval
+		// always outranks standard modals; ctrl+c falls through to the quit
+		// handler below unless the active overlay handles it directly (approval).
+		if top := m.overlays.Top(m); top != nil {
+			cmd, handled := top.HandleKey(m, msg)
 			if handled {
-				return next, cmd
-			}
-		}
-		// Phase F-10: new-frame wizard sits above the switcher. While
-		// it's up, every key (except ctrl+c) routes here so the form
-		// edits aren't double-handled by the switcher.
-		if m.showNewFrame {
-			next, cmd, handled := m.handleNewFrameKey(msg)
-			if handled {
-				return next, cmd
-			}
-		}
-		// Phase F-5: takeover frame switcher takes precedence over the
-		// jobs / permissions overlays so Ctrl+F always reaches it. The
-		// approval overlay is still modal above this - the model is
-		// waiting and a frame switch shouldn't interrupt that.
-		if m.showFrameSwitcher {
-			next, cmd, handled := m.handleFrameSwitcherKey(msg)
-			if handled {
-				return next, cmd
-			}
-		}
-		// Mode switcher: same modal precedence as the frame switcher so
-		// nav keys reach the card-picker without the composer eating
-		// them. ctrl+c still falls through.
-		if m.showModeSwitcher {
-			next, cmd, handled := m.handleModeSwitcherKey(msg)
-			if handled {
-				return next, cmd
-			}
-		}
-		// /resume picker: same modal precedence as the frame switcher
-		// so the user can navigate cards with ↑↓ + commit with Enter
-		// without the composer eating keystrokes.
-		if m.showResume {
-			next, cmd, handled := m.handleResumeKey(msg)
-			if handled {
-				return next, cmd
-			}
-		}
-		// Slice 9k: Ctrl+P command palette. Same modal precedence as
-		// the pickers above, gated on no pending approval: the
-		// approval box is modal above everything (View paints it
-		// instead of the palette when both are up), so the keyboard
-		// must stay with the approval prompt too.
-		if m.showPalette && m.pendingApproval == nil {
-			next, cmd, handled := m.handlePaletteKey(msg)
-			if handled {
-				return next, cmd
-			}
-		}
-		// Slice 11k: research pre-flight (Clarify -> Brief). Same modal
-		// precedence as the pickers above; gated on no pending approval
-		// for the same reason as the palette. While the pre-flight owns
-		// the keyboard it captures composer input for clarify answers /
-		// brief edits and routes Enter/Esc itself; ctrl+c falls through.
-		if m.preflightActive() && m.pendingApproval == nil {
-			next, cmd, handled := m.handlePreflightKey(msg)
-			if handled {
-				return next, cmd
-			}
-		}
-		// Phase U S6: jobs overlay intercepts navigation + action
-		// keys while open. Ctrl+C still falls through so the user
-		// can quit even while browsing jobs.
-		if m.showJobs {
-			next, cmd, handled := m.handleJobsOverlayKey(msg)
-			if handled {
-				return next, cmd
-			}
-		}
-		// Phase T-3: /permissions overlay. Same routing pattern:
-		// the overlay swallows nav + action keys, ctrl+c falls
-		// through to the quit handler.
-		if m.showPerms {
-			next, cmd, handled := m.handlePermsOverlayKey(msg)
-			if handled {
-				return next, cmd
-			}
-		}
-		// /mcp tool-management overlay. Same routing pattern: the
-		// overlay owns nav + toggle keys; ctrl+c falls through.
-		if m.showMCP {
-			next, cmd, handled := m.handleMCPOverlayKey(msg)
-			if handled {
-				return next, cmd
-			}
-		}
-		// First-launch trust prompt: y / n / esc. The handler queues
-		// any tea.Cmd it needs to run; we drain queuedCmds below.
-		if m.showFirstTrust {
-			if m.handleFirstTrustKey(msg.String()) {
-				var cmd tea.Cmd
-				if len(m.queuedCmds) > 0 {
-					cmd = tea.Batch(m.queuedCmds...)
-					m.queuedCmds = nil
-				}
 				return m, cmd
-			}
-		}
-		// Approval overlay intercepts y/n/A before the textarea sees
-		// them. Other keys (esp. ctrl-c) still flow through so the
-		// user can cancel the session even while a prompt is active.
-		if m.pendingApproval != nil {
-			switch msg.String() {
-			case "y", "Y":
-				return m, m.resolveApproval(ApprovalAllow)
-			case "n", "N", "esc":
-				return m, m.resolveApproval(ApprovalDeny)
-			case "a", "A":
-				return m, m.resolveApproval(ApprovalAllowAlways)
-			case "ctrl+c":
-				// Treat ctrl-c during the prompt as a Deny + quit.
-				// chatglue's loop unblocks cleanly via the Deny.
-				_ = m.resolveApproval(ApprovalDeny)
-				m.quitting = true
-				if m.subCancel != nil {
-					m.subCancel()
-				}
-				return m, tea.Quit
-			default:
-				// Swallow other keys while overlay is active so the
-				// textarea doesn't accumulate stray input.
-				return m, nil
 			}
 		}
 		switch msg.String() {
@@ -1309,13 +1046,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// Phase U S6: toggle the jobs overlay. No-op when no
 			// usershell manager is wired.
 			if m.usershell != nil {
-				m.showJobs = !m.showJobs
-				if m.showJobs {
-					m.jobsCursor = 0
-					m.jobsFilter = ""
-					m.jobsFilterMode = false
-				}
-				m.rerenderViewport()
+				m.toggleJobsOverlay()
 				return m, nil
 			}
 		case "ctrl+f":
@@ -1582,10 +1313,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// model to ask for this tool. Re-pump so any further requests
 		// (rare but possible if the model paused and resumed mid-
 		// stream) queue behind this one.
-		m.pendingApproval = msg.req
+		m.openApproval(msg.req)
 		m.rerenderViewport()
 		m.vp.GotoBottom()
-		return m, approvalPumpCmd(m.approver.Requests())
+		if m.approver != nil {
+			return m, approvalPumpCmd(m.approver.Requests())
+		}
+		return m, nil
 
 	case textTickMsg:
 		// Re-poll the children view at this low cadence so a fresh spawn
@@ -1616,7 +1350,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// first delta is still picked up within one tick. Tool / seal /
 		// shell / children updates each rerender from their own event
 		// handler, so nothing that needs a repaint depends on this branch.
-		if m.isThinking() || m.source.Get(m.agentID) != "" {
+		if m.isThinking() || (m.source != nil && m.source.Get(m.agentID) != "") || m.preflightOv.awaiting {
 			m.thinkingTick++
 			m.rerenderViewport()
 		}
@@ -1635,20 +1369,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.status = msg.text
 		m.statusKind = msg.kind
 		return m, nil
-
-	case clarifyResultMsg:
-		// Slice 11k: the async clarify call returned. Ignore stale
-		// results (the user may have canceled while it was in flight).
-		if !m.preflightAwaiting || m.preflightQuestion != msg.question {
-			return m, nil
-		}
-		return m, m.handleClarifyResult(msg)
-
-	case briefResultMsg:
-		if !m.preflightAwaiting || m.preflightQuestion != msg.question {
-			return m, nil
-		}
-		return m, m.handleBriefResult(msg)
 
 	case userShellUpdateMsg:
 		// S5: stream live output chunks into the matching transcript
@@ -1687,6 +1407,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, scheduleChildrenTick()
+	}
+	if cmd, handled := m.overlays.HandleMsg(m, msg); handled {
+		return m, cmd
 	}
 	return m, nil
 }
@@ -1739,16 +1462,19 @@ func (m *Model) repumpCmd() tea.Cmd {
 	return pumpEventCmd(m.subCh)
 }
 
-// resolveApproval pushes the user's decision back to the TUIApprover,
-// clears the overlay state, and returns nil (the next render will
-// drop the overlay panel). Safe to call with m.pendingApproval == nil
-// (no-op) so the ctrl-c-during-overlay path can call it defensively.
+// resolveApproval pushes the user's decision back to the TUIApprover (when
+// configured), clears the overlay state, and returns nil (the next render will
+// drop the overlay panel). Safe to call with no pending approval (no-op) so the
+// ctrl-c-during-overlay path can call it defensively.
 func (m *Model) resolveApproval(d ApprovalDecision) tea.Cmd {
-	if m.pendingApproval == nil || m.approver == nil {
+	if m.approvalOv.pending == nil {
 		return nil
 	}
-	m.approver.Reply(m.pendingApproval, d)
-	m.pendingApproval = nil
+	if m.approver != nil {
+		m.approver.Reply(m.approvalOv.pending, d)
+	}
+	m.approvalOv.pending = nil
+	m.overlays.Remove(OverlayApproval)
 	return nil
 }
 
@@ -2370,8 +2096,7 @@ func (m *Model) dispatchSlash(c slash.Command) tea.Cmd {
 	case "help":
 		// Slice 9d: full overlay panel instead of the one-line echo.
 		// Any keystroke (including /help again) dismisses it.
-		m.showHelp = true
-		m.rerenderViewport()
+		m.openHelp()
 		return nil
 	case "model":
 		return m.modelSlash(c.Args)
@@ -2469,13 +2194,7 @@ func (m *Model) dispatchSlash(c slash.Command) tea.Cmd {
 				return statusMsg{text: "/jobs: user-shell not wired", kind: statusWarn}
 			}
 		}
-		m.showJobs = !m.showJobs
-		if m.showJobs {
-			m.jobsCursor = 0
-			m.jobsFilter = ""
-			m.jobsFilterMode = false
-		}
-		m.rerenderViewport()
+		m.toggleJobsOverlay()
 		return nil
 	case "fg":
 		return m.shellSlashForeground(strings.TrimSpace(c.Args))
@@ -2491,14 +2210,7 @@ func (m *Model) dispatchSlash(c slash.Command) tea.Cmd {
 		// Phase T-3: toggle the layered-policy overlay. Mirrors
 		// /jobs's toggle pattern; ESC inside the overlay also
 		// closes.
-		m.showPerms = !m.showPerms
-		if m.showPerms {
-			m.permsTab = permsTabBuiltin
-			m.permsCursor = 0
-			m.permsFilter = ""
-			m.permsFilterMode = false
-		}
-		m.rerenderViewport()
+		m.togglePermsOverlay()
 		return nil
 	case "frame":
 		return m.frameSlash(strings.TrimSpace(c.Args))

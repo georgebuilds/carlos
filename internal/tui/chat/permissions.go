@@ -392,14 +392,68 @@ func builtinDrift() []string {
 	return missing
 }
 
+// permsOverlay implements Overlay for the /permissions layered-policy panel.
+type permsOverlay struct {
+	active     bool
+	tab        permsTab
+	cursor     int
+	filter     string
+	filterMode bool
+}
+
+func (o *permsOverlay) ID() OverlayID             { return OverlayPerms }
+func (o *permsOverlay) Priority() OverlayPriority { return PriorityModal }
+func (o *permsOverlay) Active(_ *Model) bool      { return o.active }
+
+func (o *permsOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+	_, cmd, handled := m.handlePermsOverlayKey(msg)
+	return cmd, handled
+}
+
+func (o *permsOverlay) View(m *Model, width, _ int) string {
+	return renderPermissionsOverlay(o.tab, m.workspace, o.filter, o.filterMode, o.cursor, width)
+}
+
+func (o *permsOverlay) Close(m *Model) tea.Cmd {
+	m.closePermsOverlay()
+	return nil
+}
+
+func (m *Model) openPermsOverlay() {
+	m.permsOv.active = true
+	m.permsOv.tab = permsTabBuiltin
+	m.permsOv.cursor = 0
+	m.permsOv.filter = ""
+	m.permsOv.filterMode = false
+	m.overlays.Push(&m.permsOv)
+	m.rerenderViewport()
+}
+
+func (m *Model) closePermsOverlay() {
+	m.permsOv.active = false
+	m.permsOv.filter = ""
+	m.permsOv.filterMode = false
+	m.permsOv.cursor = 0
+	m.overlays.Remove(OverlayPerms)
+	m.rerenderViewport()
+}
+
+func (m *Model) togglePermsOverlay() {
+	if m.permsOv.active {
+		m.closePermsOverlay()
+		return
+	}
+	m.openPermsOverlay()
+}
+
 // activeRowsCount returns how many rows the cursor can walk in the
 // current tab + filter. Used by handleKey to clamp cursor movement.
 func (m *Model) activeRowsCount() int {
-	switch m.permsTab {
+	switch m.permsOv.tab {
 	case permsTabBuiltin:
-		return len(filterBuiltinRows(builtinRows, m.permsFilter))
+		return len(filterBuiltinRows(builtinRows, m.permsOv.filter))
 	case permsTabWorkspace:
-		return len(filterWorkspaceRows(buildWorkspaceRows(m.workspace), m.permsFilter))
+		return len(filterWorkspaceRows(buildWorkspaceRows(m.workspace), m.permsOv.filter))
 	}
 	return 0
 }
@@ -408,31 +462,31 @@ func (m *Model) activeRowsCount() int {
 // Returns (newModel, cmd, handled). Filter-mode is a sub-REPL like
 // the jobs overlay's pattern.
 func (m *Model) handlePermsOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
-	if m.permsFilterMode {
+	if m.permsOv.filterMode {
 		switch msg.Type {
 		case tea.KeyEsc:
-			m.permsFilterMode = false
+			m.permsOv.filterMode = false
 			m.rerenderViewport()
 			return m, nil, true
 		case tea.KeyEnter:
-			m.permsFilterMode = false
+			m.permsOv.filterMode = false
 			m.rerenderViewport()
 			return m, nil, true
 		case tea.KeyBackspace:
-			if len(m.permsFilter) > 0 {
-				m.permsFilter = m.permsFilter[:len(m.permsFilter)-1]
-				m.permsCursor = 0
+			if len(m.permsOv.filter) > 0 {
+				m.permsOv.filter = m.permsOv.filter[:len(m.permsOv.filter)-1]
+				m.permsOv.cursor = 0
 				m.rerenderViewport()
 			}
 			return m, nil, true
 		case tea.KeyRunes:
-			m.permsFilter += string(msg.Runes)
-			m.permsCursor = 0
+			m.permsOv.filter += string(msg.Runes)
+			m.permsOv.cursor = 0
 			m.rerenderViewport()
 			return m, nil, true
 		case tea.KeySpace:
-			m.permsFilter += " "
-			m.permsCursor = 0
+			m.permsOv.filter += " "
+			m.permsOv.cursor = 0
 			m.rerenderViewport()
 			return m, nil, true
 		}
@@ -443,56 +497,52 @@ func (m *Model) handlePermsOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool)
 	case "ctrl+c":
 		return m, nil, false
 	case "esc":
-		m.showPerms = false
-		m.permsFilter = ""
-		m.permsFilterMode = false
-		m.permsCursor = 0
-		m.rerenderViewport()
+		m.closePermsOverlay()
 		return m, nil, true
 	case "tab":
-		m.permsTab = (m.permsTab + 1) % permsTabCount
-		m.permsCursor = 0
-		m.permsFilter = ""
+		m.permsOv.tab = (m.permsOv.tab + 1) % permsTabCount
+		m.permsOv.cursor = 0
+		m.permsOv.filter = ""
 		m.rerenderViewport()
 		return m, nil, true
 	case "shift+tab":
-		m.permsTab = (m.permsTab + permsTabCount - 1) % permsTabCount
-		m.permsCursor = 0
-		m.permsFilter = ""
+		m.permsOv.tab = (m.permsOv.tab + permsTabCount - 1) % permsTabCount
+		m.permsOv.cursor = 0
+		m.permsOv.filter = ""
 		m.rerenderViewport()
 		return m, nil, true
 	case "up", "k":
-		if m.permsCursor > 0 {
-			m.permsCursor--
+		if m.permsOv.cursor > 0 {
+			m.permsOv.cursor--
 			m.rerenderViewport()
 		}
 		return m, nil, true
 	case "down", "j":
-		if m.permsCursor < m.activeRowsCount()-1 {
-			m.permsCursor++
+		if m.permsOv.cursor < m.activeRowsCount()-1 {
+			m.permsOv.cursor++
 			m.rerenderViewport()
 		}
 		return m, nil, true
 	case "g":
-		m.permsCursor = 0
+		m.permsOv.cursor = 0
 		m.rerenderViewport()
 		return m, nil, true
 	case "G":
 		if n := m.activeRowsCount(); n > 0 {
-			m.permsCursor = n - 1
+			m.permsOv.cursor = n - 1
 			m.rerenderViewport()
 		}
 		return m, nil, true
 	case "/":
-		m.permsFilterMode = true
+		m.permsOv.filterMode = true
 		return m, nil, true
 	case "d":
-		if m.permsTab == permsTabWorkspace {
+		if m.permsOv.tab == permsTabWorkspace {
 			return m.permsUntrustHighlighted()
 		}
 		return m, nil, true
 	case "t":
-		if m.permsTab == permsTabWorkspace {
+		if m.permsOv.tab == permsTabWorkspace {
 			return m.permsTrustCwd()
 		}
 		return m, nil, true
@@ -507,14 +557,14 @@ func (m *Model) permsUntrustHighlighted() (tea.Model, tea.Cmd, bool) {
 	if m.workspace == nil || m.workspace.Store() == nil {
 		return m, nil, true
 	}
-	rows := filterWorkspaceRows(buildWorkspaceRows(m.workspace), m.permsFilter)
-	if len(rows) == 0 || m.permsCursor >= len(rows) {
+	rows := filterWorkspaceRows(buildWorkspaceRows(m.workspace), m.permsOv.filter)
+	if len(rows) == 0 || m.permsOv.cursor >= len(rows) {
 		return m, nil, true
 	}
-	row := rows[m.permsCursor]
+	row := rows[m.permsOv.cursor]
 	store := m.workspace.Store()
 	policy := m.workspace
-	cursor := m.permsCursor
+	cursor := m.permsOv.cursor
 	path := row.Path
 	wasCurrent := row.IsCurrent
 	return m, func() tea.Msg {

@@ -77,7 +77,7 @@ func TestMouseClick_OnFramePill_OpensFrameSwitcher(t *testing.T) {
 	}
 	out, _ := m.Update(msg)
 	mm := out.(*Model)
-	if !mm.showFrameSwitcher {
+	if !mm.frameSwitcherOv.active {
 		t.Errorf("click at x=%d in frame pill [%d,%d) should open frame switcher",
 			x, m.framePillColStart, m.framePillColEnd)
 	}
@@ -94,7 +94,7 @@ func TestMouseClick_OnModePill_OpensModeSwitcher(t *testing.T) {
 	}
 	out, _ := m.Update(msg)
 	mm := out.(*Model)
-	if !mm.showModeSwitcher {
+	if !mm.modeSwitcherOv.active {
 		t.Errorf("click at x=%d in mode pill [%d,%d) should open mode switcher",
 			x, m.modePillColStart, m.modePillColEnd)
 	}
@@ -111,9 +111,9 @@ func TestMouseClick_OutsidePills_DoesNotOpenSwitchers(t *testing.T) {
 	}
 	out, _ := m.Update(msg)
 	mm := out.(*Model)
-	if mm.showFrameSwitcher || mm.showModeSwitcher {
+	if mm.frameSwitcherOv.active || mm.modeSwitcherOv.active {
 		t.Errorf("click outside pills opened a switcher: frame=%v mode=%v",
-			mm.showFrameSwitcher, mm.showModeSwitcher)
+			mm.frameSwitcherOv.active, mm.modeSwitcherOv.active)
 	}
 }
 
@@ -130,7 +130,7 @@ func TestMouseClick_WrongRow_DoesNotOpenSwitchers(t *testing.T) {
 	}
 	out, _ := m.Update(msg)
 	mm := out.(*Model)
-	if mm.showFrameSwitcher {
+	if mm.frameSwitcherOv.active {
 		t.Error("transcript-row click should not open frame switcher")
 	}
 }
@@ -149,7 +149,7 @@ func TestMouseClick_NonLeftButton_IsForwardedNotConsumed(t *testing.T) {
 	}
 	out, _ := m.Update(msg)
 	mm := out.(*Model)
-	if mm.showFrameSwitcher {
+	if mm.frameSwitcherOv.active {
 		t.Error("right-button press should not open frame switcher")
 	}
 }

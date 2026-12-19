@@ -105,13 +105,13 @@ func TestWithPreflight_SetsField(t *testing.T) {
 
 	m := New(log, agentID, NewMemTextSource(),
 		WithPreflight(research.Preflight{Provider: &pfScriptedProvider{}, Model: "m"}))
-	if m.preflight == nil {
+	if m.preflightOv.provider == nil {
 		t.Fatal("WithPreflight didn't set the field")
 	}
 
 	m2 := New(log, agentID, NewMemTextSource(),
 		WithPreflight(research.Preflight{Model: "m"}))
-	if m2.preflight != nil {
+	if m2.preflightOv.provider != nil {
 		t.Fatal("WithPreflight should ignore a nil provider")
 	}
 
@@ -208,34 +208,34 @@ func TestPreflight_FullFlow(t *testing.T) {
 
 	c, _ := slash.Parse("/research how fast is go startup")
 	cmd := m.dispatchSlash(c)
-	if !m.preflightActive() || !m.preflightAwaiting {
+	if !m.preflightActive() || !m.preflightOv.awaiting {
 		t.Fatal("dispatch should enter pre-flight awaiting state")
 	}
 	// Resolve the clarify cmd (the batch's first leaf is clarifyCmd).
 	m = pumpPreflightCmd(t, m, cmd)
-	if m.preflightMode != preflightClarify {
-		t.Fatalf("want clarify mode, got %d", m.preflightMode)
+	if m.preflightOv.mode != preflightClarify {
+		t.Fatalf("want clarify mode, got %d", m.preflightOv.mode)
 	}
-	if len(m.preflightQuestions) != 2 {
-		t.Fatalf("want 2 questions, got %d", len(m.preflightQuestions))
+	if len(m.preflightOv.questions) != 2 {
+		t.Fatalf("want 2 questions, got %d", len(m.preflightOv.questions))
 	}
 
 	// Answer question 1.
 	m = typeString(t, m, "1.21")
 	m, _ = pfKey(t, m, "enter")
-	if m.preflightIndex != 1 {
-		t.Fatalf("want index 1 after first answer, got %d", m.preflightIndex)
+	if m.preflightOv.index != 1 {
+		t.Fatalf("want index 1 after first answer, got %d", m.preflightOv.index)
 	}
 	// Answer question 2 -> triggers the brief request.
 	m = typeString(t, m, "linux")
 	var briefCmd tea.Cmd
 	m, briefCmd = pfKey(t, m, "enter")
-	if !m.preflightAwaiting {
+	if !m.preflightOv.awaiting {
 		t.Fatal("after last answer the brief call should be in flight")
 	}
 	m = pumpPreflightCmd(t, m, briefCmd)
-	if m.preflightMode != preflightBrief {
-		t.Fatalf("want brief mode, got %d", m.preflightMode)
+	if m.preflightOv.mode != preflightBrief {
+		t.Fatalf("want brief mode, got %d", m.preflightOv.mode)
 	}
 	if got := strings.TrimSpace(m.ta.Value()); got != "Investigate go startup time." {
 		t.Fatalf("brief draft not preloaded: %q", got)
@@ -267,12 +267,12 @@ func TestPreflight_ZeroQuestionsSkipsToBrief(t *testing.T) {
 	cmd := m.dispatchSlash(c)
 	// Pump clarify -> the handler immediately fires the brief cmd.
 	m, next := runCmd(t, m, firstLeaf(cmd))
-	if m.preflightMode != preflightOff || !m.preflightAwaiting {
-		t.Fatalf("zero questions should go straight to brief-awaiting; mode=%d awaiting=%v", m.preflightMode, m.preflightAwaiting)
+	if m.preflightOv.mode != preflightOff || !m.preflightOv.awaiting {
+		t.Fatalf("zero questions should go straight to brief-awaiting; mode=%d awaiting=%v", m.preflightOv.mode, m.preflightOv.awaiting)
 	}
 	m = pumpPreflightCmd(t, m, next)
-	if m.preflightMode != preflightBrief {
-		t.Fatalf("want brief mode, got %d", m.preflightMode)
+	if m.preflightOv.mode != preflightBrief {
+		t.Fatalf("want brief mode, got %d", m.preflightOv.mode)
 	}
 	if strings.TrimSpace(m.ta.Value()) != "A tight brief." {
 		t.Fatalf("brief draft = %q", m.ta.Value())
@@ -299,12 +299,12 @@ func TestPreflight_ClarifyErrorSkipsToBrief(t *testing.T) {
 	c, _ := slash.Parse("/research q")
 	cmd := m.dispatchSlash(c)
 	m, next := runCmd(t, m, firstLeaf(cmd)) // clarify errors -> requestBrief
-	if !m.preflightAwaiting {
+	if !m.preflightOv.awaiting {
 		t.Fatal("clarify error should fall through to the brief call")
 	}
 	m = pumpPreflightCmd(t, m, next)
-	if m.preflightMode != preflightBrief {
-		t.Fatalf("want brief mode after clarify error, got %d", m.preflightMode)
+	if m.preflightOv.mode != preflightBrief {
+		t.Fatalf("want brief mode after clarify error, got %d", m.preflightOv.mode)
 	}
 	if strings.TrimSpace(m.ta.Value()) != "Recovered brief." {
 		t.Fatalf("brief draft = %q", m.ta.Value())
@@ -329,8 +329,8 @@ func TestPreflight_BriefErrorFallsBackToQuestion(t *testing.T) {
 	cmd := m.dispatchSlash(c)
 	m, next := runCmd(t, m, firstLeaf(cmd)) // clarify -> 0 questions -> brief
 	m = pumpPreflightCmd(t, m, next)
-	if m.preflightMode != preflightBrief {
-		t.Fatalf("want brief mode, got %d", m.preflightMode)
+	if m.preflightOv.mode != preflightBrief {
+		t.Fatalf("want brief mode, got %d", m.preflightOv.mode)
 	}
 	if strings.TrimSpace(m.ta.Value()) != "my original question" {
 		t.Fatalf("brief should fall back to question, got %q", m.ta.Value())
@@ -345,8 +345,8 @@ func TestPreflight_EscCancels(t *testing.T) {
 	c, _ := slash.Parse("/research q")
 	cmd := m.dispatchSlash(c)
 	m = pumpPreflightCmd(t, m, cmd)
-	if m.preflightMode != preflightClarify {
-		t.Fatalf("want clarify mode, got %d", m.preflightMode)
+	if m.preflightOv.mode != preflightClarify {
+		t.Fatalf("want clarify mode, got %d", m.preflightOv.mode)
 	}
 	var cancelCmd tea.Cmd
 	m, cancelCmd = pfKey(t, m, "esc")
@@ -397,7 +397,7 @@ func TestPreflight_AwaitingSwallowsKeys(t *testing.T) {
 	m, _ := newPreflightModel(t, agentID, "Q?", "brief")
 	c, _ := slash.Parse("/research q")
 	_ = m.dispatchSlash(c) // now awaiting (clarify cmd not yet resolved)
-	if !m.preflightAwaiting {
+	if !m.preflightOv.awaiting {
 		t.Fatal("should be awaiting after dispatch")
 	}
 	before := m.ta.Value()
@@ -463,8 +463,8 @@ func TestPreflight_AsyncLaunch(t *testing.T) {
 	cmd := m.dispatchSlash(c)
 	m, next := runCmd(t, m, firstLeaf(cmd)) // clarify -> 0 questions -> brief
 	m = pumpPreflightCmd(t, m, next)
-	if m.preflightMode != preflightBrief {
-		t.Fatalf("want brief mode, got %d", m.preflightMode)
+	if m.preflightOv.mode != preflightBrief {
+		t.Fatalf("want brief mode, got %d", m.preflightOv.mode)
 	}
 	var launch tea.Cmd
 	m, launch = pfKey(t, m, "enter")
@@ -497,7 +497,7 @@ func TestPreflight_RenderClarifyIndexClamp(t *testing.T) {
 	cmd := m.dispatchSlash(c)
 	m = pumpPreflightCmd(t, m, cmd)
 	// Force the index past the last question to hit the clamp branch.
-	m.preflightIndex = len(m.preflightQuestions)
+	m.preflightOv.index = len(m.preflightOv.questions)
 	mustContain(t, m.View(), "Only one?")
 }
 

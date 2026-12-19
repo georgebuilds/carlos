@@ -42,6 +42,35 @@ type resumeSession struct {
 	UserMsgs  int
 }
 
+// resumeOverlay implements Overlay for the /resume session picker.
+type resumeOverlay struct {
+	active   bool
+	sessions []resumeSession
+	cursor   int
+	selected string
+}
+
+func (o *resumeOverlay) ID() OverlayID             { return OverlayResume }
+func (o *resumeOverlay) Priority() OverlayPriority { return PriorityModal }
+func (o *resumeOverlay) Active(_ *Model) bool      { return o.active }
+
+func (o *resumeOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+	_, cmd, handled := m.handleResumeKey(msg)
+	return cmd, handled
+}
+
+func (o *resumeOverlay) View(m *Model, width, height int) string {
+	if height < 10 {
+		height = 10
+	}
+	return renderResumeOverlay(m, width, height)
+}
+
+func (o *resumeOverlay) Close(m *Model) tea.Cmd {
+	m.closeResumePicker()
+	return nil
+}
+
 // openResumePicker loads the user-session list off the chat's event
 // log + flips the overlay flag. Excludes the current session (the
 // one already being viewed) since "resume the session I'm in" is a
@@ -76,9 +105,9 @@ func (m *Model) openResumePicker() tea.Cmd {
 	if len(sessions) == 0 {
 		return statusCmd("/resume: no other sessions to resume", statusInfo)
 	}
-	m.resumeSessions = make([]resumeSession, len(sessions))
+	m.resumeOv.sessions = make([]resumeSession, len(sessions))
 	for i, s := range sessions {
-		m.resumeSessions[i] = resumeSession{
+		m.resumeOv.sessions[i] = resumeSession{
 			ID:        s.ID,
 			Model:     s.Model,
 			State:     s.State,
@@ -87,8 +116,9 @@ func (m *Model) openResumePicker() tea.Cmd {
 			UserMsgs:  s.UserMsgs,
 		}
 	}
-	m.showResume = true
-	m.resumeCursor = 0
+	m.resumeOv.active = true
+	m.resumeOv.cursor = 0
+	m.overlays.Push(&m.resumeOv)
 	m.rerenderViewport()
 	return nil
 }
@@ -97,14 +127,15 @@ func (m *Model) openResumePicker() tea.Cmd {
 // Esc-bound; mirrors closeFrameSwitcher's shape so the overlay state
 // machine reads as uniform.
 func (m *Model) closeResumePicker() {
-	m.showResume = false
-	m.resumeSessions = nil
-	m.resumeCursor = 0
+	m.resumeOv.active = false
+	m.resumeOv.sessions = nil
+	m.resumeOv.cursor = 0
+	m.overlays.Remove(OverlayResume)
 	m.rerenderViewport()
 }
 
 // handleResumeKey is the picker's key router. Enter commits the
-// picked session id by stashing it on m.resumeSelected + quitting
+// picked session id by stashing it on m.resumeOv.selected + quitting
 // the chat program so the outer runtime loop (cmd/carlos/runtime_tui)
 // can swap in a new chat.New(...) against the chosen agent id.
 func (m *Model) handleResumeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
@@ -115,33 +146,33 @@ func (m *Model) handleResumeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 		m.closeResumePicker()
 		return m, nil, true
 	case "up", "k":
-		if len(m.resumeSessions) == 0 {
+		if len(m.resumeOv.sessions) == 0 {
 			return m, nil, true
 		}
-		m.resumeCursor--
-		if m.resumeCursor < 0 {
-			m.resumeCursor = len(m.resumeSessions) - 1
+		m.resumeOv.cursor--
+		if m.resumeOv.cursor < 0 {
+			m.resumeOv.cursor = len(m.resumeOv.sessions) - 1
 		}
 		m.rerenderViewport()
 		return m, nil, true
 	case "down", "j":
-		if len(m.resumeSessions) == 0 {
+		if len(m.resumeOv.sessions) == 0 {
 			return m, nil, true
 		}
-		m.resumeCursor++
-		if m.resumeCursor >= len(m.resumeSessions) {
-			m.resumeCursor = 0
+		m.resumeOv.cursor++
+		if m.resumeOv.cursor >= len(m.resumeOv.sessions) {
+			m.resumeOv.cursor = 0
 		}
 		m.rerenderViewport()
 		return m, nil, true
 	case "enter":
-		if len(m.resumeSessions) == 0 || m.resumeCursor < 0 ||
-			m.resumeCursor >= len(m.resumeSessions) {
+		if len(m.resumeOv.sessions) == 0 || m.resumeOv.cursor < 0 ||
+			m.resumeOv.cursor >= len(m.resumeOv.sessions) {
 			m.closeResumePicker()
 			return m, nil, true
 		}
-		picked := m.resumeSessions[m.resumeCursor].ID
-		m.resumeSelected = picked
+		picked := m.resumeOv.sessions[m.resumeOv.cursor].ID
+		m.resumeOv.selected = picked
 		m.quitting = true
 		if m.subCancel != nil {
 			m.subCancel()
@@ -155,7 +186,7 @@ func (m *Model) handleResumeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 // the chat exited for any other reason. The runtime entry-point
 // (cmd/carlos/runtime_tui.go) checks this after chat.Run() returns
 // and, when non-empty, reseeds the loop with the new agent id.
-func (m *Model) ResumeRequested() string { return m.resumeSelected }
+func (m *Model) ResumeRequested() string { return m.resumeOv.selected }
 
 // renderResumeOverlay paints the picker as a stack of bordered cards
 // inside the outer chat box. innerW + innerH come from the same
@@ -166,7 +197,7 @@ func renderResumeOverlay(m *Model, innerW, innerH int) string {
 	mutedStyle := lipgloss.NewStyle().Foreground(colorMuted)
 
 	header := titleStyle.Render("resume a session") + "  " +
-		mutedStyle.Render(fmt.Sprintf("%d available", len(m.resumeSessions)))
+		mutedStyle.Render(fmt.Sprintf("%d available", len(m.resumeOv.sessions)))
 
 	cardW := innerW - 2
 	if cardW < 30 {
@@ -187,18 +218,18 @@ func renderResumeOverlay(m *Model, innerW, innerH int) string {
 		maxVisible = 1
 	}
 	start := 0
-	if m.resumeCursor >= maxVisible {
-		start = m.resumeCursor - maxVisible + 1
+	if m.resumeOv.cursor >= maxVisible {
+		start = m.resumeOv.cursor - maxVisible + 1
 	}
 	end := start + maxVisible
-	if end > len(m.resumeSessions) {
-		end = len(m.resumeSessions)
+	if end > len(m.resumeOv.sessions) {
+		end = len(m.resumeOv.sessions)
 	}
 
 	rows := make([]string, 0, maxVisible+3)
 	rows = append(rows, header, "")
 	for i := start; i < end; i++ {
-		rows = append(rows, renderResumeCard(m.resumeSessions[i], cardW, i == m.resumeCursor))
+		rows = append(rows, renderResumeCard(m.resumeOv.sessions[i], cardW, i == m.resumeOv.cursor))
 	}
 	rows = append(rows, "", renderResumeFooter())
 	return strings.Join(rows, "\n")

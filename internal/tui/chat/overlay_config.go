@@ -63,6 +63,41 @@ const inheritLabel = "(inherit)"
 
 // --- lifecycle -------------------------------------------------------------
 
+// configOverlay implements Overlay for the /config settings panel.
+type configOverlay struct {
+	active         bool
+	cfg            *config.Config
+	cursor         int
+	scroll         int
+	frame          string
+	editing        bool
+	editBuf        string
+	addingProvider bool
+	err            string
+	notice         string
+}
+
+func (o *configOverlay) ID() OverlayID             { return OverlayConfig }
+func (o *configOverlay) Priority() OverlayPriority { return PriorityModal }
+func (o *configOverlay) Active(_ *Model) bool      { return o.active }
+
+func (o *configOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+	_, cmd, handled := m.handleConfigKey(msg)
+	return cmd, handled
+}
+
+func (o *configOverlay) View(m *Model, width, height int) string {
+	if height < 12 {
+		height = 12
+	}
+	return renderConfigOverlay(m, width, height)
+}
+
+func (o *configOverlay) Close(m *Model) tea.Cmd {
+	m.closeConfig()
+	return nil
+}
+
 // openConfig loads the on-disk config and opens the overlay. A load
 // failure (no config yet) is surfaced as a status line rather than an
 // empty panel; in a running chat the config always exists, so this is an
@@ -72,34 +107,38 @@ func (m *Model) openConfig() tea.Cmd {
 	if err != nil {
 		return statusCmd("config: "+err.Error(), statusWarn)
 	}
-	m.configCfg = cfg
-	m.configFrame = m.frame.Active
-	if m.configFrame == "" && len(cfg.Frames.List) > 0 {
-		m.configFrame = cfg.Frames.List[0].Name
+	m.configOv.cfg = cfg
+	m.configOv.frame = m.frame.Active
+	if m.configOv.frame == "" && len(cfg.Frames.List) > 0 {
+		m.configOv.frame = cfg.Frames.List[0].Name
 	}
-	m.showConfig = true
-	m.configEditing = false
-	m.configEditBuf = ""
-	m.configErr = ""
-	m.configNotice = ""
-	m.configCursor = 0
-	m.configScroll = 0
+	m.configOv.active = true
+	m.configOv.editing = false
+	m.configOv.editBuf = ""
+	m.configOv.addingProvider = false
+	m.configOv.err = ""
+	m.configOv.notice = ""
+	m.configOv.cursor = 0
+	m.configOv.scroll = 0
 	// Land the cursor on the first focusable row.
 	rows := m.buildConfigRows()
 	for i, r := range rows {
 		if r.focusable() {
-			m.configCursor = i
+			m.configOv.cursor = i
 			break
 		}
 	}
+	m.overlays.Push(&m.configOv)
 	m.rerenderViewport()
 	return nil
 }
 
 func (m *Model) closeConfig() {
-	m.showConfig = false
-	m.configEditing = false
-	m.configCfg = nil
+	m.configOv.active = false
+	m.configOv.editing = false
+	m.configOv.addingProvider = false
+	m.configOv.cfg = nil
+	m.overlays.Remove(OverlayConfig)
 	m.rerenderViewport()
 }
 
@@ -107,41 +146,41 @@ func (m *Model) closeConfig() {
 // When ConfigStore is wired, the mutation runs under the store's mutex against
 // freshly reloaded on-disk state so concurrent edits elsewhere in the runtime
 // are never clobbered. Without a store (legacy unit tests), it falls back to
-// mutating m.configCfg and saving directly.
+// mutating m.configOv.cfg and saving directly.
 func (m *Model) commitConfigEdit(fn func(*config.Config) error) bool {
 	if m.configStore != nil {
 		updated, err := m.configStore.Update(fn)
 		if err != nil {
-			m.configErr = err.Error()
+			m.configOv.err = err.Error()
 			return false
 		}
-		m.configCfg = updated
-		m.configErr = ""
+		m.configOv.cfg = updated
+		m.configOv.err = ""
 		return true
 	}
-	if m.configCfg == nil {
-		m.configErr = "no config loaded"
+	if m.configOv.cfg == nil {
+		m.configOv.err = "no config loaded"
 		return false
 	}
-	if err := fn(m.configCfg); err != nil {
-		m.configErr = err.Error()
+	if err := fn(m.configOv.cfg); err != nil {
+		m.configOv.err = err.Error()
 		return false
 	}
-	if err := config.Save(config.DefaultPath(), m.configCfg); err != nil {
-		m.configErr = "save failed: " + err.Error()
+	if err := config.Save(config.DefaultPath(), m.configOv.cfg); err != nil {
+		m.configOv.err = "save failed: " + err.Error()
 		return false
 	}
-	m.configErr = ""
+	m.configOv.err = ""
 	return true
 }
 
 // --- row building ----------------------------------------------------------
 
 // buildConfigRows is the single source of truth for what the panel shows.
-// It is pure over (m.configCfg, m.configFrame) so the renderer and the key
+// It is pure over (m.configOv.cfg, m.configOv.frame) so the renderer and the key
 // handler agree on row identity and order.
 func (m *Model) buildConfigRows() []cfgRow {
-	c := m.configCfg
+	c := m.configOv.cfg
 	rows := []cfgRow{
 		{kind: cfgHeader, label: "General"},
 		{kind: cfgText, id: "name", label: "your name", value: orDefault(c.UserName, config.DefaultUserName), hint: "how carlos addresses you"},
@@ -164,16 +203,16 @@ func (m *Model) buildConfigRows() []cfgRow {
 // frame, what it resolves to right now (with provenance), the editable
 // per-frame provider/model/override, then the shared pantry.
 func (m *Model) buildProviderRows() []cfgRow {
-	c := m.configCfg
+	c := m.configOv.cfg
 	pantry := c.ProviderNames()
 	rows := []cfgRow{{kind: cfgHeader, label: "Providers"}}
 
 	frameNames := frameNamesFromCfg(c)
 	if len(frameNames) > 0 {
-		fr := c.Frames.Find(m.configFrame)
+		fr := c.Frames.Find(m.configOv.frame)
 		if fr == nil && len(c.Frames.List) > 0 {
 			fr = &c.Frames.List[0]
-			m.configFrame = fr.Name
+			m.configOv.frame = fr.Name
 		}
 		eff := resolveEffective(c, fr)
 		tag := ""
@@ -181,14 +220,14 @@ func (m *Model) buildProviderRows() []cfgRow {
 			tag = "live"
 		}
 		rows = append(rows,
-			cfgRow{kind: cfgEnum, id: "frame_select", label: "frame", value: m.configFrame, enum: frameNames,
+			cfgRow{kind: cfgEnum, id: "frame_select", label: "frame", value: m.configOv.frame, enum: frameNames,
 				hint: "which frame these settings apply to"},
 			cfgRow{kind: cfgInfo, label: "resolves to", value: eff.provider + " : " + eff.model, hint: "from " + eff.modelSource},
 			cfgRow{kind: cfgEnum, id: "frame_provider", label: "provider", value: orDefault(frameProvider(fr), inheritLabel),
 				enum: append([]string{inheritLabel}, pantry...), hint: "which pantry entry this frame uses", tag: tag},
 			cfgRow{kind: cfgModel, id: "frame_model", label: "model", value: frameModel(fr), hint: "blank = provider default", tag: tag},
 			cfgRow{kind: cfgSecret, id: "frame_override_key", label: "frame key", value: frameOverrideKey(fr, eff.provider),
-				hint: m.configFrame + "-only key for " + eff.provider + " (next start)"},
+				hint: m.configOv.frame + "-only key for " + eff.provider + " (next start)"},
 		)
 	}
 
@@ -278,7 +317,7 @@ func (m *Model) handleConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	if msg.String() == "ctrl+c" {
 		return m, nil, false
 	}
-	if m.configEditing {
+	if m.configOv.editing {
 		return m.handleConfigEditKey(msg)
 	}
 	rows := m.buildConfigRows()
@@ -307,28 +346,28 @@ func (m *Model) handleConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 func (m *Model) handleConfigEditKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	switch msg.String() {
 	case "esc":
-		m.configEditing = false
-		m.configEditBuf = ""
+		m.configOv.editing = false
+		m.configOv.editBuf = ""
 		m.rerenderViewport()
 		return m, nil, true
 	case "enter":
 		cmd := m.configCommitEdit()
 		return m, cmd, true
 	case "backspace":
-		if n := len(m.configEditBuf); n > 0 {
-			r := []rune(m.configEditBuf)
-			m.configEditBuf = string(r[:len(r)-1])
+		if n := len(m.configOv.editBuf); n > 0 {
+			r := []rune(m.configOv.editBuf)
+			m.configOv.editBuf = string(r[:len(r)-1])
 			m.rerenderViewport()
 		}
 		return m, nil, true
 	}
 	if msg.Type == tea.KeyRunes && len(msg.Runes) > 0 {
-		m.configEditBuf += string(msg.Runes)
+		m.configOv.editBuf += string(msg.Runes)
 		m.rerenderViewport()
 		return m, nil, true
 	}
 	if msg.String() == "space" {
-		m.configEditBuf += " "
+		m.configOv.editBuf += " "
 		m.rerenderViewport()
 		return m, nil, true
 	}
@@ -336,15 +375,15 @@ func (m *Model) handleConfigEditKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 }
 
 func (m *Model) configMove(rows []cfgRow, dir int) {
-	idx := m.configCursor
+	idx := m.configOv.cursor
 	for {
 		idx += dir
 		if idx < 0 || idx >= len(rows) {
 			return // off the end: leave cursor where it was
 		}
 		if rows[idx].focusable() {
-			m.configCursor = idx
-			m.configErr = ""
+			m.configOv.cursor = idx
+			m.configOv.err = ""
 			m.rerenderViewport()
 			return
 		}
@@ -354,10 +393,10 @@ func (m *Model) configMove(rows []cfgRow, dir int) {
 // configCycle handles left/right on the focused row: enum rows cycle in
 // place (and apply immediately); other rows ignore it.
 func (m *Model) configCycle(rows []cfgRow, dir int) tea.Cmd {
-	if m.configCursor >= len(rows) {
+	if m.configOv.cursor >= len(rows) {
 		return nil
 	}
-	r := rows[m.configCursor]
+	r := rows[m.configOv.cursor]
 	if r.kind != cfgEnum || len(r.enum) == 0 {
 		return nil
 	}
@@ -376,17 +415,17 @@ func (m *Model) configCycle(rows []cfgRow, dir int) tea.Cmd {
 // edit mode; action rows run; enum rows advance one step (so enter feels
 // natural even without left/right).
 func (m *Model) configActivate(rows []cfgRow) tea.Cmd {
-	if m.configCursor >= len(rows) {
+	if m.configOv.cursor >= len(rows) {
 		return nil
 	}
-	r := rows[m.configCursor]
+	r := rows[m.configOv.cursor]
 	switch r.kind {
 	case cfgText, cfgSecret, cfgModel:
-		m.configEditing = true
-		m.configEditBuf = r.value
+		m.configOv.editing = true
+		m.configOv.editBuf = r.value
 		// "+ add provider" pseudo-rows never reach here; real edits start
 		// from the row's current value.
-		m.configNotice = ""
+		m.configOv.notice = ""
 		m.rerenderViewport()
 		return nil
 	case cfgEnum:
@@ -400,18 +439,18 @@ func (m *Model) configActivate(rows []cfgRow) tea.Cmd {
 // configCommitEdit applies the in-progress text edit to the focused row.
 func (m *Model) configCommitEdit() tea.Cmd {
 	rows := m.buildConfigRows()
-	if m.configCursor >= len(rows) {
-		m.configEditing = false
+	if m.configOv.cursor >= len(rows) {
+		m.configOv.editing = false
 		return nil
 	}
-	val := strings.TrimSpace(m.configEditBuf)
-	m.configEditing = false
-	m.configEditBuf = ""
-	if m.configAddingProvider {
-		m.configAddingProvider = false
+	val := strings.TrimSpace(m.configOv.editBuf)
+	m.configOv.editing = false
+	m.configOv.editBuf = ""
+	if m.configOv.addingProvider {
+		m.configOv.addingProvider = false
 		return m.applyText("new_provider_name", val)
 	}
-	r := rows[m.configCursor]
+	r := rows[m.configOv.cursor]
 	return m.applyText(r.id, val)
 }
 
@@ -440,7 +479,7 @@ func (m *Model) applyEnum(id, val string) tea.Cmd {
 			return nil
 		}
 	case "frame_select":
-		m.configFrame = val
+		m.configOv.frame = val
 		m.rerenderViewport()
 		return nil // no write; just changes what's shown
 	case "frame_provider":
@@ -449,7 +488,7 @@ func (m *Model) applyEnum(id, val string) tea.Cmd {
 			prov = ""
 		}
 		if !m.commitConfigEdit(func(c *config.Config) error {
-			return c.SetFrameProvider(m.configFrame, prov, frameModelRaw(c, m.configFrame))
+			return c.SetFrameProvider(m.configOv.frame, prov, frameModelRaw(c, m.configOv.frame))
 		}) {
 			return nil
 		}
@@ -469,7 +508,7 @@ func (m *Model) applyEnum(id, val string) tea.Cmd {
 	default:
 		return nil
 	}
-	m.configNotice = "saved"
+	m.configOv.notice = "saved"
 	m.rerenderViewport()
 	return nil
 }
@@ -504,7 +543,7 @@ func (m *Model) applyText(id, val string) tea.Cmd {
 		}
 	case id == "frame_model":
 		if !m.commitConfigEdit(func(c *config.Config) error {
-			return c.SetFrameProvider(m.configFrame, frameProviderRaw(c, m.configFrame), val)
+			return c.SetFrameProvider(m.configOv.frame, frameProviderRaw(c, m.configOv.frame), val)
 		}) {
 			return nil
 		}
@@ -512,25 +551,25 @@ func (m *Model) applyText(id, val string) tea.Cmd {
 		return m.maybeLiveSwap()
 	case id == "frame_override_key":
 		if !m.commitConfigEdit(func(c *config.Config) error {
-			eff := resolveEffective(c, c.Frames.Find(m.configFrame))
-			fr := c.Frames.Find(m.configFrame)
+			eff := resolveEffective(c, c.Frames.Find(m.configOv.frame))
+			fr := c.Frames.Find(m.configOv.frame)
 			ov := frame.ProviderOverride{}
 			if fr != nil {
 				ov = fr.ProviderOverride[eff.provider]
 			}
 			ov.APIKey = val
-			return c.SetFrameProviderOverride(m.configFrame, eff.provider, ov)
+			return c.SetFrameProviderOverride(m.configOv.frame, eff.provider, ov)
 		}) {
 			return nil
 		}
-		m.configNotice = "saved; new keys apply on next start"
+		m.configOv.notice = "saved; new keys apply on next start"
 		m.rerenderViewport()
 		return nil
 	case strings.HasPrefix(id, "pantry:"):
 		return m.applyPantryText(id, val)
 	case id == "new_provider_name":
 		if val == "" {
-			m.configErr = "provider name is required"
+			m.configOv.err = "provider name is required"
 			return nil
 		}
 		if !m.commitConfigEdit(func(c *config.Config) error {
@@ -538,14 +577,14 @@ func (m *Model) applyText(id, val string) tea.Cmd {
 		}) {
 			return nil
 		}
-		m.configNotice = "added " + val + "; fill in its key + model"
+		m.configOv.notice = "added " + val + "; fill in its key + model"
 		m.focusRowByID("pantry:" + val + ":key")
 		m.rerenderViewport()
 		return nil
 	default:
 		return nil
 	}
-	m.configNotice = "saved"
+	m.configOv.notice = "saved"
 	m.rerenderViewport()
 	return nil
 }
@@ -572,9 +611,9 @@ func (m *Model) applyPantryText(id, val string) tea.Cmd {
 		return nil
 	}
 	if field == "key" {
-		m.configNotice = "saved; new keys apply on next start"
+		m.configOv.notice = "saved; new keys apply on next start"
 	} else {
-		m.configNotice = "saved"
+		m.configOv.notice = "saved"
 	}
 	m.rerenderViewport()
 	return nil
@@ -586,10 +625,10 @@ func (m *Model) runConfigAction(id string) tea.Cmd {
 	case "add_provider":
 		// Start an inline edit for the new provider's name. We stash a
 		// transient row id the commit path recognizes.
-		m.configEditing = true
-		m.configEditBuf = ""
-		m.configAddingProvider = true
-		m.configNotice = "type a provider name, enter to add"
+		m.configOv.editing = true
+		m.configOv.editBuf = ""
+		m.configOv.addingProvider = true
+		m.configOv.notice = "type a provider name, enter to add"
 		m.rerenderViewport()
 		return nil
 	}
@@ -600,15 +639,15 @@ func (m *Model) runConfigAction(id string) tea.Cmd {
 // running session via FrameUI.SwitchModel (no restart). For a non-active
 // frame it is a no-op (the change is persisted and loads next start).
 func (m *Model) maybeLiveSwap() tea.Cmd {
-	if m.configFrame != m.frame.Active {
-		m.configNotice = "saved; applies when you switch to " + m.configFrame
+	if m.configOv.frame != m.frame.Active {
+		m.configOv.notice = "saved; applies when you switch to " + m.configOv.frame
 		return nil
 	}
 	if m.frame.SwitchModel == nil {
-		m.configNotice = "saved"
+		m.configOv.notice = "saved"
 		return nil
 	}
-	fr := m.configCfg.Frames.Find(m.configFrame)
+	fr := m.configOv.cfg.Frames.Find(m.configOv.frame)
 	if fr == nil {
 		return nil
 	}
@@ -617,9 +656,9 @@ func (m *Model) maybeLiveSwap() tea.Cmd {
 	// Crucially, pass the RESOLVED provider (not the raw frame field): an
 	// (inherit) selection clears fr.Provider, and SwitchModel reads "" as
 	// "keep the current provider" rather than re-resolving to the default.
-	eff := resolveEffective(m.configCfg, fr)
+	eff := resolveEffective(m.configOv.cfg, fr)
 	if eff.provider == "(none)" {
-		m.configNotice = "saved; configure a provider to apply it live"
+		m.configOv.notice = "saved; configure a provider to apply it live"
 		m.rerenderViewport()
 		return nil
 	}
@@ -629,7 +668,7 @@ func (m *Model) maybeLiveSwap() tea.Cmd {
 			// No concrete model anywhere. The live loop rejects an empty
 			// model and can't use the "(provider default)" placeholder, so
 			// persist + ask for a model rather than swap to junk.
-			m.configNotice = "saved; set a model to apply it live"
+			m.configOv.notice = "saved; set a model to apply it live"
 			m.rerenderViewport()
 			return nil
 		}
@@ -637,10 +676,10 @@ func (m *Model) maybeLiveSwap() tea.Cmd {
 	}
 	rp, rm, err := m.frame.SwitchModel(eff.provider, model)
 	if err != nil {
-		m.configErr = "live swap failed: " + err.Error()
+		m.configOv.err = "live swap failed: " + err.Error()
 		return nil
 	}
-	m.configNotice = "now using " + rp + " : " + rm
+	m.configOv.notice = "now using " + rp + " : " + rm
 	m.rerenderViewport()
 	return nil
 }
@@ -651,7 +690,7 @@ func (m *Model) focusRowByID(id string) {
 	rows := m.buildConfigRows()
 	for i, r := range rows {
 		if r.id == id {
-			m.configCursor = i
+			m.configOv.cursor = i
 			return
 		}
 	}
@@ -754,7 +793,7 @@ func renderConfigOverlay(m *Model, innerW, innerH int) string {
 	// footer(1) + maybe error/notice(1) + border(2) + padding(0,1).
 	footerH := 1
 	statusH := 0
-	if m.configErr != "" || m.configNotice != "" {
+	if m.configOv.err != "" || m.configOv.notice != "" {
 		statusH = 1
 	}
 	capacity := innerH - 2 /*border*/ - 1 /*header*/ - 1 /*rule*/ - 1 /*blank*/ - footerH - statusH - 1
@@ -763,12 +802,12 @@ func renderConfigOverlay(m *Model, innerW, innerH int) string {
 	}
 
 	// Compute a scroll window that keeps the cursor visible.
-	start := m.configScroll
-	if m.configCursor < start {
-		start = m.configCursor
+	start := m.configOv.scroll
+	if m.configOv.cursor < start {
+		start = m.configOv.cursor
 	}
-	if m.configCursor >= start+capacity {
-		start = m.configCursor - capacity + 1
+	if m.configOv.cursor >= start+capacity {
+		start = m.configOv.cursor - capacity + 1
 	}
 	if start < 0 {
 		start = 0
@@ -776,7 +815,7 @@ func renderConfigOverlay(m *Model, innerW, innerH int) string {
 	if start > len(rows)-1 {
 		start = 0
 	}
-	m.configScroll = start
+	m.configOv.scroll = start
 	end := start + capacity
 	if end > len(rows) {
 		end = len(rows)
@@ -800,16 +839,16 @@ func renderConfigOverlay(m *Model, innerW, innerH int) string {
 		b.WriteString(mutedStyle.Render("  ↑ more above") + "\n")
 	}
 	for i := start; i < end; i++ {
-		b.WriteString(clip(renderConfigRow(m, rows[i], i == m.configCursor, boxInner)) + "\n")
+		b.WriteString(clip(renderConfigRow(m, rows[i], i == m.configOv.cursor, boxInner)) + "\n")
 	}
 	if end < len(rows) {
 		b.WriteString(mutedStyle.Render("  ↓ more below") + "\n")
 	}
 
-	if m.configErr != "" {
-		b.WriteString(lipgloss.NewStyle().Foreground(colorWarn).Bold(true).Render("  ! "+m.configErr) + "\n")
-	} else if m.configNotice != "" {
-		b.WriteString(lipgloss.NewStyle().Foreground(colorOK).Render("  ✓ "+m.configNotice) + "\n")
+	if m.configOv.err != "" {
+		b.WriteString(lipgloss.NewStyle().Foreground(colorWarn).Bold(true).Render("  ! "+m.configOv.err) + "\n")
+	} else if m.configOv.notice != "" {
+		b.WriteString(lipgloss.NewStyle().Foreground(colorOK).Render("  ✓ "+m.configOv.notice) + "\n")
 	}
 
 	b.WriteString(renderConfigFooter(m))
@@ -872,7 +911,7 @@ func renderConfigRow(m *Model, r cfgRow, focused bool, w int) string {
 	}
 	// Progressive disclosure: only the focused (non-editing) row shows its
 	// hint, so the panel stays uncluttered and lines do not wrap.
-	if focused && !m.configEditing && r.hint != "" {
+	if focused && !m.configOv.editing && r.hint != "" {
 		line += subtle.Italic(true).Render("   " + r.hint)
 	}
 	return line
@@ -885,8 +924,8 @@ func (m *Model) renderConfigValue(r cfgRow, focused bool) string {
 	val := lipgloss.NewStyle().Foreground(colorAgent)
 	dim := lipgloss.NewStyle().Foreground(colorMuted)
 
-	if focused && m.configEditing {
-		shown := m.configEditBuf
+	if focused && m.configOv.editing {
+		shown := m.configOv.editBuf
 		if shown == "" {
 			shown = ""
 		}
@@ -923,7 +962,7 @@ func (m *Model) renderConfigValue(r cfgRow, focused bool) string {
 }
 
 func renderConfigFooter(m *Model) string {
-	if m.configEditing {
+	if m.configOv.editing {
 		return "\n" + footerKey("enter") + footerLabel(" save") + footerSep() +
 			footerKey("esc") + footerLabel(" cancel")
 	}

@@ -91,20 +91,51 @@ type paletteItem struct {
 	recent bool
 }
 
+// paletteOverlay implements Overlay for the Ctrl+P command palette.
+type paletteOverlay struct {
+	active bool
+	query  string
+	cursor int
+	items  []paletteItem
+	mru    []string
+}
+
+func (o *paletteOverlay) ID() OverlayID             { return OverlayPalette }
+func (o *paletteOverlay) Priority() OverlayPriority { return PriorityModal }
+func (o *paletteOverlay) Active(_ *Model) bool      { return o.active }
+
+func (o *paletteOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+	_, cmd, handled := m.handlePaletteKey(msg)
+	return cmd, handled
+}
+
+func (o *paletteOverlay) View(m *Model, width, height int) string {
+	if height < 8 {
+		height = 8
+	}
+	return renderPaletteOverlay(m, width, height)
+}
+
+func (o *paletteOverlay) Close(m *Model) tea.Cmd {
+	m.closeCommandPalette()
+	return nil
+}
+
 // openCommandPalette flips the takeover open. Loads the cross-session
 // MRU from the event log (best-effort - a non-SQLite log or a query
 // error just means no recency data) and closes the composer's
 // transient suggest bands so the palette is the only completion
 // surface on screen. The peek card is suppressed render-side while
-// the palette is up (renderInput checks showPalette).
+// the palette is up (renderInput checks OverlayPalette).
 func (m *Model) openCommandPalette() {
 	m.slashSuggest.reset()
 	m.mentionSuggest.reset()
-	m.paletteMRU = m.loadPaletteMRU()
-	m.paletteQuery = ""
-	m.paletteCursor = 0
-	m.paletteItems = paletteResults("", m.paletteMRU)
-	m.showPalette = true
+	m.paletteOv.mru = m.loadPaletteMRU()
+	m.paletteOv.query = ""
+	m.paletteOv.cursor = 0
+	m.paletteOv.items = paletteResults("", m.paletteOv.mru)
+	m.paletteOv.active = true
+	m.overlays.Push(&m.paletteOv)
 	m.rerenderViewport()
 }
 
@@ -112,11 +143,12 @@ func (m *Model) openCommandPalette() {
 // closeResumePicker's shape so the overlay state machine reads as
 // uniform. Idempotent.
 func (m *Model) closeCommandPalette() {
-	m.showPalette = false
-	m.paletteQuery = ""
-	m.paletteCursor = 0
-	m.paletteItems = nil
-	m.paletteMRU = nil
+	m.paletteOv.active = false
+	m.paletteOv.query = ""
+	m.paletteOv.cursor = 0
+	m.paletteOv.items = nil
+	m.paletteOv.mru = nil
+	m.overlays.Remove(OverlayPalette)
 	m.rerenderViewport()
 }
 
@@ -192,19 +224,19 @@ func (m *Model) handlePaletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 		m.closeCommandPalette()
 		return m, nil, true
 	case "up":
-		if n := len(m.paletteItems); n > 0 {
-			m.paletteCursor--
-			if m.paletteCursor < 0 {
-				m.paletteCursor = n - 1
+		if n := len(m.paletteOv.items); n > 0 {
+			m.paletteOv.cursor--
+			if m.paletteOv.cursor < 0 {
+				m.paletteOv.cursor = n - 1
 			}
 			m.rerenderViewport()
 		}
 		return m, nil, true
 	case "down":
-		if n := len(m.paletteItems); n > 0 {
-			m.paletteCursor++
-			if m.paletteCursor >= n {
-				m.paletteCursor = 0
+		if n := len(m.paletteOv.items); n > 0 {
+			m.paletteOv.cursor++
+			if m.paletteOv.cursor >= n {
+				m.paletteOv.cursor = 0
 			}
 			m.rerenderViewport()
 		}
@@ -212,9 +244,9 @@ func (m *Model) handlePaletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	case "enter":
 		return m.paletteCommit()
 	case "backspace":
-		if m.paletteQuery != "" {
-			r := []rune(m.paletteQuery)
-			m.paletteQuery = string(r[:len(r)-1])
+		if m.paletteOv.query != "" {
+			r := []rune(m.paletteOv.query)
+			m.paletteOv.query = string(r[:len(r)-1])
 			m.refreshPaletteItems()
 		}
 		return m, nil, true
@@ -223,10 +255,10 @@ func (m *Model) handlePaletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	// description matching can cross word boundaries.
 	switch msg.Type {
 	case tea.KeyRunes:
-		m.paletteQuery += string(msg.Runes)
+		m.paletteOv.query += string(msg.Runes)
 		m.refreshPaletteItems()
 	case tea.KeySpace:
-		m.paletteQuery += " "
+		m.paletteOv.query += " "
 		m.refreshPaletteItems()
 	}
 	// Everything else is swallowed while the palette owns the keyboard.
@@ -236,8 +268,8 @@ func (m *Model) handlePaletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 // refreshPaletteItems re-ranks after a query edit and snaps the cursor
 // to the top so the best match is always the Enter default.
 func (m *Model) refreshPaletteItems() {
-	m.paletteItems = paletteResults(m.paletteQuery, m.paletteMRU)
-	m.paletteCursor = 0
+	m.paletteOv.items = paletteResults(m.paletteOv.query, m.paletteOv.mru)
+	m.paletteOv.cursor = 0
 	m.rerenderViewport()
 }
 
@@ -245,11 +277,11 @@ func (m *Model) refreshPaletteItems() {
 // composer ("/verb " prefilled, suggest band engaged); everything else
 // dispatches bare through the same dispatchSlash the typed path uses.
 func (m *Model) paletteCommit() (tea.Model, tea.Cmd, bool) {
-	if m.paletteCursor < 0 || m.paletteCursor >= len(m.paletteItems) {
+	if m.paletteOv.cursor < 0 || m.paletteOv.cursor >= len(m.paletteOv.items) {
 		m.closeCommandPalette()
 		return m, nil, true
 	}
-	spec := m.paletteItems[m.paletteCursor].spec
+	spec := m.paletteOv.items[m.paletteOv.cursor].spec
 	m.closeCommandPalette()
 	if paletteNeedsArgs(spec) {
 		// Prefill replaces the composer value - the same trade a
@@ -385,9 +417,9 @@ func renderPaletteOverlay(m *Model, innerW, innerH int) string {
 
 	// Query row: search glyph + live query + block cursor. The hint
 	// only shows while the query is empty so it never crowds typing.
-	query := truncateRight(m.paletteQuery, contentW-6)
+	query := truncateRight(m.paletteOv.query, contentW-6)
 	queryRow := accent.Render("⌕ ") + query + accent.Render("▌")
-	if m.paletteQuery == "" {
+	if m.paletteOv.query == "" {
 		queryRow += " " + tagStyle.Render("type to filter · recent first")
 	}
 
@@ -400,17 +432,17 @@ func renderPaletteOverlay(m *Model, innerW, innerH int) string {
 		maxVisible = 3
 	}
 	start := 0
-	if m.paletteCursor >= maxVisible {
-		start = m.paletteCursor - maxVisible + 1
+	if m.paletteOv.cursor >= maxVisible {
+		start = m.paletteOv.cursor - maxVisible + 1
 	}
 	end := start + maxVisible
-	if end > len(m.paletteItems) {
-		end = len(m.paletteItems)
+	if end > len(m.paletteOv.items) {
+		end = len(m.paletteOv.items)
 	}
 
 	// Name column width: widest visible "/verb" so descriptions align.
 	nameW := 0
-	for _, it := range m.paletteItems {
+	for _, it := range m.paletteOv.items {
 		if w := lipgloss.Width("/" + it.spec.Name); w > nameW {
 			nameW = w
 		}
@@ -418,20 +450,20 @@ func renderPaletteOverlay(m *Model, innerW, innerH int) string {
 
 	rows := make([]string, 0, maxVisible+5)
 	rows = append(rows, indent+top, indent+queryRow, indent+midRule)
-	if len(m.paletteItems) == 0 {
+	if len(m.paletteOv.items) == 0 {
 		rows = append(rows, indent+"  "+tagStyle.Render("no matching commands"))
 	}
-	emptyQuery := strings.TrimSpace(m.paletteQuery) == ""
+	emptyQuery := strings.TrimSpace(m.paletteOv.query) == ""
 	for i := start; i < end; i++ {
 		rows = append(rows, indent+renderPaletteRow(
-			m.paletteItems[i], i == m.paletteCursor, emptyQuery, nameW, contentW,
+			m.paletteOv.items[i], i == m.paletteOv.cursor, emptyQuery, nameW, contentW,
 			marker, dim, tagStyle, accent,
 		))
 	}
 
 	// Bottom rule carries an overflow tag when rows are clipped.
 	bottom := dim.Render(strings.Repeat("┄", contentW))
-	if hidden := len(m.paletteItems) - end; hidden > 0 {
+	if hidden := len(m.paletteOv.items) - end; hidden > 0 {
 		overflow := fmt.Sprintf("%d more ↓", hidden)
 		bw := contentW - lipgloss.Width(overflow) - 1
 		if bw < 1 {

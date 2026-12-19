@@ -49,8 +49,8 @@ func srvWithTools(name string, raws ...string) MCPManagedServer {
 
 func TestFlushMCPWorking_SubsetPersistsSortedAllowlist(t *testing.T) {
 	mgr := newFakeMCPMgr([]MCPManagedServer{srvWithTools("do", "c", "a", "b")})
-	m := &Model{mcpMgr: mgr, mcpServers: mgr.servers, mcpWorkingSrv: "do",
-		mcpWorking: map[string]bool{"a": true, "b": false, "c": true}, mcpDirty: true}
+	m := &Model{mcpMgr: mgr, mcpOv: mcpOverlay{servers: mgr.servers, workingSrv: "do",
+		working: map[string]bool{"a": true, "b": false, "c": true}, dirty: true}}
 	m.flushMCPWorking()
 	got := mgr.allowCalls["do"]
 	sort.Strings(got)
@@ -61,8 +61,8 @@ func TestFlushMCPWorking_SubsetPersistsSortedAllowlist(t *testing.T) {
 
 func TestFlushMCPWorking_AllEnabledPersistsNil(t *testing.T) {
 	mgr := newFakeMCPMgr([]MCPManagedServer{srvWithTools("do", "a", "b")})
-	m := &Model{mcpMgr: mgr, mcpServers: mgr.servers, mcpWorkingSrv: "do",
-		mcpWorking: map[string]bool{"a": true, "b": true}, mcpDirty: true}
+	m := &Model{mcpMgr: mgr, mcpOv: mcpOverlay{servers: mgr.servers, workingSrv: "do",
+		working: map[string]bool{"a": true, "b": true}, dirty: true}}
 	m.flushMCPWorking()
 	if got, ok := mgr.allowCalls["do"]; !ok || got != nil {
 		t.Errorf("all-enabled should persist nil (expose-all), got %v ok=%v", got, ok)
@@ -71,8 +71,8 @@ func TestFlushMCPWorking_AllEnabledPersistsNil(t *testing.T) {
 
 func TestFlushMCPWorking_AllDisabledPersistsHideSentinel(t *testing.T) {
 	mgr := newFakeMCPMgr([]MCPManagedServer{srvWithTools("do", "a", "b")})
-	m := &Model{mcpMgr: mgr, mcpServers: mgr.servers, mcpWorkingSrv: "do",
-		mcpWorking: map[string]bool{"a": false, "b": false}, mcpDirty: true}
+	m := &Model{mcpMgr: mgr, mcpOv: mcpOverlay{servers: mgr.servers, workingSrv: "do",
+		working: map[string]bool{"a": false, "b": false}, dirty: true}}
 	m.flushMCPWorking()
 	got, ok := mgr.allowCalls["do"]
 	if !ok || len(got) != 1 || got[0] != hideAllToolsSentinel {
@@ -82,8 +82,8 @@ func TestFlushMCPWorking_AllDisabledPersistsHideSentinel(t *testing.T) {
 
 func TestFlushMCPWorking_NotDirtyNoOp(t *testing.T) {
 	mgr := newFakeMCPMgr([]MCPManagedServer{srvWithTools("do", "a")})
-	m := &Model{mcpMgr: mgr, mcpServers: mgr.servers, mcpWorkingSrv: "do",
-		mcpWorking: map[string]bool{"a": false}, mcpDirty: false}
+	m := &Model{mcpMgr: mgr, mcpOv: mcpOverlay{servers: mgr.servers, workingSrv: "do",
+		working: map[string]bool{"a": false}, dirty: false}}
 	m.flushMCPWorking()
 	if len(mgr.allowCalls) != 0 {
 		t.Errorf("clean working set must not persist: %v", mgr.allowCalls)
@@ -93,8 +93,8 @@ func TestFlushMCPWorking_NotDirtyNoOp(t *testing.T) {
 func TestFlushMCPWorking_SurfacesSaveError(t *testing.T) {
 	mgr := newFakeMCPMgr([]MCPManagedServer{srvWithTools("do", "a", "b")})
 	mgr.allowErr = errors.New("disk full")
-	m := &Model{mcpMgr: mgr, mcpServers: mgr.servers, mcpWorkingSrv: "do",
-		mcpWorking: map[string]bool{"a": true, "b": false}, mcpDirty: true}
+	m := &Model{mcpMgr: mgr, mcpOv: mcpOverlay{servers: mgr.servers, workingSrv: "do",
+		working: map[string]bool{"a": true, "b": false}, dirty: true}}
 	cmd := m.flushMCPWorking()
 	if cmd == nil {
 		t.Fatal("a failed save must return a status cmd, not be swallowed")
@@ -107,8 +107,8 @@ func TestFlushMCPWorking_SurfacesSaveError(t *testing.T) {
 
 func TestFlushMCPWorking_NilCmdOnSuccess(t *testing.T) {
 	mgr := newFakeMCPMgr([]MCPManagedServer{srvWithTools("do", "a", "b")})
-	m := &Model{mcpMgr: mgr, mcpServers: mgr.servers, mcpWorkingSrv: "do",
-		mcpWorking: map[string]bool{"a": true, "b": false}, mcpDirty: true}
+	m := &Model{mcpMgr: mgr, mcpOv: mcpOverlay{servers: mgr.servers, workingSrv: "do",
+		working: map[string]bool{"a": true, "b": false}, dirty: true}}
 	if cmd := m.flushMCPWorking(); cmd != nil {
 		t.Errorf("a successful flush should return nil cmd, got %v", cmd())
 	}
@@ -117,7 +117,7 @@ func TestFlushMCPWorking_NilCmdOnSuccess(t *testing.T) {
 func TestHandleMCPServersKey_AutoApproveSaveErrorSurfaces(t *testing.T) {
 	mgr := newFakeMCPMgr([]MCPManagedServer{srvWithTools("do", "a")})
 	mgr.autoErr = errors.New("disk full")
-	m := &Model{mcpMgr: mgr, mcpServers: mgr.servers, showMCP: true}
+	m := &Model{mcpMgr: mgr, mcpOv: mcpOverlay{servers: mgr.servers, active: true}}
 	_, cmd, handled := m.handleMCPServersKey(key("a"))
 	if !handled {
 		t.Fatal("the key must be handled")
@@ -133,23 +133,25 @@ func TestHandleMCPServersKey_AutoApproveSaveErrorSurfaces(t *testing.T) {
 
 func TestFilteredMCPTools(t *testing.T) {
 	m := &Model{
-		mcpServers: []MCPManagedServer{{Name: "do", Tools: []MCPManagedTool{
-			{Raw: "droplet_list", Description: "list droplets"},
-			{Raw: "database_create", Description: "make a db"},
-			{Raw: "app_deploy", Description: "deploy"},
-		}}},
-		mcpWorkingSrv: "do",
+		mcpOv: mcpOverlay{
+			servers: []MCPManagedServer{{Name: "do", Tools: []MCPManagedTool{
+				{Raw: "droplet_list", Description: "list droplets"},
+				{Raw: "database_create", Description: "make a db"},
+				{Raw: "app_deploy", Description: "deploy"},
+			}}},
+			workingSrv: "do",
+		},
 	}
-	m.mcpFilter = "droplet"
+	m.mcpOv.filter = "droplet"
 	got := m.filteredMCPTools()
 	if len(got) != 1 || got[0].Raw != "droplet_list" {
 		t.Errorf("filter droplet => %v", got)
 	}
-	m.mcpFilter = "db" // matches description "make a db"
+	m.mcpOv.filter = "db" // matches description "make a db"
 	if got := m.filteredMCPTools(); len(got) != 1 || got[0].Raw != "database_create" {
 		t.Errorf("filter db => %v", got)
 	}
-	m.mcpFilter = ""
+	m.mcpOv.filter = ""
 	if got := m.filteredMCPTools(); len(got) != 3 {
 		t.Errorf("empty filter => all, got %d", len(got))
 	}
@@ -157,22 +159,24 @@ func TestFilteredMCPTools(t *testing.T) {
 
 func TestSetAllMCPWorking(t *testing.T) {
 	m := &Model{
-		mcpServers:    []MCPManagedServer{srvWithTools("do", "a", "b", "c")},
-		mcpWorkingSrv: "do",
-		mcpWorking:    map[string]bool{},
+		mcpOv: mcpOverlay{
+			servers:    []MCPManagedServer{srvWithTools("do", "a", "b", "c")},
+			workingSrv: "do",
+			working:    map[string]bool{},
+		},
 	}
 	m.setAllMCPWorking(true)
 	for _, k := range []string{"a", "b", "c"} {
-		if !m.mcpWorking[k] {
+		if !m.mcpOv.working[k] {
 			t.Errorf("setAll(true) missed %q", k)
 		}
 	}
-	if !m.mcpDirty {
+	if !m.mcpOv.dirty {
 		t.Error("setAll should mark dirty")
 	}
 	m.setAllMCPWorking(false)
 	for _, k := range []string{"a", "b", "c"} {
-		if m.mcpWorking[k] {
+		if m.mcpOv.working[k] {
 			t.Errorf("setAll(false) left %q on", k)
 		}
 	}
@@ -229,26 +233,26 @@ func TestOpenCloseMCPOverlay(t *testing.T) {
 	mgr := newFakeMCPMgr([]MCPManagedServer{srvWithTools("do", "a")})
 	m := &Model{mcpMgr: mgr}
 	m.openMCPOverlay()
-	if !m.showMCP || m.mcpLevel != 0 || len(m.mcpServers) != 1 {
-		t.Fatalf("open: showMCP=%v level=%d servers=%d", m.showMCP, m.mcpLevel, len(m.mcpServers))
+	if !m.mcpOv.active || m.mcpOv.level != 0 || len(m.mcpOv.servers) != 1 {
+		t.Fatalf("open: active=%v level=%d servers=%d", m.mcpOv.active, m.mcpOv.level, len(m.mcpOv.servers))
 	}
 	m.closeMCPOverlay()
-	if m.showMCP || m.mcpServers != nil {
+	if m.mcpOv.active || m.mcpOv.servers != nil {
 		t.Errorf("close did not reset state")
 	}
 }
 
 func TestHandleMCPServersKey_NavEnterEscAuto(t *testing.T) {
 	mgr := newFakeMCPMgr([]MCPManagedServer{srvWithTools("a", "x"), srvWithTools("b", "y")})
-	m := &Model{mcpMgr: mgr, mcpServers: mgr.servers, showMCP: true}
+	m := &Model{mcpMgr: mgr, mcpOv: mcpOverlay{servers: mgr.servers, active: true}}
 
 	m.handleMCPServersKey(key("down"))
-	if m.mcpSrvCursor != 1 {
-		t.Errorf("down: cursor=%d", m.mcpSrvCursor)
+	if m.mcpOv.srvCursor != 1 {
+		t.Errorf("down: cursor=%d", m.mcpOv.srvCursor)
 	}
 	m.handleMCPServersKey(key("up"))
-	if m.mcpSrvCursor != 0 {
-		t.Errorf("up: cursor=%d", m.mcpSrvCursor)
+	if m.mcpOv.srvCursor != 0 {
+		t.Errorf("up: cursor=%d", m.mcpOv.srvCursor)
 	}
 	// `a` toggles the focused server's auto-approve (was false -> true).
 	m.handleMCPServersKey(key("a"))
@@ -257,60 +261,60 @@ func TestHandleMCPServersKey_NavEnterEscAuto(t *testing.T) {
 	}
 	// enter drills into the tool picker.
 	m.handleMCPServersKey(key("enter"))
-	if m.mcpLevel != 1 || m.mcpWorkingSrv != "a" {
-		t.Errorf("enter: level=%d srv=%q", m.mcpLevel, m.mcpWorkingSrv)
+	if m.mcpOv.level != 1 || m.mcpOv.workingSrv != "a" {
+		t.Errorf("enter: level=%d srv=%q", m.mcpOv.level, m.mcpOv.workingSrv)
 	}
 	// esc from the servers level closes the overlay.
-	m.mcpLevel = 0
+	m.mcpOv.level = 0
 	m.handleMCPServersKey(key("esc"))
-	if m.showMCP {
+	if m.mcpOv.active {
 		t.Error("esc should close")
 	}
 }
 
 func TestHandleMCPToolsKey_ToggleAllNoneFilterBack(t *testing.T) {
 	mgr := newFakeMCPMgr([]MCPManagedServer{srvWithTools("do", "a", "b")})
-	m := &Model{mcpMgr: mgr, mcpServers: mgr.servers}
+	m := &Model{mcpMgr: mgr, mcpOv: mcpOverlay{servers: mgr.servers}}
 	m.enterMCPTools() // loads working set from server 0 ("do")
-	if m.mcpLevel != 1 {
-		t.Fatalf("enterMCPTools level=%d", m.mcpLevel)
+	if m.mcpOv.level != 1 {
+		t.Fatalf("enterMCPTools level=%d", m.mcpOv.level)
 	}
 	// space toggles the cursor tool off.
 	m.handleMCPToolsKey(key(" "))
 	tools := m.filteredMCPTools()
-	if m.mcpWorking[tools[0].Raw] {
+	if m.mcpOv.working[tools[0].Raw] {
 		t.Error("space should toggle off")
 	}
 	// n disables all, a enables all.
 	m.handleMCPToolsKey(key("n"))
-	if m.mcpWorking["a"] || m.mcpWorking["b"] {
+	if m.mcpOv.working["a"] || m.mcpOv.working["b"] {
 		t.Error("n should disable all")
 	}
 	m.handleMCPToolsKey(key("a"))
-	if !m.mcpWorking["a"] || !m.mcpWorking["b"] {
+	if !m.mcpOv.working["a"] || !m.mcpOv.working["b"] {
 		t.Error("a should enable all")
 	}
 	// / enters filter mode; a rune types into the filter; esc exits filter.
 	m.handleMCPToolsKey(key("/"))
-	if !m.mcpFilterMode {
+	if !m.mcpOv.filterMode {
 		t.Error("/ should enter filter mode")
 	}
 	m.handleMCPToolsKey(key("a"))
-	if m.mcpFilter != "a" {
-		t.Errorf("filter=%q want a", m.mcpFilter)
+	if m.mcpOv.filter != "a" {
+		t.Errorf("filter=%q want a", m.mcpOv.filter)
 	}
 	m.handleMCPToolsKey(key("backspace"))
-	if m.mcpFilter != "" {
-		t.Errorf("backspace: filter=%q", m.mcpFilter)
+	if m.mcpOv.filter != "" {
+		t.Errorf("backspace: filter=%q", m.mcpOv.filter)
 	}
 	m.handleMCPToolsKey(key("esc"))
-	if m.mcpFilterMode {
+	if m.mcpOv.filterMode {
 		t.Error("esc should exit filter mode")
 	}
 	// esc again flushes and returns to the servers level.
 	m.handleMCPToolsKey(key("esc"))
-	if m.mcpLevel != 0 {
-		t.Errorf("esc should go back to servers, level=%d", m.mcpLevel)
+	if m.mcpOv.level != 0 {
+		t.Errorf("esc should go back to servers, level=%d", m.mcpOv.level)
 	}
 }
 
@@ -319,9 +323,9 @@ func TestHandleMCPToolsKey_ToggleAllNoneFilterBack(t *testing.T) {
 // bare "name · 0/0 enabled".
 func TestRenderMCPOverlay_WorkingServerGone(t *testing.T) {
 	mgr := newFakeMCPMgr([]MCPManagedServer{srvWithTools("do", "a", "b")})
-	m := &Model{mcpMgr: mgr, mcpServers: mgr.servers}
+	m := &Model{mcpMgr: mgr, mcpOv: mcpOverlay{servers: mgr.servers}}
 	m.enterMCPTools()        // working server = "do"
-	m.mcpServers = nil       // server disappeared from the snapshot
+	m.mcpOv.servers = nil    // server disappeared from the snapshot
 	out := renderMCPOverlay(m, 80, 20)
 	if !strings.Contains(out, "no longer configured") {
 		t.Errorf("vanished server should render a clear note, got:\n%s", out)
@@ -329,7 +333,7 @@ func TestRenderMCPOverlay_WorkingServerGone(t *testing.T) {
 }
 
 func TestHandleMCPOverlayKey_CtrlCFallsThrough(t *testing.T) {
-	m := &Model{mcpServers: []MCPManagedServer{srvWithTools("do", "a")}}
+	m := &Model{mcpOv: mcpOverlay{servers: []MCPManagedServer{srvWithTools("do", "a")}}}
 	_, _, handled := m.handleMCPOverlayKey(key("ctrl+c"))
 	if handled {
 		t.Error("ctrl+c must fall through (handled=false) so the user can quit")
@@ -339,7 +343,7 @@ func TestHandleMCPOverlayKey_CtrlCFallsThrough(t *testing.T) {
 func TestRenderMCPOverlay_BothLevelsAndBanner(t *testing.T) {
 	mgr := newFakeMCPMgr([]MCPManagedServer{srvWithTools("digitalocean", "droplet_list", "db_create")})
 	mgr.capModel, mgr.capCap, mgr.capExposed = "x-ai/grok-4", 200, 240
-	m := &Model{mcpMgr: mgr, mcpServers: mgr.servers}
+	m := &Model{mcpMgr: mgr, mcpOv: mcpOverlay{servers: mgr.servers}}
 
 	out := renderMCPOverlay(m, 80, 20) // servers level
 	if !strings.Contains(out, "digitalocean") {

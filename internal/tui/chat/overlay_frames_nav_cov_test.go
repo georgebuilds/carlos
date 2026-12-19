@@ -21,23 +21,23 @@ func TestSwitcherMoveVertical_CrossesPageRealigns(t *testing.T) {
 	m := eightFrameSwitcher(t)
 	// Jump the cursor to index 6 (first tile on page 1) via paging, then
 	// confirm a vertical move keeps the page aligned.
-	m.switcherCursor = 0
-	m.switcherPage = 0
+	m.frameSwitcherOv.cursor = 0
+	m.frameSwitcherOv.page = 0
 	// down from index 0 (3 cols) -> index 3 (still page 0).
 	m.switcherMoveVertical(1)
-	if m.switcherCursor != 3 {
-		t.Fatalf("down from 0 should land at 3; got %d", m.switcherCursor)
+	if m.frameSwitcherOv.cursor != 3 {
+		t.Fatalf("down from 0 should land at 3; got %d", m.frameSwitcherOv.cursor)
 	}
-	if m.switcherPage != 0 {
-		t.Errorf("cursor 3 is still on page 0; got page %d", m.switcherPage)
+	if m.frameSwitcherOv.page != 0 {
+		t.Errorf("cursor 3 is still on page 0; got page %d", m.frameSwitcherOv.page)
 	}
 	// down again from index 3 -> index 6, which lives on page 1.
 	m.switcherMoveVertical(1)
-	if m.switcherCursor != 6 {
-		t.Fatalf("down from 3 should land at 6; got %d", m.switcherCursor)
+	if m.frameSwitcherOv.cursor != 6 {
+		t.Fatalf("down from 3 should land at 6; got %d", m.frameSwitcherOv.cursor)
 	}
-	if m.switcherPage != 1 {
-		t.Errorf("cursor 6 should realign onto page 1; got page %d", m.switcherPage)
+	if m.frameSwitcherOv.page != 1 {
+		t.Errorf("cursor 6 should realign onto page 1; got page %d", m.frameSwitcherOv.page)
 	}
 }
 
@@ -46,10 +46,10 @@ func TestSwitcherMoveVertical_CrossesPageRealigns(t *testing.T) {
 func TestSwitcherMoveVertical_ReachesNewTile(t *testing.T) {
 	// 3 frames @ 120w (3 cols): row 0 = {0,1,2}, the new tile sits at 3.
 	m := openSwitcher(t, "a", []string{"a", "b", "c"}, nil)
-	m.switcherCursor = 0
+	m.frameSwitcherOv.cursor = 0
 	m.switcherMoveVertical(1) // 0 -> 3 (the new-frame slot)
-	if m.switcherCursor != 3 {
-		t.Fatalf("down should reach the new-frame tile at index 3; got %d", m.switcherCursor)
+	if m.frameSwitcherOv.cursor != 3 {
+		t.Fatalf("down should reach the new-frame tile at index 3; got %d", m.frameSwitcherOv.cursor)
 	}
 	if !m.switcherCursorOnNewTile() {
 		t.Error("cursor should report it is on the new-frame tile")
@@ -60,10 +60,10 @@ func TestSwitcherMoveVertical_ReachesNewTile(t *testing.T) {
 // move that overshoots the new-frame slot is a no-op.
 func TestSwitcherMoveVertical_DownPastNewTileClamps(t *testing.T) {
 	m := openSwitcher(t, "a", []string{"a", "b", "c"}, nil)
-	m.switcherCursor = 3 // already on the new-frame tile
+	m.frameSwitcherOv.cursor = 3 // already on the new-frame tile
 	m.switcherMoveVertical(1)
-	if m.switcherCursor != 3 {
-		t.Errorf("down past the new tile should clamp; got %d", m.switcherCursor)
+	if m.frameSwitcherOv.cursor != 3 {
+		t.Errorf("down past the new tile should clamp; got %d", m.frameSwitcherOv.cursor)
 	}
 }
 
@@ -72,16 +72,16 @@ func TestSwitcherMoveVertical_DownPastNewTileClamps(t *testing.T) {
 // the page-start index would otherwise overshoot.
 func TestSwitcherPageNext_LandsOnPageStart(t *testing.T) {
 	m := eightFrameSwitcher(t)
-	m.switcherCursor = 0
-	m.switcherPage = 0
+	m.frameSwitcherOv.cursor = 0
+	m.frameSwitcherOv.page = 0
 	m.switcherPageNext()
-	if m.switcherPage != 1 {
-		t.Fatalf("page next should advance to page 1; got %d", m.switcherPage)
+	if m.frameSwitcherOv.page != 1 {
+		t.Fatalf("page next should advance to page 1; got %d", m.frameSwitcherOv.page)
 	}
 	// visible=6, so cursor snaps to 6 (the first tile on page 1) which is
 	// a real frame, not clamped.
-	if m.switcherCursor != 6 {
-		t.Errorf("page next should land the cursor on the page start (6); got %d", m.switcherCursor)
+	if m.frameSwitcherOv.cursor != 6 {
+		t.Errorf("page next should land the cursor on the page start (6); got %d", m.frameSwitcherOv.cursor)
 	}
 }
 
@@ -104,16 +104,16 @@ func TestSwitcherInnerW_DefaultsBeforeWindowSize(t *testing.T) {
 // in switcherJumpTo.
 func TestSwitcherJumpTo_BeyondVisibleIsNoOp(t *testing.T) {
 	m := openSwitcher(t, "a", []string{"a", "b", "c"}, nil)
-	prev := m.switcherCursor
+	prev := m.frameSwitcherOv.cursor
 	// visible at 120w is 6; idx 99 is well past it.
 	m.switcherJumpTo(99)
-	if m.switcherCursor != prev {
-		t.Errorf("jump beyond visible should be a no-op; got %d", m.switcherCursor)
+	if m.frameSwitcherOv.cursor != prev {
+		t.Errorf("jump beyond visible should be a no-op; got %d", m.frameSwitcherOv.cursor)
 	}
 	// Negative index is also rejected.
 	m.switcherJumpTo(-1)
-	if m.switcherCursor != prev {
-		t.Errorf("negative jump should be a no-op; got %d", m.switcherCursor)
+	if m.frameSwitcherOv.cursor != prev {
+		t.Errorf("negative jump should be a no-op; got %d", m.frameSwitcherOv.cursor)
 	}
 }
 
@@ -163,7 +163,7 @@ func TestOpenFrameSwitcher_RefreshAvailableReplacesList(t *testing.T) {
 		t.Fatalf("open should refresh Available from the hook; got %v", m.frame.Available)
 	}
 	// Rendered switcher should now show every refreshed frame.
-	out := renderFrameSwitcher(m.frame, m.switcherCursor, m.switcherPage, 120, 30, false)
+	out := renderFrameSwitcher(m.frame, m.frameSwitcherOv.cursor, m.frameSwitcherOv.page, 120, 30, false)
 	for _, n := range refreshed {
 		if !strings.Contains(out, n) {
 			t.Errorf("refreshed switcher missing %q\n%s", n, out)

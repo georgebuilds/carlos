@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 
+	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 )
 
@@ -62,41 +63,67 @@ func (m *Model) shouldOfferFirstTrustPrompt() bool {
 	return false
 }
 
-// initFirstTrustPrompt is called once during chat Init. Sets the flag
-// when the gate passes; downstream rendering owns the rest.
+// firstTrustOverlay implements Overlay for the first-launch workspace trust
+// prompt. Uses PriorityLow so any modal overlay or tool approval naturally sits
+// above it, while unrelated keys pass through to the composer.
+type firstTrustOverlay struct {
+	active    bool
+	dismissed bool
+}
+
+func (o *firstTrustOverlay) ID() OverlayID             { return OverlayFirstTrust }
+func (o *firstTrustOverlay) Priority() OverlayPriority { return PriorityLow }
+func (o *firstTrustOverlay) Active(_ *Model) bool      { return o.active }
+
+func (o *firstTrustOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+	if !o.active {
+		return nil, false
+	}
+	switch msg.String() {
+	case "y", "Y":
+		cmd := m.trustSlashEnable()
+		o.dismiss(m)
+		return cmd, true
+	case "n", "N", "esc":
+		o.dismiss(m)
+		return nil, true
+	}
+	return nil, false
+}
+
+func (o *firstTrustOverlay) View(m *Model, width, _ int) string {
+	if m.workspace == nil {
+		return ""
+	}
+	return renderFirstTrustPrompt(m.workspace.Cwd(), width)
+}
+
+func (o *firstTrustOverlay) Close(m *Model) tea.Cmd {
+	o.dismiss(m)
+	return nil
+}
+
+func (o *firstTrustOverlay) dismiss(m *Model) {
+	o.active = false
+	o.dismissed = true
+	m.overlays.Remove(OverlayFirstTrust)
+	m.rerenderViewport()
+}
+
+// initFirstTrustPrompt is called once during chat Init. Opens the prompt when
+// the gate passes; downstream rendering owns the rest.
 func (m *Model) initFirstTrustPrompt() {
-	if m.firstTrustDismissed {
+	if m.firstTrustOv.dismissed {
 		return
 	}
 	if m.shouldOfferFirstTrustPrompt() {
-		m.showFirstTrust = true
+		m.openFirstTrustPrompt()
 	}
 }
 
-// handleFirstTrustKey routes y/n/esc when the prompt is open. Returns
-// true when the key was consumed so the caller's textarea sees nothing.
-// y trusts the workspace via the same store the /trust slash uses;
-// n / esc dismiss for the session.
-func (m *Model) handleFirstTrustKey(key string) bool {
-	if !m.showFirstTrust {
-		return false
-	}
-	switch key {
-	case "y", "Y":
-		if cmd := m.trustSlashEnable(); cmd != nil {
-			m.queuedCmds = append(m.queuedCmds, cmd)
-		}
-		m.showFirstTrust = false
-		m.firstTrustDismissed = true
-		m.rerenderViewport()
-		return true
-	case "n", "N", "esc":
-		m.showFirstTrust = false
-		m.firstTrustDismissed = true
-		m.rerenderViewport()
-		return true
-	}
-	return false
+func (m *Model) openFirstTrustPrompt() {
+	m.firstTrustOv.active = true
+	m.overlays.Push(&m.firstTrustOv)
 }
 
 // renderFirstTrustPrompt is the bordered panel rendered when the user

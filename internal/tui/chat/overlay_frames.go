@@ -383,6 +383,35 @@ func renderSwitcherFooter(showHelp, paginated bool) string {
 	return subtleStyle.Render("  ") + strings.Join(parts, bodyStyle.Render("  ·  "))
 }
 
+// frameSwitcherOverlay implements Overlay for the Ctrl+F frame switcher.
+type frameSwitcherOverlay struct {
+	active   bool
+	cursor   int
+	page     int
+	showHelp bool
+}
+
+func (o *frameSwitcherOverlay) ID() OverlayID             { return OverlayFrameSwitcher }
+func (o *frameSwitcherOverlay) Priority() OverlayPriority { return PriorityModal }
+func (o *frameSwitcherOverlay) Active(_ *Model) bool      { return o.active }
+
+func (o *frameSwitcherOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+	_, cmd, handled := m.handleFrameSwitcherKey(msg)
+	return cmd, handled
+}
+
+func (o *frameSwitcherOverlay) View(m *Model, width, height int) string {
+	if height < 10 {
+		height = 10
+	}
+	return renderFrameSwitcher(m.frame, o.cursor, o.page, width, height, o.showHelp)
+}
+
+func (o *frameSwitcherOverlay) Close(m *Model) tea.Cmd {
+	m.closeFrameSwitcher()
+	return nil
+}
+
 // handleFrameSwitcherKey routes one key while the takeover is open.
 // Returns (newModel, cmd, handled). When handled=false the caller
 // falls through to the normal Update routing (only ctrl+c today).
@@ -425,7 +454,7 @@ func (m *Model) handleFrameSwitcherKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool
 		m.switcherPageNext()
 		return m, nil, true
 	case "?":
-		m.switcherHelp = !m.switcherHelp
+		m.frameSwitcherOv.showHelp = !m.frameSwitcherOv.showHelp
 		m.rerenderViewport()
 		return m, nil, true
 	case "1", "2", "3", "4", "5", "6":
@@ -440,13 +469,14 @@ func (m *Model) handleFrameSwitcherKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool
 // trailing "+ new frame" placeholder. The placeholder lives at
 // len(Available) - one slot past the last real frame.
 func (m *Model) switcherCursorOnNewTile() bool {
-	return m.switcherCursor == len(m.frame.Available)
+	return m.frameSwitcherOv.cursor == len(m.frame.Available)
 }
 
 // closeFrameSwitcher resets the overlay state. Idempotent.
 func (m *Model) closeFrameSwitcher() {
-	m.showFrameSwitcher = false
-	m.switcherHelp = false
+	m.frameSwitcherOv.active = false
+	m.frameSwitcherOv.showHelp = false
+	m.overlays.Remove(OverlayFrameSwitcher)
 	m.rerenderViewport()
 }
 
@@ -455,10 +485,10 @@ func (m *Model) closeFrameSwitcher() {
 // cursor pointing at an empty Available slice.
 func (m *Model) frameSwitcherCommit() tea.Cmd {
 	defer m.closeFrameSwitcher()
-	if len(m.frame.Available) == 0 || m.switcherCursor >= len(m.frame.Available) {
+	if len(m.frame.Available) == 0 || m.frameSwitcherOv.cursor >= len(m.frame.Available) {
 		return nil
 	}
-	target := m.frame.Available[m.switcherCursor]
+	target := m.frame.Available[m.frameSwitcherOv.cursor]
 	if target == m.frame.Active {
 		return statusCmd("already in frame "+target, statusInfo)
 	}
@@ -482,11 +512,11 @@ func (m *Model) frameSwitcherCommit() tea.Cmd {
 // so cursor nav can reach it.
 func (m *Model) switcherMoveVertical(delta int) {
 	cols := switcherColumns(m.switcherInnerW())
-	target := m.switcherCursor + delta*cols
+	target := m.frameSwitcherOv.cursor + delta*cols
 	if target < 0 || target > len(m.frame.Available) {
 		return
 	}
-	m.switcherCursor = target
+	m.frameSwitcherOv.cursor = target
 	m.alignPageToCursor()
 	m.rerenderViewport()
 }
@@ -496,8 +526,8 @@ func (m *Model) switcherMoveVertical(delta int) {
 // frame" tile counts as one extra slot at index len(Available).
 func (m *Model) switcherMoveHorizontal(delta int) {
 	cols := switcherColumns(m.switcherInnerW())
-	row := m.switcherCursor / cols
-	col := m.switcherCursor%cols + delta
+	row := m.frameSwitcherOv.cursor / cols
+	col := m.frameSwitcherOv.cursor%cols + delta
 	if col < 0 || col >= cols {
 		return
 	}
@@ -505,7 +535,7 @@ func (m *Model) switcherMoveHorizontal(delta int) {
 	if target > len(m.frame.Available) {
 		return
 	}
-	m.switcherCursor = target
+	m.frameSwitcherOv.cursor = target
 	m.alignPageToCursor()
 	m.rerenderViewport()
 }
@@ -518,40 +548,40 @@ func (m *Model) switcherJumpTo(idx int) {
 	if idx < 0 || idx >= visible {
 		return
 	}
-	target := m.switcherPage*visible + idx
+	target := m.frameSwitcherOv.page*visible + idx
 	if target >= len(m.frame.Available) {
 		return
 	}
-	m.switcherCursor = target
+	m.frameSwitcherOv.cursor = target
 	m.rerenderViewport()
 }
 
 func (m *Model) switcherPagePrev() {
 	pages := switcherPageCount(len(m.frame.Available), m.switcherInnerW())
-	if pages <= 1 || m.switcherPage == 0 {
+	if pages <= 1 || m.frameSwitcherOv.page == 0 {
 		return
 	}
-	m.switcherPage--
+	m.frameSwitcherOv.page--
 	visible := switcherVisible(m.switcherInnerW())
-	m.switcherCursor = m.switcherPage * visible
+	m.frameSwitcherOv.cursor = m.frameSwitcherOv.page * visible
 	m.rerenderViewport()
 }
 
 func (m *Model) switcherPageNext() {
 	pages := switcherPageCount(len(m.frame.Available), m.switcherInnerW())
-	if pages <= 1 || m.switcherPage >= pages-1 {
+	if pages <= 1 || m.frameSwitcherOv.page >= pages-1 {
 		return
 	}
-	m.switcherPage++
+	m.frameSwitcherOv.page++
 	visible := switcherVisible(m.switcherInnerW())
-	m.switcherCursor = m.switcherPage * visible
-	if m.switcherCursor >= len(m.frame.Available) {
-		m.switcherCursor = len(m.frame.Available) - 1
+	m.frameSwitcherOv.cursor = m.frameSwitcherOv.page * visible
+	if m.frameSwitcherOv.cursor >= len(m.frame.Available) {
+		m.frameSwitcherOv.cursor = len(m.frame.Available) - 1
 	}
 	m.rerenderViewport()
 }
 
-// alignPageToCursor pulls switcherPage in line when the cursor moves
+// alignPageToCursor pulls page in line when the cursor moves
 // off the current visible window. Vertical/horizontal nav keeps the
 // user on the same page in normal use, but a /frame switch from a
 // slash + reopen can land us out-of-window.
@@ -560,7 +590,7 @@ func (m *Model) alignPageToCursor() {
 	if visible <= 0 {
 		return
 	}
-	m.switcherPage = m.switcherCursor / visible
+	m.frameSwitcherOv.page = m.frameSwitcherOv.cursor / visible
 }
 
 // switcherInnerW reports the inner width used for column math. Falls
@@ -596,15 +626,16 @@ func (m *Model) openFrameSwitcher() {
 			m.frame.Available = names
 		}
 	}
-	m.showFrameSwitcher = true
-	m.switcherHelp = false
-	m.switcherCursor = 0
+	m.frameSwitcherOv.active = true
+	m.frameSwitcherOv.showHelp = false
+	m.frameSwitcherOv.cursor = 0
 	for i, n := range m.frame.Available {
 		if n == m.frame.Active {
-			m.switcherCursor = i
+			m.frameSwitcherOv.cursor = i
 			break
 		}
 	}
 	m.alignPageToCursor()
+	m.overlays.Push(&m.frameSwitcherOv)
 	m.rerenderViewport()
 }

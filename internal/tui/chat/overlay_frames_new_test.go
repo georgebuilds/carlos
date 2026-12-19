@@ -45,31 +45,31 @@ func TestNewFrame_OpenSetsDefaults(t *testing.T) {
 		return frame.Frame{Provider: "anthropic", Model: "claude-sonnet-4-6"}
 	})
 	m.openNewFrameWizard("")
-	if !m.showNewFrame {
-		t.Fatal("openNewFrameWizard did not flip showNewFrame")
+	if !m.newFrameOv.active {
+		t.Fatal("openNewFrameWizard did not activate newFrameOv")
 	}
-	if m.newFrameField != newFrameFieldName {
-		t.Errorf("field = %d, want %d (name)", m.newFrameField, newFrameFieldName)
+	if m.newFrameOv.field != newFrameFieldName {
+		t.Errorf("field = %d, want %d (name)", m.newFrameOv.field, newFrameFieldName)
 	}
-	if m.newFrameAccent != 0 {
-		t.Errorf("accent index = %d, want 0", m.newFrameAccent)
+	if m.newFrameOv.accent != 0 {
+		t.Errorf("accent index = %d, want 0", m.newFrameOv.accent)
 	}
-	if !m.newFrameCopy {
+	if !m.newFrameOv.copyPersonal {
 		t.Errorf("copy-personal should default to true when PersonalTemplate is wired")
 	}
-	if m.newFrame.Name != "" {
-		t.Errorf("name should start empty; got %q", m.newFrame.Name)
+	if m.newFrameOv.draft.Name != "" {
+		t.Errorf("name should start empty; got %q", m.newFrameOv.draft.Name)
 	}
 }
 
 func TestNewFrame_OpenWithPrefillFillsNameAndGlyph(t *testing.T) {
 	m := newWizardModel(t, []string{"personal"}, nil, nil)
 	m.openNewFrameWizard("research")
-	if m.newFrame.Name != "research" {
-		t.Errorf("prefill name = %q, want research", m.newFrame.Name)
+	if m.newFrameOv.draft.Name != "research" {
+		t.Errorf("prefill name = %q, want research", m.newFrameOv.draft.Name)
 	}
-	if m.newFrame.Glyph != frame.DefaultGlyphFor("research") {
-		t.Errorf("prefill glyph = %q, want %q", m.newFrame.Glyph, frame.DefaultGlyphFor("research"))
+	if m.newFrameOv.draft.Glyph != frame.DefaultGlyphFor("research") {
+		t.Errorf("prefill glyph = %q, want %q", m.newFrameOv.draft.Glyph, frame.DefaultGlyphFor("research"))
 	}
 }
 
@@ -104,14 +104,14 @@ func TestNewFrame_TabCyclesFields(t *testing.T) {
 	m.openNewFrameWizard("")
 	for want := 1; want < newFrameFieldCount; want++ {
 		m.handleNewFrameKey(namedKey(tea.KeyTab))
-		if m.newFrameField != want {
-			t.Errorf("after %d tabs, field = %d, want %d", want, m.newFrameField, want)
+		if m.newFrameOv.field != want {
+			t.Errorf("after %d tabs, field = %d, want %d", want, m.newFrameOv.field, want)
 		}
 	}
 	// Tab past the last field wraps back to name.
 	m.handleNewFrameKey(namedKey(tea.KeyTab))
-	if m.newFrameField != newFrameFieldName {
-		t.Errorf("tab past last field should wrap to name; got %d", m.newFrameField)
+	if m.newFrameOv.field != newFrameFieldName {
+		t.Errorf("tab past last field should wrap to name; got %d", m.newFrameOv.field)
 	}
 }
 
@@ -119,8 +119,8 @@ func TestNewFrame_ShiftTabPrev(t *testing.T) {
 	m := newWizardModel(t, []string{"personal"}, func(frame.Frame) error { return nil }, nil)
 	m.openNewFrameWizard("")
 	m.handleNewFrameKey(namedKey(tea.KeyShiftTab))
-	if m.newFrameField != newFrameFieldCount-1 {
-		t.Errorf("shift-tab from name should wrap to last field; got %d", m.newFrameField)
+	if m.newFrameOv.field != newFrameFieldCount-1 {
+		t.Errorf("shift-tab from name should wrap to last field; got %d", m.newFrameOv.field)
 	}
 }
 
@@ -130,24 +130,24 @@ func TestNewFrame_TypeIntoName(t *testing.T) {
 	for _, r := range "work" {
 		m.handleNewFrameKey(runeKey(string(r)))
 	}
-	if m.newFrame.Name != "work" {
-		t.Errorf("name = %q, want work", m.newFrame.Name)
+	if m.newFrameOv.draft.Name != "work" {
+		t.Errorf("name = %q, want work", m.newFrameOv.draft.Name)
 	}
 	// Glyph default tracks name when user hasn't touched it.
-	if m.newFrame.Glyph != frame.DefaultGlyphFor("work") {
-		t.Errorf("glyph default = %q, want %q", m.newFrame.Glyph, frame.DefaultGlyphFor("work"))
+	if m.newFrameOv.draft.Glyph != frame.DefaultGlyphFor("work") {
+		t.Errorf("glyph default = %q, want %q", m.newFrameOv.draft.Glyph, frame.DefaultGlyphFor("work"))
 	}
 }
 
 func TestNewFrame_BackspaceName(t *testing.T) {
 	m := newWizardModel(t, []string{"personal"}, func(frame.Frame) error { return nil }, nil)
 	m.openNewFrameWizard("work")
-	if m.newFrame.Name != "work" {
+	if m.newFrameOv.draft.Name != "work" {
 		t.Fatal("prefill failed")
 	}
 	m.handleNewFrameKey(namedKey(tea.KeyBackspace))
-	if m.newFrame.Name != "wor" {
-		t.Errorf("after backspace, name = %q, want wor", m.newFrame.Name)
+	if m.newFrameOv.draft.Name != "wor" {
+		t.Errorf("after backspace, name = %q, want wor", m.newFrameOv.draft.Name)
 	}
 }
 
@@ -159,20 +159,20 @@ func TestNewFrame_GlyphEditStopsAutoTracking(t *testing.T) {
 		m.handleNewFrameKey(runeKey(string(r)))
 	}
 	wantDefault := frame.DefaultGlyphFor("work")
-	if m.newFrame.Glyph != wantDefault {
-		t.Fatalf("glyph default not tracking; got %q want %q", m.newFrame.Glyph, wantDefault)
+	if m.newFrameOv.draft.Glyph != wantDefault {
+		t.Fatalf("glyph default not tracking; got %q want %q", m.newFrameOv.draft.Glyph, wantDefault)
 	}
 	// Move to glyph field, type custom glyph.
 	m.handleNewFrameKey(namedKey(tea.KeyTab))
 	m.handleNewFrameKey(runeKey("X"))
-	if m.newFrame.Glyph != "X" {
-		t.Errorf("glyph edit failed; got %q", m.newFrame.Glyph)
+	if m.newFrameOv.draft.Glyph != "X" {
+		t.Errorf("glyph edit failed; got %q", m.newFrameOv.draft.Glyph)
 	}
 	// Now editing the name should NOT clobber the user's glyph.
 	m.handleNewFrameKey(namedKey(tea.KeyShiftTab))
 	m.handleNewFrameKey(runeKey("s"))
-	if m.newFrame.Glyph != "X" {
-		t.Errorf("editing name after glyph touched should not auto-track; got %q", m.newFrame.Glyph)
+	if m.newFrameOv.draft.Glyph != "X" {
+		t.Errorf("editing name after glyph touched should not auto-track; got %q", m.newFrameOv.draft.Glyph)
 	}
 }
 
@@ -182,25 +182,25 @@ func TestNewFrame_AccentLeftRightCycles(t *testing.T) {
 	// Move to accent.
 	m.handleNewFrameKey(namedKey(tea.KeyTab))
 	m.handleNewFrameKey(namedKey(tea.KeyTab))
-	if m.newFrameField != newFrameFieldAccent {
-		t.Fatalf("expected accent field; got %d", m.newFrameField)
+	if m.newFrameOv.field != newFrameFieldAccent {
+		t.Fatalf("expected accent field; got %d", m.newFrameOv.field)
 	}
 	// Right cycles forward.
 	m.handleNewFrameKey(namedKey(tea.KeyRight))
-	if m.newFrameAccent != 1 {
-		t.Errorf("right from 0 should land on 1; got %d", m.newFrameAccent)
+	if m.newFrameOv.accent != 1 {
+		t.Errorf("right from 0 should land on 1; got %d", m.newFrameOv.accent)
 	}
 	// Left from 0 wraps to last.
-	m.newFrameAccent = 0
+	m.newFrameOv.accent = 0
 	m.handleNewFrameKey(namedKey(tea.KeyLeft))
-	if m.newFrameAccent != len(frame.AccentPalette)-1 {
-		t.Errorf("left from 0 should wrap; got %d", m.newFrameAccent)
+	if m.newFrameOv.accent != len(frame.AccentPalette)-1 {
+		t.Errorf("left from 0 should wrap; got %d", m.newFrameOv.accent)
 	}
 	// Right from last wraps to 0.
-	m.newFrameAccent = len(frame.AccentPalette) - 1
+	m.newFrameOv.accent = len(frame.AccentPalette) - 1
 	m.handleNewFrameKey(namedKey(tea.KeyRight))
-	if m.newFrameAccent != 0 {
-		t.Errorf("right from last should wrap; got %d", m.newFrameAccent)
+	if m.newFrameOv.accent != 0 {
+		t.Errorf("right from last should wrap; got %d", m.newFrameOv.accent)
 	}
 }
 
@@ -214,20 +214,20 @@ func TestNewFrame_StartFromToggle(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		m.handleNewFrameKey(namedKey(tea.KeyTab))
 	}
-	if m.newFrameField != newFrameFieldStart {
-		t.Fatalf("expected start field; got %d", m.newFrameField)
+	if m.newFrameOv.field != newFrameFieldStart {
+		t.Fatalf("expected start field; got %d", m.newFrameOv.field)
 	}
-	startCopy := m.newFrameCopy
+	startCopy := m.newFrameOv.copyPersonal
 	m.handleNewFrameKey(namedKey(tea.KeyLeft))
-	if m.newFrameCopy == startCopy {
+	if m.newFrameOv.copyPersonal == startCopy {
 		t.Errorf("left should toggle start-from")
 	}
 	m.handleNewFrameKey(namedKey(tea.KeyRight))
-	if m.newFrameCopy != startCopy {
+	if m.newFrameOv.copyPersonal != startCopy {
 		t.Errorf("right should toggle back")
 	}
 	m.handleNewFrameKey(runeKey(" "))
-	if m.newFrameCopy == startCopy {
+	if m.newFrameOv.copyPersonal == startCopy {
 		t.Errorf("space should toggle start-from")
 	}
 }
@@ -249,10 +249,10 @@ func TestNewFrame_EnterEmptyNameShowsError(t *testing.T) {
 	if called {
 		t.Errorf("AddFrame should not fire on empty name")
 	}
-	if m.newFrameError == "" {
+	if m.newFrameOv.err == "" {
 		t.Errorf("expected inline error")
 	}
-	if !m.showNewFrame {
+	if !m.newFrameOv.active {
 		t.Errorf("wizard should stay open on validation error")
 	}
 }
@@ -268,10 +268,10 @@ func TestNewFrame_EnterDuplicateNameShowsError(t *testing.T) {
 	if called {
 		t.Errorf("AddFrame should not fire on duplicate")
 	}
-	if !strings.Contains(m.newFrameError, "already exists") {
-		t.Errorf("expected 'already exists' error; got %q", m.newFrameError)
+	if !strings.Contains(m.newFrameOv.err, "already exists") {
+		t.Errorf("expected 'already exists' error; got %q", m.newFrameOv.err)
 	}
-	if !m.showNewFrame {
+	if !m.newFrameOv.active {
 		t.Errorf("wizard should stay open on validation error")
 	}
 }
@@ -303,7 +303,7 @@ func TestNewFrame_EnterValidInputCallsAddFrameAndCloses(t *testing.T) {
 	if captured.Accent != frame.AccentPalette[0] {
 		t.Errorf("accent = %q, want %q", captured.Accent, frame.AccentPalette[0])
 	}
-	if m.showNewFrame {
+	if m.newFrameOv.active {
 		t.Errorf("wizard should close on success")
 	}
 	// Available list now includes the new frame.
@@ -327,10 +327,10 @@ func TestNewFrame_EnterAddFrameErrorShowsInline(t *testing.T) {
 	if cmd != nil {
 		t.Errorf("expected nil cmd on hook error; got %T", cmd())
 	}
-	if !strings.Contains(m.newFrameError, "disk full") {
-		t.Errorf("expected hook err inline; got %q", m.newFrameError)
+	if !strings.Contains(m.newFrameOv.err, "disk full") {
+		t.Errorf("expected hook err inline; got %q", m.newFrameOv.err)
 	}
-	if !m.showNewFrame {
+	if !m.newFrameOv.active {
 		t.Errorf("wizard should stay open on hook error")
 	}
 }
@@ -339,8 +339,8 @@ func TestNewFrame_EnterAddFrameUnwiredShowsError(t *testing.T) {
 	m := newWizardModel(t, []string{"personal"}, nil, nil)
 	m.openNewFrameWizard("research")
 	_, _, _ = m.handleNewFrameKey(namedKey(tea.KeyEnter))
-	if !strings.Contains(m.newFrameError, "not wired") {
-		t.Errorf("expected 'not wired' error; got %q", m.newFrameError)
+	if !strings.Contains(m.newFrameOv.err, "not wired") {
+		t.Errorf("expected 'not wired' error; got %q", m.newFrameOv.err)
 	}
 }
 
@@ -358,7 +358,7 @@ func TestNewFrame_EscClosesWithoutFiring(t *testing.T) {
 	if called {
 		t.Errorf("esc should not fire AddFrame")
 	}
-	if m.showNewFrame {
+	if m.newFrameOv.active {
 		t.Errorf("esc should close wizard")
 	}
 }
@@ -378,7 +378,7 @@ func TestNewFrame_CopyPersonalCopiesFields(t *testing.T) {
 		}
 	})
 	m.openNewFrameWizard("client")
-	if !m.newFrameCopy {
+	if !m.newFrameOv.copyPersonal {
 		t.Fatal("copy-personal default should be true")
 	}
 	_, _, _ = m.handleNewFrameKey(namedKey(tea.KeyEnter))
@@ -417,7 +417,7 @@ func TestNewFrame_BlankToggleZeroes(t *testing.T) {
 		m.handleNewFrameKey(namedKey(tea.KeyTab))
 	}
 	m.handleNewFrameKey(runeKey(" "))
-	if m.newFrameCopy {
+	if m.newFrameOv.copyPersonal {
 		t.Fatal("space should have flipped copy to blank")
 	}
 	_, _, _ = m.handleNewFrameKey(namedKey(tea.KeyEnter))
@@ -455,7 +455,7 @@ func TestNewFrame_BlankShellDefaultsToOrchestratorMode(t *testing.T) {
 		m.handleNewFrameKey(namedKey(tea.KeyTab))
 	}
 	m.handleNewFrameKey(runeKey(" "))
-	if m.newFrameCopy {
+	if m.newFrameOv.copyPersonal {
 		t.Fatal("space should have flipped copy to blank")
 	}
 	_, _, _ = m.handleNewFrameKey(namedKey(tea.KeyEnter))
@@ -517,14 +517,14 @@ func TestNewFrame_CopyTemplateWithExplicitSoloIsHonoured(t *testing.T) {
 func TestNewFrame_SwitcherNKeyOpensWizard(t *testing.T) {
 	m := newWizardModel(t, []string{"personal", "work"}, func(frame.Frame) error { return nil }, nil)
 	m.openFrameSwitcher()
-	if m.showNewFrame {
+	if m.newFrameOv.active {
 		t.Fatal("wizard should start closed")
 	}
 	_, _, ok := m.handleFrameSwitcherKey(key("n"))
 	if !ok {
 		t.Fatal("n not handled by switcher")
 	}
-	if !m.showNewFrame {
+	if !m.newFrameOv.active {
 		t.Errorf("n should open the wizard")
 	}
 }
@@ -534,12 +534,12 @@ func TestNewFrame_SwitcherEnterOnNewTileOpensWizard(t *testing.T) {
 	m.openFrameSwitcher()
 	// Move cursor to the "+ new frame" tile, which lives at index
 	// len(Available).
-	m.switcherCursor = len(m.frame.Available)
+	m.frameSwitcherOv.cursor = len(m.frame.Available)
 	_, _, ok := m.handleFrameSwitcherKey(key("enter"))
 	if !ok {
 		t.Fatal("enter not handled")
 	}
-	if !m.showNewFrame {
+	if !m.newFrameOv.active {
 		t.Errorf("enter on '+ new frame' should open the wizard")
 	}
 }
@@ -549,10 +549,10 @@ func TestNewFrame_SwitcherCursorReachesNewTile(t *testing.T) {
 	// index 4. Cursor at 3 (bottom-left) → right → 4.
 	m := newWizardModel(t, []string{"personal", "work", "research", "writing"}, func(frame.Frame) error { return nil }, nil)
 	m.openFrameSwitcher()
-	m.switcherCursor = 3
+	m.frameSwitcherOv.cursor = 3
 	m.handleFrameSwitcherKey(key("right"))
-	if m.switcherCursor != 4 {
-		t.Errorf("right from 3 should reach the new-frame tile at 4; got %d", m.switcherCursor)
+	if m.frameSwitcherOv.cursor != 4 {
+		t.Errorf("right from 3 should reach the new-frame tile at 4; got %d", m.frameSwitcherOv.cursor)
 	}
 }
 
@@ -562,25 +562,25 @@ func TestNewFrame_FrameSlashNewOpensWizard(t *testing.T) {
 	if cmd != nil {
 		t.Errorf("/frame new should return nil cmd (opens overlay synchronously); got %T", cmd())
 	}
-	if !m.showNewFrame {
+	if !m.newFrameOv.active {
 		t.Errorf("/frame new should open the wizard")
 	}
-	if m.newFrame.Name != "" {
-		t.Errorf("/frame new (no arg) should not prefill name; got %q", m.newFrame.Name)
+	if m.newFrameOv.draft.Name != "" {
+		t.Errorf("/frame new (no arg) should not prefill name; got %q", m.newFrameOv.draft.Name)
 	}
 }
 
 func TestNewFrame_FrameSlashNewWithNamePrefills(t *testing.T) {
 	m := newWizardModel(t, []string{"personal"}, func(frame.Frame) error { return nil }, nil)
 	_ = m.frameSlash("new research")
-	if !m.showNewFrame {
+	if !m.newFrameOv.active {
 		t.Errorf("/frame new <name> should open the wizard")
 	}
-	if m.newFrame.Name != "research" {
-		t.Errorf("/frame new <name> should prefill name; got %q", m.newFrame.Name)
+	if m.newFrameOv.draft.Name != "research" {
+		t.Errorf("/frame new <name> should prefill name; got %q", m.newFrameOv.draft.Name)
 	}
-	if m.newFrame.Glyph != frame.DefaultGlyphFor("research") {
-		t.Errorf("/frame new <name> should fill default glyph; got %q", m.newFrame.Glyph)
+	if m.newFrameOv.draft.Glyph != frame.DefaultGlyphFor("research") {
+		t.Errorf("/frame new <name> should fill default glyph; got %q", m.newFrameOv.draft.Glyph)
 	}
 }
 
@@ -599,15 +599,15 @@ func TestNewFrame_NameWithSpacesRejected(t *testing.T) {
 	if called {
 		t.Errorf("name with space should not call AddFrame")
 	}
-	if !strings.Contains(m.newFrameError, "space") {
-		t.Errorf("expected space-rejection error; got %q", m.newFrameError)
+	if !strings.Contains(m.newFrameOv.err, "space") {
+		t.Errorf("expected space-rejection error; got %q", m.newFrameOv.err)
 	}
 }
 
 func TestNewFrame_DefaultCopyFalseWhenNoTemplate(t *testing.T) {
 	m := newWizardModel(t, []string{"personal"}, func(frame.Frame) error { return nil }, nil)
 	m.openNewFrameWizard("")
-	if m.newFrameCopy {
+	if m.newFrameOv.copyPersonal {
 		t.Errorf("copy-personal should default to false when PersonalTemplate is nil")
 	}
 }
@@ -631,10 +631,10 @@ func TestNewFrame_PathInjectionRejected(t *testing.T) {
 	if called {
 		t.Errorf("AddFrame should not fire on path-escape name")
 	}
-	if m.newFrameError == "" {
+	if m.newFrameOv.err == "" {
 		t.Errorf("expected inline validation error")
 	}
-	if !m.showNewFrame {
+	if !m.newFrameOv.active {
 		t.Errorf("wizard should stay open on validation error")
 	}
 }
@@ -659,7 +659,7 @@ func TestNewFrame_NonCanonicalNamesRejected(t *testing.T) {
 			if called {
 				t.Errorf("AddFrame fired on bad name %q", n)
 			}
-			if m.newFrameError == "" {
+			if m.newFrameOv.err == "" {
 				t.Errorf("no inline error for bad name %q", n)
 			}
 		})

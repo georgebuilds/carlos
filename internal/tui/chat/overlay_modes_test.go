@@ -107,11 +107,11 @@ func TestRenderModeSwitcher_HelpFooterToggles(t *testing.T) {
 
 func TestModeSwitcher_OpenSnapsToActive(t *testing.T) {
 	m := openModes(t, frame.ModeOrchestrator, nil)
-	if !m.showModeSwitcher {
-		t.Fatal("openModeSwitcher should flip showModeSwitcher")
+	if !m.modeSwitcherOv.active {
+		t.Fatal("openModeSwitcher should activate modeSwitcherOv")
 	}
-	if m.modeSwitcherCursor != 2 {
-		t.Errorf("cursor = %d, want 2 (orchestrator)", m.modeSwitcherCursor)
+	if m.modeSwitcherOv.cursor != 2 {
+		t.Errorf("cursor = %d, want 2 (orchestrator)", m.modeSwitcherOv.cursor)
 	}
 }
 
@@ -119,58 +119,58 @@ func TestModeSwitcher_LeftRightNavClamps(t *testing.T) {
 	m := openModes(t, frame.ModeSolo, nil)
 	// solo is the middle; right → orchestrator
 	m.handleModeSwitcherKey(key("right"))
-	if m.modeSwitcherCursor != 2 {
-		t.Errorf("after right, cursor = %d, want 2", m.modeSwitcherCursor)
+	if m.modeSwitcherOv.cursor != 2 {
+		t.Errorf("after right, cursor = %d, want 2", m.modeSwitcherOv.cursor)
 	}
 	// Further right is a no-op (no wrap).
 	m.handleModeSwitcherKey(key("right"))
-	if m.modeSwitcherCursor != 2 {
-		t.Errorf("right at right edge should clamp; got %d", m.modeSwitcherCursor)
+	if m.modeSwitcherOv.cursor != 2 {
+		t.Errorf("right at right edge should clamp; got %d", m.modeSwitcherOv.cursor)
 	}
 	// Two lefts back to tight.
 	m.handleModeSwitcherKey(key("left"))
 	m.handleModeSwitcherKey(key("left"))
-	if m.modeSwitcherCursor != 0 {
-		t.Errorf("after two lefts, cursor = %d, want 0", m.modeSwitcherCursor)
+	if m.modeSwitcherOv.cursor != 0 {
+		t.Errorf("after two lefts, cursor = %d, want 0", m.modeSwitcherOv.cursor)
 	}
 	// Further left clamps.
 	m.handleModeSwitcherKey(key("left"))
-	if m.modeSwitcherCursor != 0 {
-		t.Errorf("left at left edge should clamp; got %d", m.modeSwitcherCursor)
+	if m.modeSwitcherOv.cursor != 0 {
+		t.Errorf("left at left edge should clamp; got %d", m.modeSwitcherOv.cursor)
 	}
 }
 
 func TestModeSwitcher_NumberJumps(t *testing.T) {
 	m := openModes(t, frame.ModeSolo, nil)
 	m.handleModeSwitcherKey(key("3"))
-	if m.modeSwitcherCursor != 2 {
-		t.Errorf("3 should jump to orchestrator; got %d", m.modeSwitcherCursor)
+	if m.modeSwitcherOv.cursor != 2 {
+		t.Errorf("3 should jump to orchestrator; got %d", m.modeSwitcherOv.cursor)
 	}
 	m.handleModeSwitcherKey(key("1"))
-	if m.modeSwitcherCursor != 0 {
-		t.Errorf("1 should jump to tight; got %d", m.modeSwitcherCursor)
+	if m.modeSwitcherOv.cursor != 0 {
+		t.Errorf("1 should jump to tight; got %d", m.modeSwitcherOv.cursor)
 	}
 }
 
 func TestModeSwitcher_EscCloses(t *testing.T) {
 	m := openModes(t, frame.ModeSolo, nil)
 	m.handleModeSwitcherKey(key("esc"))
-	if m.showModeSwitcher {
+	if m.modeSwitcherOv.active {
 		t.Error("esc should close the switcher")
 	}
 }
 
 func TestModeSwitcher_HelpToggle(t *testing.T) {
 	m := openModes(t, frame.ModeSolo, nil)
-	if m.modeSwitcherHelp {
+	if m.modeSwitcherOv.showHelp {
 		t.Fatal("help should start off")
 	}
 	m.handleModeSwitcherKey(key("?"))
-	if !m.modeSwitcherHelp {
+	if !m.modeSwitcherOv.showHelp {
 		t.Error("? should toggle help on")
 	}
 	m.handleModeSwitcherKey(key("?"))
-	if m.modeSwitcherHelp {
+	if m.modeSwitcherOv.showHelp {
 		t.Error("? should toggle help off")
 	}
 }
@@ -189,7 +189,7 @@ func TestModeSwitcher_EnterSwitchesMode(t *testing.T) {
 	if m.frame.Mode != frame.ModeOrchestrator {
 		t.Errorf("Model.frame.Mode = %q, want %q", m.frame.Mode, frame.ModeOrchestrator)
 	}
-	if m.showModeSwitcher {
+	if m.modeSwitcherOv.active {
 		t.Error("enter should close the switcher")
 	}
 	s := runStatusCmd(t, cmd)
@@ -257,7 +257,7 @@ func TestCtrlO_OpensModeSwitcher(t *testing.T) {
 	})
 	out, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
 	mm := out.(*Model)
-	if !mm.showModeSwitcher {
+	if !mm.modeSwitcherOv.active {
 		t.Error("ctrl+o should open the mode switcher")
 	}
 }
@@ -268,7 +268,7 @@ func TestCtrlO_NoOpWhenFramesUnwired(t *testing.T) {
 	m := newFramedModel(t, FrameUI{})
 	out, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
 	mm := out.(*Model)
-	if mm.showModeSwitcher {
+	if mm.modeSwitcherOv.active {
 		t.Error("ctrl+o should be a no-op without a wired frame")
 	}
 }

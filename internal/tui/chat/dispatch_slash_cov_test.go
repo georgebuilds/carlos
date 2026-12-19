@@ -37,7 +37,7 @@ func TestDispatchSlash_ExitQuits(t *testing.T) {
 func TestDispatchSlash_JobsNoManagerWarns(t *testing.T) {
 	m := newTestModel(t)
 	cmd := m.dispatchSlash(slash.Command{Name: "jobs"})
-	if m.showJobs {
+	if m.jobsOv.active {
 		t.Error("/jobs without a manager should not open the overlay")
 	}
 	st, ok := cmd().(statusMsg)
@@ -53,11 +53,11 @@ func TestDispatchSlash_JobsTogglesWithManager(t *testing.T) {
 	if cmd := m.dispatchSlash(slash.Command{Name: "jobs"}); cmd != nil {
 		t.Errorf("/jobs toggle should return nil; got %T", cmd)
 	}
-	if !m.showJobs {
+	if !m.jobsOv.active {
 		t.Error("/jobs should open the overlay")
 	}
 	_ = m.dispatchSlash(slash.Command{Name: "jobs"})
-	if m.showJobs {
+	if m.jobsOv.active {
 		t.Error("/jobs again should close the overlay")
 	}
 }
@@ -65,11 +65,11 @@ func TestDispatchSlash_JobsTogglesWithManager(t *testing.T) {
 func TestDispatchSlash_PermissionsToggles(t *testing.T) {
 	m := newTestModel(t)
 	_ = m.dispatchSlash(slash.Command{Name: "permissions"})
-	if !m.showPerms || m.permsTab != permsTabBuiltin {
-		t.Errorf("/permissions should open on the Built-in tab; showPerms=%v tab=%v", m.showPerms, m.permsTab)
+	if !m.permsOv.active || m.permsOv.tab != permsTabBuiltin {
+		t.Errorf("/permissions should open on the Built-in tab; active=%v tab=%v", m.permsOv.active, m.permsOv.tab)
 	}
 	_ = m.dispatchSlash(slash.Command{Name: "permissions"})
-	if m.showPerms {
+	if m.permsOv.active {
 		t.Error("/permissions again should close")
 	}
 }

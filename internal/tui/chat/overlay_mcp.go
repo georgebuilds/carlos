@@ -85,6 +85,40 @@ func WithInterrupter(fn func() bool) Option {
 	return func(m *Model) { m.interrupt = fn }
 }
 
+// mcpOverlay implements Overlay for the /mcp server and tool manager.
+type mcpOverlay struct {
+	active     bool
+	servers    []MCPManagedServer
+	level      int
+	srvCursor  int
+	toolCursor int
+	filter     string
+	filterMode bool
+	working    map[string]bool
+	workingSrv string
+	dirty      bool
+}
+
+func (o *mcpOverlay) ID() OverlayID             { return OverlayMCP }
+func (o *mcpOverlay) Priority() OverlayPriority { return PriorityModal }
+func (o *mcpOverlay) Active(_ *Model) bool      { return o.active }
+
+func (o *mcpOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+	_, cmd, handled := m.handleMCPOverlayKey(msg)
+	return cmd, handled
+}
+
+func (o *mcpOverlay) View(m *Model, width, height int) string {
+	if height < 10 {
+		height = 10
+	}
+	return renderMCPOverlay(m, width, height)
+}
+
+func (o *mcpOverlay) Close(m *Model) tea.Cmd {
+	return m.closeMCPOverlay()
+}
+
 // openMCPOverlay snapshots the catalog and enters the servers level. Returns
 // a status echo (not the overlay) when no manager is wired or no servers are
 // configured, so the user gets a concrete next step.
@@ -96,13 +130,14 @@ func (m *Model) openMCPOverlay() tea.Cmd {
 	if len(servers) == 0 {
 		return statusCmd("/mcp: no servers configured - add one with /mcp add", statusInfo)
 	}
-	m.mcpServers = servers
-	m.showMCP = true
-	m.mcpLevel = 0
-	m.mcpSrvCursor = 0
-	m.mcpToolCursor = 0
-	m.mcpFilter = ""
-	m.mcpFilterMode = false
+	m.mcpOv.servers = servers
+	m.mcpOv.active = true
+	m.mcpOv.level = 0
+	m.mcpOv.srvCursor = 0
+	m.mcpOv.toolCursor = 0
+	m.mcpOv.filter = ""
+	m.mcpOv.filterMode = false
+	m.overlays.Push(&m.mcpOv)
 	m.rerenderViewport()
 	return nil
 }
@@ -112,13 +147,14 @@ func (m *Model) openMCPOverlay() tea.Cmd {
 // save failure.
 func (m *Model) closeMCPOverlay() tea.Cmd {
 	cmd := m.flushMCPWorking()
-	m.showMCP = false
-	m.mcpServers = nil
-	m.mcpWorking = nil
-	m.mcpWorkingSrv = ""
-	m.mcpDirty = false
-	m.mcpFilter = ""
-	m.mcpFilterMode = false
+	m.mcpOv.active = false
+	m.mcpOv.servers = nil
+	m.mcpOv.working = nil
+	m.mcpOv.workingSrv = ""
+	m.mcpOv.dirty = false
+	m.mcpOv.filter = ""
+	m.mcpOv.filterMode = false
+	m.overlays.Remove(OverlayMCP)
 	m.rerenderViewport()
 	return cmd
 }
@@ -126,20 +162,20 @@ func (m *Model) closeMCPOverlay() tea.Cmd {
 // enterMCPTools loads the working enabled-set for the focused server and
 // switches to the tools level.
 func (m *Model) enterMCPTools() {
-	if m.mcpSrvCursor < 0 || m.mcpSrvCursor >= len(m.mcpServers) {
+	if m.mcpOv.srvCursor < 0 || m.mcpOv.srvCursor >= len(m.mcpOv.servers) {
 		return
 	}
-	srv := m.mcpServers[m.mcpSrvCursor]
-	m.mcpWorking = make(map[string]bool, len(srv.Tools))
+	srv := m.mcpOv.servers[m.mcpOv.srvCursor]
+	m.mcpOv.working = make(map[string]bool, len(srv.Tools))
 	for _, t := range srv.Tools {
-		m.mcpWorking[t.Raw] = t.Enabled
+		m.mcpOv.working[t.Raw] = t.Enabled
 	}
-	m.mcpWorkingSrv = srv.Name
-	m.mcpDirty = false
-	m.mcpLevel = 1
-	m.mcpToolCursor = 0
-	m.mcpFilter = ""
-	m.mcpFilterMode = false
+	m.mcpOv.workingSrv = srv.Name
+	m.mcpOv.dirty = false
+	m.mcpOv.level = 1
+	m.mcpOv.toolCursor = 0
+	m.mcpOv.filter = ""
+	m.mcpOv.filterMode = false
 }
 
 // flushMCPWorking persists the working enabled-set as an allowlist if it was
@@ -147,16 +183,16 @@ func (m *Model) enterMCPTools() {
 // that later adds tools still exposes them. Returns a status cmd describing a
 // save failure, or nil on success / no-op.
 func (m *Model) flushMCPWorking() tea.Cmd {
-	if !m.mcpDirty || m.mcpWorkingSrv == "" || m.mcpMgr == nil {
-		m.mcpDirty = false
+	if !m.mcpOv.dirty || m.mcpOv.workingSrv == "" || m.mcpMgr == nil {
+		m.mcpOv.dirty = false
 		return nil
 	}
-	srv := m.mcpServerByName(m.mcpWorkingSrv)
+	srv := m.mcpServerByName(m.mcpOv.workingSrv)
 	allEnabled := true
-	allow := make([]string, 0, len(m.mcpWorking))
+	allow := make([]string, 0, len(m.mcpOv.working))
 	if srv != nil {
 		for _, t := range srv.Tools {
-			if m.mcpWorking[t.Raw] {
+			if m.mcpOv.working[t.Raw] {
 				allow = append(allow, t.Raw)
 			} else {
 				allEnabled = false
@@ -175,19 +211,19 @@ func (m *Model) flushMCPWorking() tea.Cmd {
 		// would silently read back as exposing all of them.
 		allow = []string{hideAllToolsSentinel}
 	}
-	m.mcpDirty = false
-	if err := m.mcpMgr.SetAllow(m.mcpWorkingSrv, allow); err != nil {
+	m.mcpOv.dirty = false
+	if err := m.mcpMgr.SetAllow(m.mcpOv.workingSrv, allow); err != nil {
 		return statusCmd("/mcp: saving tool availability failed: "+err.Error(), statusError)
 	}
 	// Refresh the snapshot so the servers level shows the new counts.
-	m.mcpServers = m.mcpMgr.Servers()
+	m.mcpOv.servers = m.mcpMgr.Servers()
 	return nil
 }
 
 func (m *Model) mcpServerByName(name string) *MCPManagedServer {
-	for i := range m.mcpServers {
-		if m.mcpServers[i].Name == name {
-			return &m.mcpServers[i]
+	for i := range m.mcpOv.servers {
+		if m.mcpOv.servers[i].Name == name {
+			return &m.mcpOv.servers[i]
 		}
 	}
 	return nil
@@ -196,11 +232,11 @@ func (m *Model) mcpServerByName(name string) *MCPManagedServer {
 // filteredMCPTools returns the focused server's tools narrowed by the current
 // filter (case-insensitive substring over raw name + description).
 func (m *Model) filteredMCPTools() []MCPManagedTool {
-	srv := m.mcpServerByName(m.mcpWorkingSrv)
+	srv := m.mcpServerByName(m.mcpOv.workingSrv)
 	if srv == nil {
 		return nil
 	}
-	q := strings.TrimSpace(strings.ToLower(m.mcpFilter))
+	q := strings.TrimSpace(strings.ToLower(m.mcpOv.filter))
 	if q == "" {
 		return srv.Tools
 	}
@@ -220,7 +256,7 @@ func (m *Model) handleMCPOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	if msg.String() == "ctrl+c" {
 		return m, nil, false
 	}
-	if m.mcpLevel == 1 {
+	if m.mcpOv.level == 1 {
 		return m.handleMCPToolsKey(msg)
 	}
 	return m.handleMCPServersKey(msg)
@@ -232,10 +268,10 @@ func (m *Model) handleMCPServersKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 		cmd := m.closeMCPOverlay()
 		return m, cmd, true
 	case "up", "k":
-		m.mcpSrvCursor = wrapCursor(m.mcpSrvCursor-1, len(m.mcpServers))
+		m.mcpOv.srvCursor = wrapCursor(m.mcpOv.srvCursor-1, len(m.mcpOv.servers))
 		m.rerenderViewport()
 	case "down", "j":
-		m.mcpSrvCursor = wrapCursor(m.mcpSrvCursor+1, len(m.mcpServers))
+		m.mcpOv.srvCursor = wrapCursor(m.mcpOv.srvCursor+1, len(m.mcpOv.servers))
 		m.rerenderViewport()
 	case "enter", "right", "l":
 		m.enterMCPTools()
@@ -248,7 +284,7 @@ func (m *Model) handleMCPServersKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 				// the row showing the real (unsaved) state.
 				return m, statusCmd("/mcp: saving auto-approve failed: "+err.Error(), statusError), true
 			}
-			m.mcpServers = m.mcpMgr.Servers()
+			m.mcpOv.servers = m.mcpMgr.Servers()
 			m.rerenderViewport()
 		}
 	}
@@ -257,21 +293,21 @@ func (m *Model) handleMCPServersKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 
 func (m *Model) handleMCPToolsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	// Filter mode captures runes for the query.
-	if m.mcpFilterMode {
+	if m.mcpOv.filterMode {
 		switch msg.String() {
 		case "esc":
-			m.mcpFilterMode = false
+			m.mcpOv.filterMode = false
 		case "enter":
-			m.mcpFilterMode = false
+			m.mcpOv.filterMode = false
 		case "backspace":
-			if m.mcpFilter != "" {
-				m.mcpFilter = m.mcpFilter[:len(m.mcpFilter)-1]
-				m.mcpToolCursor = 0
+			if m.mcpOv.filter != "" {
+				m.mcpOv.filter = m.mcpOv.filter[:len(m.mcpOv.filter)-1]
+				m.mcpOv.toolCursor = 0
 			}
 		default:
 			if msg.Type == tea.KeyRunes {
-				m.mcpFilter += string(msg.Runes)
-				m.mcpToolCursor = 0
+				m.mcpOv.filter += string(msg.Runes)
+				m.mcpOv.toolCursor = 0
 			}
 		}
 		m.rerenderViewport()
@@ -281,20 +317,20 @@ func (m *Model) handleMCPToolsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	switch msg.String() {
 	case "esc", "left", "h", "backspace":
 		cmd := m.flushMCPWorking()
-		m.mcpLevel = 0
+		m.mcpOv.level = 0
 		m.rerenderViewport()
 		return m, cmd, true
 	case "up", "k":
-		m.mcpToolCursor = wrapCursor(m.mcpToolCursor-1, len(tools))
+		m.mcpOv.toolCursor = wrapCursor(m.mcpOv.toolCursor-1, len(tools))
 		m.rerenderViewport()
 	case "down", "j":
-		m.mcpToolCursor = wrapCursor(m.mcpToolCursor+1, len(tools))
+		m.mcpOv.toolCursor = wrapCursor(m.mcpOv.toolCursor+1, len(tools))
 		m.rerenderViewport()
 	case " ", "x", "enter":
-		if m.mcpToolCursor >= 0 && m.mcpToolCursor < len(tools) {
-			raw := tools[m.mcpToolCursor].Raw
-			m.mcpWorking[raw] = !m.mcpWorking[raw]
-			m.mcpDirty = true
+		if m.mcpOv.toolCursor >= 0 && m.mcpOv.toolCursor < len(tools) {
+			raw := tools[m.mcpOv.toolCursor].Raw
+			m.mcpOv.working[raw] = !m.mcpOv.working[raw]
+			m.mcpOv.dirty = true
 			m.rerenderViewport()
 		}
 	case "a": // enable all (the full set, not just the filtered view)
@@ -304,28 +340,28 @@ func (m *Model) handleMCPToolsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 		m.setAllMCPWorking(false)
 		m.rerenderViewport()
 	case "/":
-		m.mcpFilterMode = true
+		m.mcpOv.filterMode = true
 		m.rerenderViewport()
 	}
 	return m, nil, true
 }
 
 func (m *Model) setAllMCPWorking(on bool) {
-	srv := m.mcpServerByName(m.mcpWorkingSrv)
+	srv := m.mcpServerByName(m.mcpOv.workingSrv)
 	if srv == nil {
 		return
 	}
 	for _, t := range srv.Tools {
-		m.mcpWorking[t.Raw] = on
+		m.mcpOv.working[t.Raw] = on
 	}
-	m.mcpDirty = true
+	m.mcpOv.dirty = true
 }
 
 func (m *Model) focusedServer() *MCPManagedServer {
-	if m.mcpSrvCursor < 0 || m.mcpSrvCursor >= len(m.mcpServers) {
+	if m.mcpOv.srvCursor < 0 || m.mcpOv.srvCursor >= len(m.mcpOv.servers) {
 		return nil
 	}
-	return &m.mcpServers[m.mcpSrvCursor]
+	return &m.mcpOv.servers[m.mcpOv.srvCursor]
 }
 
 func wrapCursor(i, n int) int {

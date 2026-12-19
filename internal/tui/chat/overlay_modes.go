@@ -269,6 +269,34 @@ func renderModeSwitcherFooter(showHelp bool) string {
 	return subtleStyle.Render("  ") + strings.Join(parts, bodyStyle.Render("  ·  "))
 }
 
+// modeSwitcherOverlay implements Overlay for the Ctrl+O mode picker.
+type modeSwitcherOverlay struct {
+	active   bool
+	cursor   int
+	showHelp bool
+}
+
+func (o *modeSwitcherOverlay) ID() OverlayID             { return OverlayModeSwitcher }
+func (o *modeSwitcherOverlay) Priority() OverlayPriority { return PriorityModal }
+func (o *modeSwitcherOverlay) Active(_ *Model) bool      { return o.active }
+
+func (o *modeSwitcherOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+	_, cmd, handled := m.handleModeSwitcherKey(msg)
+	return cmd, handled
+}
+
+func (o *modeSwitcherOverlay) View(m *Model, width, height int) string {
+	if height < 10 {
+		height = 10
+	}
+	return renderModeSwitcher(m.frame, o.cursor, width, height, o.showHelp)
+}
+
+func (o *modeSwitcherOverlay) Close(m *Model) tea.Cmd {
+	m.closeModeSwitcher()
+	return nil
+}
+
 // handleModeSwitcherKey routes one key while the takeover is open.
 // Same shape as handleFrameSwitcherKey so the Update routing pattern
 // stays uniform across overlays.
@@ -288,13 +316,13 @@ func (m *Model) handleModeSwitcherKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool)
 		m.modeSwitcherMove(1)
 		return m, nil, true
 	case "?":
-		m.modeSwitcherHelp = !m.modeSwitcherHelp
+		m.modeSwitcherOv.showHelp = !m.modeSwitcherOv.showHelp
 		m.rerenderViewport()
 		return m, nil, true
 	case "1", "2", "3":
 		idx := int(msg.String()[0]-'0') - 1
 		if idx >= 0 && idx < len(modeOptions) {
-			m.modeSwitcherCursor = idx
+			m.modeSwitcherOv.cursor = idx
 			m.rerenderViewport()
 		}
 		return m, nil, true
@@ -306,16 +334,18 @@ func (m *Model) handleModeSwitcherKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool)
 // when Ctrl+O lands and frames are wired. Snaps the cursor to the
 // active mode so the user starts where they expect.
 func (m *Model) openModeSwitcher() {
-	m.showModeSwitcher = true
-	m.modeSwitcherHelp = false
-	m.modeSwitcherCursor = modeIndexFromName(m.frame.Mode)
+	m.modeSwitcherOv.active = true
+	m.modeSwitcherOv.showHelp = false
+	m.modeSwitcherOv.cursor = modeIndexFromName(m.frame.Mode)
+	m.overlays.Push(&m.modeSwitcherOv)
 	m.rerenderViewport()
 }
 
 // closeModeSwitcher resets the overlay state. Idempotent.
 func (m *Model) closeModeSwitcher() {
-	m.showModeSwitcher = false
-	m.modeSwitcherHelp = false
+	m.modeSwitcherOv.active = false
+	m.modeSwitcherOv.showHelp = false
+	m.overlays.Remove(OverlayModeSwitcher)
 	m.rerenderViewport()
 }
 
@@ -323,11 +353,11 @@ func (m *Model) closeModeSwitcher() {
 // boundaries (no wrap - the picker is 3 wide and wraparound would be
 // disorienting).
 func (m *Model) modeSwitcherMove(delta int) {
-	target := m.modeSwitcherCursor + delta
+	target := m.modeSwitcherOv.cursor + delta
 	if target < 0 || target >= len(modeOptions) {
 		return
 	}
-	m.modeSwitcherCursor = target
+	m.modeSwitcherOv.cursor = target
 	m.rerenderViewport()
 }
 
@@ -337,10 +367,10 @@ func (m *Model) modeSwitcherMove(delta int) {
 // Mirrors the modeSlash semantics so the surface stays uniform.
 func (m *Model) modeSwitcherCommit() tea.Cmd {
 	defer m.closeModeSwitcher()
-	if m.modeSwitcherCursor < 0 || m.modeSwitcherCursor >= len(modeOptions) {
+	if m.modeSwitcherOv.cursor < 0 || m.modeSwitcherOv.cursor >= len(modeOptions) {
 		return nil
 	}
-	target := modeOptions[m.modeSwitcherCursor].name
+	target := modeOptions[m.modeSwitcherOv.cursor].name
 	current := m.frame.Mode
 	if current == "" {
 		current = frame.ModeSolo

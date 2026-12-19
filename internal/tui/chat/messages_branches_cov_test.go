@@ -74,8 +74,8 @@ func TestUpdate_ApprovalRequestParksAndPumps(t *testing.T) {
 	req := &ApprovalRequest{Tool: "bash"}
 	updated, cmd := m.Update(approvalRequestMsg{req: req})
 	m = updated.(*Model)
-	if m.pendingApproval != req {
-		t.Error("approvalRequestMsg should park the request on pendingApproval")
+	if m.approvalOv.pending != req {
+		t.Error("approvalRequestMsg should park the request on approvalOv.pending")
 	}
 	if cmd == nil {
 		t.Error("approvalRequestMsg should re-arm the approval pump")

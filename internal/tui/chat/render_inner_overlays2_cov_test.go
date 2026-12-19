@@ -103,8 +103,8 @@ func TestRenderInner_ChildrenFallbackNarrowTerminal(t *testing.T) {
 // branch by stuffing the model with a session list and flipping the flag.
 func TestRenderInner_ResumeOverlayInView(t *testing.T) {
 	m := innerModel(t)
-	m.showResume = true
-	m.resumeSessions = []resumeSession{
+	m.resumeOv.active = true
+	m.resumeOv.sessions = []resumeSession{
 		{
 			ID:        "01HV0000000000000000RES001",
 			Model:     "claude-4.7-sonnet",
@@ -113,6 +113,7 @@ func TestRenderInner_ResumeOverlayInView(t *testing.T) {
 			UserMsgs:  3,
 		},
 	}
+	m.overlays.Push(&m.resumeOv)
 	out := m.View()
 	if !strings.Contains(out, "earlier conversation about frames") {
 		t.Errorf("View with /resume open should render the session preview; got:\n%s", out)
