@@ -47,6 +47,18 @@ After onboarding you're in the chat TUI. Type a question. carlos answers, calls 
   <img src="docs/branding/screenshots/chat-greeting.png" alt="carlos chat TUI on first open, greeting 'Hey Boss - what are we working on?'" width="640">
 </p>
 
+### What are you building with carlos?
+
+I'd love to see what you've made with carlos, from a one-off research project to a recurring terminal workflow. [Email me](mailto:george@georgebuilds.com) a link, or tell me in a sentence what it helped you do. If I'd like to feature your story, I'll check the wording and credit with you first.
+
+George Fernandez, George Builds
+
+If you'd like to credit carlos in your README, copy this line and fill in the task you used it for.
+
+```markdown
+I used [carlos](https://github.com/georgebuilds/carlos) to <describe the specific task you used carlos for>.
+```
+
 ### Keys worth knowing
 
 | Key | What |
