@@ -539,6 +539,7 @@ type Model struct {
 	// showing. configEditing + configEditBuf drive hand-rolled inline
 	// text editing (matching the new-frame wizard). See overlay_config.go.
 	showConfig           bool
+	configStore          *config.Store
 	configCfg            *config.Config
 	configCursor         int
 	configScroll         int
@@ -899,6 +900,14 @@ func WithVisionProbe(probe func() bool) Option {
 // other text.
 func WithVaultPath(path string) Option {
 	return func(m *Model) { m.vaultPath = path }
+}
+
+// WithConfigStore wires the runtime-owned serialized config.Store so
+// /config, /schedule, /mcp, and /model read and mutate ~/.carlos/config.yaml
+// through a single lock-guarded owner. Nil falls back to direct
+// config.Load/Save for unit tests.
+func WithConfigStore(store *config.Store) Option {
+	return func(m *Model) { m.configStore = store }
 }
 
 // WithMCPStatus wires a read-only snapshot of the MCP sessions that
@@ -2383,10 +2392,10 @@ func (m *Model) dispatchSlash(c slash.Command) tea.Cmd {
 		return tea.Quit
 	case "schedule":
 		// Phase 8b: /schedule list|add|rm edits ~/.carlos/config.yaml
-		// directly. The daemon picks up the change on its next
-		// SIGHUP / reload (no need to be running for the slash
-		// commands themselves to work).
-		return func() tea.Msg { return statusMsg{text: handleScheduleSlash(c.Args), kind: statusInfo} }
+		// through the shared ConfigStore when wired. The daemon picks up
+		// the change on its next SIGHUP / reload (no need to be running
+		// for the slash commands themselves to work).
+		return func() tea.Msg { return statusMsg{text: m.handleScheduleSlash(c.Args), kind: statusInfo} }
 	case "research":
 		// Phase 11 slice 11f: synchronous-for-v0 entry point into the
 		// research orchestrator engine. The handler returns a status
@@ -2519,6 +2528,37 @@ func (m *Model) dispatchSlash(c slash.Command) tea.Cmd {
 	}
 }
 
+var errScheduleNotFound = errors.New("schedule not found")
+
+func (m *Model) loadConfig() (*config.Config, error) {
+	return loadConfigWithStore(m.configStore)
+}
+
+func loadConfigWithStore(store *config.Store) (*config.Config, error) {
+	if store != nil {
+		return store.Reload()
+	}
+	return config.Load(config.DefaultPath())
+}
+
+func updateConfigWithStore(store *config.Store, fn func(*config.Config) error) (*config.Config, error) {
+	if store != nil {
+		return store.Update(fn)
+	}
+	cfgPath := config.DefaultPath()
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return nil, err
+	}
+	if err := fn(cfg); err != nil {
+		return nil, err
+	}
+	if err := config.Save(cfgPath, cfg); err != nil {
+		return nil, err
+	}
+	return cfg, nil
+}
+
 // handleScheduleSlash is the chat-side handler for the /schedule slash
 // verb (Phase 8b). It returns a one-line status string suitable for
 // the status bar. Three forms:
@@ -2527,23 +2567,30 @@ func (m *Model) dispatchSlash(c slash.Command) tea.Cmd {
 //	/schedule add "<when>" <prompt words...>    → append a new schedule
 //	/schedule rm <name>                         → remove by name
 //
-// Edits happen against ~/.carlos/config.yaml via the existing atomic
-// writer (config.Save). The daemon picks up the change on its next
-// SIGHUP / IPC reload - neither is needed for /schedule itself to work,
-// since the slash command only edits config.
+// Edits happen against ~/.carlos/config.yaml via ConfigStore when wired
+// (falling back to config.Load/Save in unit tests). The daemon picks up
+// the change on its next SIGHUP / IPC reload - neither is needed for
+// /schedule itself to work, since the slash command only edits config.
+func (m *Model) handleScheduleSlash(args string) string {
+	return handleScheduleSlashWithStore(m.configStore, args)
+}
+
 func handleScheduleSlash(args string) string {
+	return handleScheduleSlashWithStore(nil, args)
+}
+
+func handleScheduleSlashWithStore(store *config.Store, args string) string {
 	args = strings.TrimSpace(args)
 	if args == "" {
 		return "usage: /schedule list | add \"<when>\" <prompt...> | rm <name>"
 	}
 	verb, rest, _ := strings.Cut(args, " ")
-	cfgPath := config.DefaultPath()
-	cfg, err := config.Load(cfgPath)
-	if err != nil {
-		return "schedule: load config: " + err.Error()
-	}
 	switch verb {
 	case "list":
+		cfg, err := loadConfigWithStore(store)
+		if err != nil {
+			return "schedule: load config: " + err.Error()
+		}
 		if len(cfg.Schedules) == 0 {
 			return "no schedules configured"
 		}
@@ -2563,16 +2610,18 @@ func handleScheduleSlash(args string) string {
 		}
 		sch.Prompt = prompt
 		sch.Name = autoSlugName(prompt)
-		known := make(map[string]bool, len(cfg.Frames.List))
-		for _, f := range cfg.Frames.List {
-			known[f.Name] = true
-		}
-		if err := sch.Validate(known); err != nil {
+		if _, err := updateConfigWithStore(store, func(cfg *config.Config) error {
+			known := make(map[string]bool, len(cfg.Frames.List))
+			for _, f := range cfg.Frames.List {
+				known[f.Name] = true
+			}
+			if err := sch.Validate(known); err != nil {
+				return err
+			}
+			cfg.Schedules = append(cfg.Schedules, sch)
+			return nil
+		}); err != nil {
 			return "schedule add: " + err.Error()
-		}
-		cfg.Schedules = append(cfg.Schedules, sch)
-		if err := config.Save(cfgPath, cfg); err != nil {
-			return "schedule add: save config: " + err.Error()
 		}
 		return fmt.Sprintf("added %q → %s", sch.Name, sch.Spec)
 	case "rm":
@@ -2580,21 +2629,26 @@ func handleScheduleSlash(args string) string {
 		if name == "" {
 			return "schedule rm: name required"
 		}
-		out := cfg.Schedules[:0]
-		removed := false
-		for _, s := range cfg.Schedules {
-			if s.Name == name {
-				removed = true
-				continue
+		if _, err := updateConfigWithStore(store, func(cfg *config.Config) error {
+			out := make([]schedule.Schedule, 0, len(cfg.Schedules))
+			removed := false
+			for _, s := range cfg.Schedules {
+				if s.Name == name {
+					removed = true
+					continue
+				}
+				out = append(out, s)
 			}
-			out = append(out, s)
-		}
-		if !removed {
-			return "schedule rm: no schedule named " + name
-		}
-		cfg.Schedules = out
-		if err := config.Save(cfgPath, cfg); err != nil {
-			return "schedule rm: save config: " + err.Error()
+			if !removed {
+				return errScheduleNotFound
+			}
+			cfg.Schedules = out
+			return nil
+		}); err != nil {
+			if errors.Is(err, errScheduleNotFound) {
+				return "schedule rm: no schedule named " + name
+			}
+			return "schedule rm: " + err.Error()
 		}
 		return "removed " + name
 	default:
@@ -2781,7 +2835,7 @@ func parseModelArg(arg string) (provider, model string) {
 // session's currently-active provider. The line is intentionally one
 // row so it fits in the status echo band.
 func (m *Model) modelStatusLine() string {
-	cfg, err := config.Load(config.DefaultPath())
+	cfg, err := m.loadConfig()
 	if err != nil {
 		return "/model: no config loaded (" + err.Error() + ")"
 	}
