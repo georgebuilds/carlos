@@ -209,12 +209,7 @@ func (o *approvalOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
 		// chatglue's loop unblocks cleanly via the Deny.
 		_ = m.resolveApproval(ApprovalDeny)
 		m.quitting = true
-		if m.subCancel != nil {
-			m.subCancel()
-		}
-		if m.userShellUnsub != nil {
-			m.userShellUnsub()
-		}
+		m.Close()
 		return tea.Quit, true
 	default:
 		// Swallow other keys while overlay is active so the
@@ -238,4 +233,3 @@ func (m *Model) openApproval(req *ApprovalRequest) {
 	m.approvalOv.pending = req
 	m.overlays.Push(&m.approvalOv)
 }
-

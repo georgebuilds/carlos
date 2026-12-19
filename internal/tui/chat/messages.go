@@ -9,11 +9,24 @@ import (
 	"github.com/georgebuilds/carlos/internal/agent"
 )
 
+// OpenManageMsg requests the host root model (tui.App) to switch to the
+// manage surface without exiting the running tea.Program. Emitted by /agents
+// when the chat Model runs in hosted mode.
+type OpenManageMsg struct{}
+
+// ResumeSessionMsg requests the host root model (tui.App) to switch in place
+// to the chosen session ID without exiting the running tea.Program. Emitted
+// by /resume when the chat Model runs in hosted mode.
+type ResumeSessionMsg struct {
+	SessionID string
+}
+
 // eventMsg wraps a single agent.Event arriving from the EventLog
 // Subscribe channel. Each one passes through Update and is folded into
 // the transcript + projection.
 type eventMsg struct {
-	ev agent.Event
+	ev    agent.Event
+	token uint64
 }
 
 // backfillMsg carries the initial replay batch - the events present in
@@ -21,6 +34,7 @@ type eventMsg struct {
 // so the transcript is populated in a single render cycle on first paint.
 type backfillMsg struct {
 	events []agent.Event
+	token  uint64
 }
 
 // errMsg is non-fatal: we surface it inline as a system-note transcript
@@ -45,12 +59,18 @@ type statusMsg struct {
 // notes file's reader doesn't blink. Slice 1f can dial this in.
 //
 // The ticker is started in Init and self-rescheduled by the handler.
-type textTickMsg struct{}
+type textTickMsg struct {
+	token uint64
+}
 
 const textTickInterval = 33 * time.Millisecond
 
 func scheduleTextTick() tea.Cmd {
-	return tea.Tick(textTickInterval, func(time.Time) tea.Msg { return textTickMsg{} })
+	return scheduleTextTickToken(0)
+}
+
+func scheduleTextTickToken(token uint64) tea.Cmd {
+	return tea.Tick(textTickInterval, func(time.Time) tea.Msg { return textTickMsg{token: token} })
 }
 
 // subscriptionReady carries the live event channel produced by
@@ -60,18 +80,23 @@ func scheduleTextTick() tea.Cmd {
 type subscriptionReady struct {
 	ch     <-chan agent.Event
 	cancel func()
+	token  uint64
 }
 
 // pumpEventCmd reads one event from the channel and returns it as an
 // eventMsg. Re-scheduled by Update after each event so we keep pumping.
 // If the channel closes (unsub or log close), we emit nil and stop.
 func pumpEventCmd(ch <-chan agent.Event) tea.Cmd {
+	return pumpEventCmdToken(ch, 0)
+}
+
+func pumpEventCmdToken(ch <-chan agent.Event, token uint64) tea.Cmd {
 	return func() tea.Msg {
 		ev, ok := <-ch
 		if !ok {
 			return nil
 		}
-		return eventMsg{ev: ev}
+		return eventMsg{ev: ev, token: token}
 	}
 }
 
@@ -80,12 +105,16 @@ func pumpEventCmd(ch <-chan agent.Event) tea.Cmd {
 // failure surfaces as a tea.Msg rather than a constructor error - the
 // chat view should boot even if the log is briefly unreachable.
 func subscribeCmd(log agent.EventLog, agentID string) tea.Cmd {
+	return subscribeCmdToken(log, agentID, 0)
+}
+
+func subscribeCmdToken(log agent.EventLog, agentID string, token uint64) tea.Cmd {
 	return func() tea.Msg {
 		ch, cancel, err := log.Subscribe(agentID)
 		if err != nil {
 			return errMsg{err: err}
 		}
-		return subscriptionReady{ch: ch, cancel: cancel}
+		return subscriptionReady{ch: ch, cancel: cancel, token: token}
 	}
 }
 
@@ -93,10 +122,16 @@ func subscribeCmd(log agent.EventLog, agentID string) tea.Cmd {
 // live sub-agent state. The handler refreshes m.childrenSnap and re-
 // arms the tick when the snapshot is non-empty; an empty snapshot
 // stops the loop so a long idle chat doesn't keep ticking.
-type childrenTickMsg struct{}
+type childrenTickMsg struct {
+	token uint64
+}
 
 func scheduleChildrenTick() tea.Cmd {
-	return tea.Tick(panelTickInterval, func(time.Time) tea.Msg { return childrenTickMsg{} })
+	return scheduleChildrenTickToken(0)
+}
+
+func scheduleChildrenTickToken(token uint64) tea.Cmd {
+	return tea.Tick(panelTickInterval, func(time.Time) tea.Msg { return childrenTickMsg{token: token} })
 }
 
 // approvalRequestMsg carries one in-flight tool-call approval request
@@ -111,12 +146,20 @@ type approvalRequestMsg struct {
 // returns it as an approvalRequestMsg. Re-scheduled by Update after
 // each request lands, so the pump keeps draining.
 func approvalPumpCmd(reqCh <-chan *ApprovalRequest) tea.Cmd {
+	return approvalPumpCmdStop(reqCh, nil)
+}
+
+func approvalPumpCmdStop(reqCh <-chan *ApprovalRequest, stop <-chan struct{}) tea.Cmd {
 	return func() tea.Msg {
-		req, ok := <-reqCh
-		if !ok {
+		select {
+		case req, ok := <-reqCh:
+			if !ok {
+				return nil
+			}
+			return approvalRequestMsg{req: req}
+		case <-stop:
 			return nil
 		}
-		return approvalRequestMsg{req: req}
 	}
 }
 
@@ -124,6 +167,10 @@ func approvalPumpCmd(reqCh <-chan *ApprovalRequest) tea.Cmd {
 // backfillMsg. We do this on Init so the transcript renders in one shot
 // rather than scrolling-in event by event.
 func backfillCmd(log agent.EventLog, agentID string) tea.Cmd {
+	return backfillCmdToken(log, agentID, 0)
+}
+
+func backfillCmdToken(log agent.EventLog, agentID string, token uint64) tea.Cmd {
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
@@ -131,6 +178,6 @@ func backfillCmd(log agent.EventLog, agentID string) tea.Cmd {
 		if err != nil {
 			return errMsg{err: err}
 		}
-		return backfillMsg{events: evs}
+		return backfillMsg{events: evs, token: token}
 	}
 }

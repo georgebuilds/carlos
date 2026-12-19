@@ -8,6 +8,8 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/charmbracelet/bubbles/textarea"
@@ -556,7 +558,19 @@ type Model struct {
 	// (not per-strip) so the toggle stays a single keypress with no
 	// cursor/focus model in the transcript.
 	expandTools bool
+
+	// Hosted-mode lifecycle (Debt 2b): when hosted inside tui.App, /agents
+	// and /resume emit OpenManageMsg and ResumeSessionMsg instead of quitting
+	// tea.Program. token fences stale ticks/pumps after an in-place /resume
+	// swap; pumpStopCh unblocks long-lived channel pumps on Close().
+	hosted     bool
+	closed     bool
+	token      uint64
+	pumpStopCh chan struct{}
+	closeOnce  sync.Once
 }
+
+var nextModelToken atomic.Uint64
 
 // FrameUI is the Phase F display + switch contract the chat Model
 // consumes. Pulled out of internal/frame so chat doesn't have to know
@@ -836,6 +850,47 @@ func WithFirstRenderHook(fn func()) Option {
 	return func(m *Model) { m.firstRenderHook = fn }
 }
 
+// WithHosted configures the chat Model for hosting inside tui.App. In hosted
+// mode, /agents and /resume emit OpenManageMsg and ResumeSessionMsg instead
+// of returning tea.Quit.
+func WithHosted() Option {
+	return func(m *Model) { m.hosted = true }
+}
+
+// SetHosted sets whether the Model is hosted inside a parent root model.
+func (m *Model) SetHosted(hosted bool) { m.hosted = hosted }
+
+// AgentID returns the session's agent ID.
+func (m *Model) AgentID() string { return m.agentID }
+
+// Quitting reports whether the model has begun application shutdown.
+func (m *Model) Quitting() bool { return m.quitting }
+
+// SetWarnStatus sets a warning status line in the footer and clears any
+// transient resume selection state.
+func (m *Model) SetWarnStatus(text string) {
+	m.resumeOv.selected = ""
+	m.status = text
+	m.statusKind = statusWarn
+}
+
+// Close tears down live subscriptions and stops background pumps owned by
+// this Model without altering m.quitting. Safe to call multiple times.
+func (m *Model) Close() {
+	m.closed = true
+	m.closeOnce.Do(func() {
+		if m.pumpStopCh != nil {
+			close(m.pumpStopCh)
+		}
+		if m.subCancel != nil {
+			m.subCancel()
+		}
+		if m.userShellUnsub != nil {
+			m.userShellUnsub()
+		}
+	})
+}
+
 // New constructs a chat Model bound to the given event log + agent. The
 // TextSource is required (pass NewMemTextSource() if you have nothing
 // else); Slice 1f will plug a real streaming source in.
@@ -868,6 +923,8 @@ func New(log agent.EventLog, agentID string, source TextSource, opts ...Option) 
 		userName:          "Boss",
 		chatHistoryCursor: -1,
 		diag:              io.Discard,
+		token:             nextModelToken.Add(1),
+		pumpStopCh:        make(chan struct{}),
 	}
 	// Wire AFTER the literal so the pointer targets the heap field
 	// (the Model lives behind a *Model everywhere downstream).
@@ -920,26 +977,29 @@ func (m *Model) OpenManageRequested() bool { return m.openManage }
 // textarea cursor blink if we're accepting input.
 func (m *Model) Init() tea.Cmd {
 	m.initFirstTrustPrompt()
+	if m.pumpStopCh == nil {
+		m.pumpStopCh = make(chan struct{})
+	}
 	cmds := []tea.Cmd{
-		backfillCmd(m.log, m.agentID),
-		subscribeCmd(m.log, m.agentID),
-		scheduleTextTick(),
+		backfillCmdToken(m.log, m.agentID, m.token),
+		subscribeCmdToken(m.log, m.agentID, m.token),
+		scheduleTextTickToken(m.token),
 	}
 	if !m.readOnly {
 		cmds = append(cmds, textarea.Blink)
 	}
 	if m.approver != nil {
-		cmds = append(cmds, approvalPumpCmd(m.approver.Requests()))
+		cmds = append(cmds, approvalPumpCmdStop(m.approver.Requests(), m.pumpStopCh))
 	}
 	if m.usershell != nil {
 		ch, unsub := m.usershell.Subscribe()
 		m.userShellSubCh = ch
 		m.userShellUnsub = unsub
-		cmds = append(cmds, pumpUserShellCmd(ch))
+		cmds = append(cmds, pumpUserShellCmdStop(ch, m.pumpStopCh, m.token))
 	}
 	if m.childrenView != nil {
 		m.childrenSnap = m.childrenView.Snapshot()
-		cmds = append(cmds, scheduleChildrenTick())
+		cmds = append(cmds, scheduleChildrenTickToken(m.token))
 	}
 	return tea.Batch(cmds...)
 }
@@ -1008,12 +1068,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, cmd
 			}
 			m.quitting = true
-			if m.subCancel != nil {
-				m.subCancel()
-			}
-			if m.userShellUnsub != nil {
-				m.userShellUnsub()
-			}
+			m.Close()
 			return m, tea.Quit
 		case "ctrl+z":
 			// Mirror shell ^Z: background the running fg job. No-op
@@ -1280,6 +1335,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 
 	case backfillMsg:
+		if m.closed || (msg.token != 0 && msg.token != m.token) {
+			return m, nil
+		}
 		for _, ev := range msg.events {
 			m.applyEvent(ev)
 		}
@@ -1287,11 +1345,20 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case subscriptionReady:
+		if m.closed || m.quitting || (msg.token != 0 && msg.token != m.token) {
+			if msg.cancel != nil {
+				msg.cancel()
+			}
+			return m, nil
+		}
 		m.subCh = msg.ch
 		m.subCancel = msg.cancel
-		return m, pumpEventCmd(msg.ch)
+		return m, pumpEventCmdToken(msg.ch, m.token)
 
 	case eventMsg:
+		if m.closed || (msg.token != 0 && msg.token != m.token) {
+			return m, nil
+		}
 		m.applyEvent(msg.ev)
 		m.rerenderViewport()
 		m.clearInterruptStatusIfDone()
@@ -1307,6 +1374,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(flush, m.repumpCmd())
 
 	case approvalRequestMsg:
+		if m.closed {
+			return m, nil
+		}
 		// Stash the request; overlay renders on next View. Force
 		// scroll-to-bottom regardless of prior YOffset - the user
 		// definitely wants to see the conversation that just led the
@@ -1317,11 +1387,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.rerenderViewport()
 		m.vp.GotoBottom()
 		if m.approver != nil {
-			return m, approvalPumpCmd(m.approver.Requests())
+			return m, approvalPumpCmdStop(m.approver.Requests(), m.pumpStopCh)
 		}
 		return m, nil
 
 	case textTickMsg:
+		if m.closed || m.quitting || (msg.token != 0 && msg.token != m.token) {
+			return m, nil
+		}
 		// Re-poll the children view at this low cadence so a fresh spawn
 		// surfaces the inline panel without a dedicated supervisor event.
 		// The faster 250ms tick takes over once at least one child is
@@ -1331,7 +1404,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if len(snap) > 0 {
 				m.childrenSnap = snap
 				m.rerenderViewport()
-				return m, tea.Batch(scheduleTextTick(), scheduleChildrenTick())
+				return m, tea.Batch(scheduleTextTickToken(m.token), scheduleChildrenTickToken(m.token))
 			}
 		}
 		// Advance the typewriter reveal cursor every tick. It's cheap (a
@@ -1354,7 +1427,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.thinkingTick++
 			m.rerenderViewport()
 		}
-		return m, scheduleTextTick()
+		return m, scheduleTextTickToken(m.token)
 
 	case errMsg:
 		m.transcript = append(m.transcript, transcriptEntry{
@@ -1371,6 +1444,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case userShellUpdateMsg:
+		if m.closed || (msg.token != 0 && msg.token != m.token) {
+			return m, nil
+		}
 		// S5: stream live output chunks into the matching transcript
 		// entry. State-only updates (no Output bytes) just re-arm the
 		// pump - the transcript row was created by EvtUserShellStart
@@ -1382,15 +1458,21 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		if m.userShellSubCh != nil {
-			return m, pumpUserShellCmd(m.userShellSubCh)
+			return m, pumpUserShellCmdStop(m.userShellSubCh, m.pumpStopCh, m.token)
 		}
 		return m, nil
 
 	case userShellSubscriptionClosedMsg:
+		if m.closed || (msg.token != 0 && msg.token != m.token) {
+			return m, nil
+		}
 		m.userShellSubCh = nil
 		return m, nil
 
 	case childrenTickMsg:
+		if m.closed || m.quitting || (msg.token != 0 && msg.token != m.token) {
+			return m, nil
+		}
 		if m.childrenView == nil {
 			return m, nil
 		}
@@ -1406,7 +1488,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// snapshot poll on the next user-message render frame).
 			return m, nil
 		}
-		return m, scheduleChildrenTick()
+		return m, scheduleChildrenTickToken(m.token)
 	}
 	if cmd, handled := m.overlays.HandleMsg(m, msg); handled {
 		return m, cmd
@@ -1459,7 +1541,7 @@ func (m *Model) repumpCmd() tea.Cmd {
 	if m.subCh == nil {
 		return nil
 	}
-	return pumpEventCmd(m.subCh)
+	return pumpEventCmdToken(m.subCh, m.token)
 }
 
 // resolveApproval pushes the user's decision back to the TUIApprover (when
@@ -2053,9 +2135,7 @@ func (m *Model) dispatchSlash(c slash.Command) tea.Cmd {
 	switch c.Name {
 	case "exit", "quit", "q":
 		m.quitting = true
-		if m.subCancel != nil {
-			m.subCancel()
-		}
+		m.Close()
 		return tea.Quit
 	case "clear":
 		// Drop the visual transcript immediately so the user sees
@@ -2105,16 +2185,13 @@ func (m *Model) dispatchSlash(c slash.Command) tea.Cmd {
 	case "skills":
 		return m.skillsSlash(c.Args)
 	case "agents":
-		// Slice 7g: hand off to the manage TUI. We can't run two
-		// bubbletea Programs simultaneously, so chat quits + the
-		// caller (cmd/carlos) reads OpenManageRequested() and
-		// relaunches into manage.Model. The unified single-program
-		// TUI that hosts both is a future slice.
+		if m.hosted {
+			return func() tea.Msg { return OpenManageMsg{} }
+		}
+		// Slice 7g: hand off to the manage TUI in standalone mode.
 		m.openManage = true
 		m.quitting = true
-		if m.subCancel != nil {
-			m.subCancel()
-		}
+		m.Close()
 		return tea.Quit
 	case "schedule":
 		// Phase 8b: /schedule list|add|rm edits ~/.carlos/config.yaml

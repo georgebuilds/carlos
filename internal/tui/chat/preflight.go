@@ -194,7 +194,7 @@ func (m *Model) startPreflight(question string) tea.Cmd {
 	m.status = ""
 	m.overlays.Push(&m.preflightOv)
 	m.rerenderViewport()
-	return tea.Batch(m.clarifyCmd(question), scheduleTextTick())
+	return tea.Batch(m.clarifyCmd(question), scheduleTextTickToken(m.token))
 }
 
 // clarifyCmd runs ClarifyQuestions off the Update goroutine and returns
@@ -250,7 +250,7 @@ func (m *Model) requestBrief() tea.Cmd {
 	m.preflightOv.awaiting = true
 	m.resetComposer()
 	m.rerenderViewport()
-	return tea.Batch(m.briefCmd(m.preflightOv.question, m.preflightOv.answers), scheduleTextTick())
+	return tea.Batch(m.briefCmd(m.preflightOv.question, m.preflightOv.answers), scheduleTextTickToken(m.token))
 }
 
 // handleBriefResult enters brief-edit mode with the draft preloaded
