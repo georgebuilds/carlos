@@ -122,6 +122,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 	// main() has parsed flags + loaded config, hence the mark's name.
 	trace := bootTraceFromEnv()
 	trace.Mark("config_loaded")
+	cfgStore := config.NewStore(config.DefaultPath(), cfg)
 	// Phase 9 slice 9a: load the user's theme before anything renders.
 	applyTheme(cfg)
 	// Farewell panel collects end-of-session notes (daemon-orphan,
@@ -393,11 +394,12 @@ func runDefault(cfg *config.Config, sessionID string) error {
 	// closure even though the Loop needs the systemPrompt which needs
 	// frameInfo which needs frameOK to be resolved first.
 	var (
-		loopMu       sync.Mutex
-		liveLoop     *chatglue.Loop
-		liveDispatch = d
-		swapLoop     func(name string) error
-		swapModel    func(provider, model string) (string, string, error)
+		loopMu          sync.Mutex
+		liveLoop        *chatglue.Loop
+		liveDispatch    = d
+		activeFrameName string
+		swapLoop        func(name string) error
+		swapModel       func(provider, model string) (string, string, error)
 	)
 	// Point carlos_about at the live dispatch so the introspection
 	// tool's "active" section reports the currently-running provider +
@@ -426,6 +428,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 	if frameOK {
 		if f := cfg.Frames.Find(resolution.Frame); f != nil {
 			activeFrame = *f
+			activeFrameName = activeFrame.Name
 			frameInfo = agent.FrameInfo{
 				Name:         activeFrame.Name,
 				Append:       activeFrame.SystemPromptAppend,
@@ -457,18 +460,18 @@ func runDefault(cfg *config.Config, sessionID string) error {
 				Mode:      frame.EffectiveMode(activeFrame),
 				Available: cfg.Frames.Names(),
 				SwitchActive: func(name string) error {
-					if cfg.Frames.Find(name) == nil {
-						return fmt.Errorf("unknown frame: %s", name)
-					}
-					cfg.Frames.Active = name
-					if err := config.Save(config.DefaultPath(), cfg); err != nil {
+					updated, err := switchActiveFrameInStore(cfgStore, name)
+					if err != nil {
 						return err
 					}
+					loopMu.Lock()
+					activeFrameName = name
+					loopMu.Unlock()
 					// Keep the supervisor's spawn cap aligned with the
 					// new frame's mode. Without this update the cap
 					// would still reflect the previous frame until the
 					// next session restart.
-					if nf := cfg.Frames.Find(name); nf != nil {
+					if nf := updated.Frames.Find(name); nf != nil {
 						sup.SetMode(frame.EffectiveMode(*nf))
 					}
 					if swapLoop != nil {
@@ -477,47 +480,58 @@ func runDefault(cfg *config.Config, sessionID string) error {
 					return nil
 				},
 				SwitchMode: func(mode string) error {
-					f := cfg.Frames.Find(activeFrame.Name)
-					if f == nil {
-						return fmt.Errorf("active frame %q vanished", activeFrame.Name)
+					loopMu.Lock()
+					targetFrame := activeFrameName
+					loopMu.Unlock()
+					if targetFrame == "" {
+						targetFrame = activeFrame.Name
 					}
-					f.Mode = mode
+					if _, err := switchFrameModeInStore(cfgStore, targetFrame, mode); err != nil {
+						return err
+					}
 					sup.SetMode(mode)
-					return config.Save(config.DefaultPath(), cfg)
+					return nil
 				},
 				Capabilities: extractCapabilityBackends(activeFrame),
 				MatchCwd: func(cwd string) string {
-					res, ok := frame.ResolveActive(&cfg.Frames, frame.Input{Cwd: cwd})
+					snap := cfgStore.Snapshot()
+					res, ok := frame.ResolveActive(&snap.Frames, frame.Input{Cwd: cwd})
 					if !ok {
 						return ""
 					}
 					if res.Reason != frame.ReasonCwdHintExact && res.Reason != frame.ReasonCwdHintMultiple {
 						return ""
 					}
-					if res.Frame == activeFrame.Name {
+					loopMu.Lock()
+					curFrame := activeFrameName
+					loopMu.Unlock()
+					if curFrame == "" {
+						curFrame = activeFrame.Name
+					}
+					if res.Frame == curFrame {
 						return ""
 					}
 					return res.Frame
 				},
 				AddFrame: func(f frame.Frame) error {
-					if cfg.Frames.Find(f.Name) != nil {
-						return fmt.Errorf("frame %q already exists", f.Name)
-					}
-					cfg.Frames.List = append(cfg.Frames.List, f)
-					return config.Save(config.DefaultPath(), cfg)
+					_, err := addFrameInStore(cfgStore, f)
+					return err
 				},
 				RefreshAvailable: func() []string {
 					// Source-of-truth refresh: every Ctrl+F open re-
-					// reads cfg.Frames.Names() so a frame added via the
-					// wizard, /frame new <name>, OR an out-of-band edit
-					// of ~/.carlos/config.yaml shows up in the switcher
-					// without an app restart. cfg is the same struct the
-					// AddFrame closure above mutates, so the two stay
-					// trivially in sync.
-					return cfg.Frames.Names()
+					// reads cfgStore so a frame added via the wizard,
+					// /frame new <name>, OR an out-of-band edit of
+					// ~/.carlos/config.yaml shows up in the switcher
+					// without an app restart.
+					snap, err := cfgStore.Reload()
+					if err != nil {
+						snap = cfgStore.Snapshot()
+					}
+					return snap.Frames.Names()
 				},
 				PersonalTemplate: func() frame.Frame {
-					if p := cfg.Frames.Find(frame.DefaultPersonalName); p != nil {
+					snap := cfgStore.Snapshot()
+					if p := snap.Frames.Find(frame.DefaultPersonalName); p != nil {
 						return *p
 					}
 					return frame.Frame{}
@@ -528,7 +542,8 @@ func runDefault(cfg *config.Config, sessionID string) error {
 					return liveDispatch.name, liveDispatch.model
 				},
 				LookupFrame: func(name string) (chat.FrameUIUpdate, bool) {
-					f := cfg.Frames.Find(name)
+					snap := cfgStore.Snapshot()
+					f := snap.Frames.Find(name)
 					if f == nil {
 						return chat.FrameUIUpdate{}, false
 					}
@@ -546,14 +561,20 @@ func runDefault(cfg *config.Config, sessionID string) error {
 					return swapModel(provider, model)
 				},
 				ModelCompletions: func(partial string) []string {
-					return modelCompletionsFor(cfg, partial)
+					return modelCompletionsFor(cfgStore.Snapshot(), partial)
 				},
 				SkillsCatalog: func() []chat.SkillCatalogEntry {
 					if skillsLib == nil {
 						return nil
 					}
+					loopMu.Lock()
+					curFrame := activeFrameName
+					loopMu.Unlock()
+					if curFrame == "" {
+						curFrame = activeFrame.Name
+					}
 					out := make([]chat.SkillCatalogEntry, 0)
-					for _, s := range skillsLib.ForFrame(activeFrame.Name) {
+					for _, s := range skillsLib.ForFrame(curFrame) {
 						if s == nil {
 							continue
 						}
@@ -592,11 +613,12 @@ func runDefault(cfg *config.Config, sessionID string) error {
 		l.Stop()
 	}()
 	swapLoop = func(newFrameName string) error {
-		f := cfg.Frames.Find(newFrameName)
+		curCfg := cfgStore.Snapshot()
+		f := curCfg.Frames.Find(newFrameName)
 		if f == nil {
 			return fmt.Errorf("unknown frame: %s", newFrameName)
 		}
-		newDispatch, err := buildDispatchForFrame(cfg, pleaseOptions{provider: f.Provider, model: f.Model}, f)
+		newDispatch, err := buildDispatchForFrame(curCfg, pleaseOptions{provider: f.Provider, model: f.Model}, f)
 		if err != nil {
 			return fmt.Errorf("rebuild dispatch: %w", err)
 		}
@@ -604,14 +626,14 @@ func runDefault(cfg *config.Config, sessionID string) error {
 			Name:         f.Name,
 			Append:       f.SystemPromptAppend,
 			Mode:         frame.EffectiveMode(*f),
-			VaultPath:    cfg.Vault.Path,
-			VaultFormat:  tools.ResolveVaultFormat(cfg.Vault),
+			VaultPath:    curCfg.Vault.Path,
+			VaultFormat:  tools.ResolveVaultFormat(curCfg.Vault),
 			VaultSubtree: f.VaultSubtree,
 			CwdHints:     f.CwdHints,
 			Capabilities: extractCapabilityBackends(*f),
 			Skills:       summariseSkills(skillsLib, f.Name),
 		}
-		newSys := agent.SystemPromptWithFrame(cfg.UserName, chatCwd, chatProjectCtx, newInfo)
+		newSys := agent.SystemPromptWithFrame(curCfg.UserName, chatCwd, chatProjectCtx, newInfo)
 		newLoop := chatglue.NewLoop(chatglue.Config{
 			Provider:   newDispatch.provider,
 			Model:      newDispatch.model,
@@ -632,9 +654,9 @@ func runDefault(cfg *config.Config, sessionID string) error {
 		old.Stop()
 		// Refresh the cross-frame approver's notion of which frame is
 		// active so write/edit prompts label the new frame correctly.
-		if len(cfg.Frames.List) > 0 && home != "" {
-			subtrees := make(map[string]string, len(cfg.Frames.List))
-			for _, fr := range cfg.Frames.List {
+		if len(curCfg.Frames.List) > 0 && home != "" {
+			subtrees := make(map[string]string, len(curCfg.Frames.List))
+			for _, fr := range curCfg.Frames.List {
 				subtrees[fr.Name] = frame.PathsFor(home, fr.Name).Root
 			}
 			layered.SetFrameSubtrees(newFrameName, subtrees)
@@ -659,10 +681,11 @@ func runDefault(cfg *config.Config, sessionID string) error {
 		if provName == "" {
 			provName = curName
 		}
-		newDispatch, err := buildDispatchForFrame(cfg, pleaseOptions{
+		curCfg := cfgStore.Snapshot()
+		newDispatch, err := buildDispatchForFrame(curCfg, pleaseOptions{
 			provider: provName,
 			model:    strings.TrimSpace(reqModel),
-		}, activeFrameForDispatch(cfg, ""))
+		}, activeFrameForDispatch(curCfg, ""))
 		if err != nil {
 			return "", "", fmt.Errorf("rebuild dispatch: %w", err)
 		}
@@ -671,20 +694,20 @@ func runDefault(cfg *config.Config, sessionID string) error {
 		// the prior one (model swaps preserve frame; frame swaps go
 		// through swapLoop).
 		var newInfo agent.FrameInfo
-		if af := cfg.Frames.Find(cfg.Frames.Active); af != nil {
+		if af := curCfg.Frames.Find(curCfg.Frames.Active); af != nil {
 			newInfo = agent.FrameInfo{
 				Name:         af.Name,
 				Append:       af.SystemPromptAppend,
 				Mode:         frame.EffectiveMode(*af),
-				VaultPath:    cfg.Vault.Path,
-				VaultFormat:  tools.ResolveVaultFormat(cfg.Vault),
+				VaultPath:    curCfg.Vault.Path,
+				VaultFormat:  tools.ResolveVaultFormat(curCfg.Vault),
 				VaultSubtree: af.VaultSubtree,
 				CwdHints:     af.CwdHints,
 				Capabilities: extractCapabilityBackends(*af),
 				Skills:       summariseSkills(skillsLib, af.Name),
 			}
 		}
-		newSys := agent.SystemPromptWithFrame(cfg.UserName, chatCwd, chatProjectCtx, newInfo)
+		newSys := agent.SystemPromptWithFrame(curCfg.UserName, chatCwd, chatProjectCtx, newInfo)
 		newLoop := chatglue.NewLoop(chatglue.Config{
 			Provider:   newDispatch.provider,
 			Model:      newDispatch.model,
@@ -718,8 +741,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 		// next boot reads config, so the choice must land there too.
 		// Best-effort, like UpdateAgentModel: the in-session swap already
 		// succeeded, so a Save failure must not present as a failed switch.
-		persistModelChoice(cfg, activeFrameForDispatch(cfg, ""), newDispatch.name, newDispatch.model)
-		_ = config.Save(config.DefaultPath(), cfg)
+		_, _ = persistModelChoiceInStore(cfgStore, newDispatch.name, newDispatch.model)
 		return newDispatch.name, newDispatch.model, nil
 	}
 
@@ -842,6 +864,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 	}
 
 	for {
+		snap := cfgStore.Snapshot()
 		// Refresh the frame list each iteration so a new frame
 		// created in the previous chat session (wizard or `/frame
 		// new`) is visible in this iteration's switcher even on the
@@ -849,13 +872,14 @@ func runDefault(cfg *config.Config, sessionID string) error {
 		// appends to the live chat Model's mirror; this line keeps
 		// the outer-loop snapshot honest too.
 		if frameUI.Active != "" {
-			frameUI.Available = cfg.Frames.Names()
+			frameUI.Available = snap.Frames.Names()
 		}
 		opts := []chat.Option{
 			chat.WithTUIApprover(approver),
-			chat.WithUserName(cfg.UserName),
+			chat.WithConfigStore(cfgStore),
+			chat.WithUserName(snap.UserName),
 			chat.WithMCPManager(&mcpManager{
-				cfg:       cfg,
+				store:     cfgStore,
 				reg:       parentReg,
 				connected: connectedMCP,
 				avail:     mcpAvail,
@@ -867,8 +891,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 					}
 					return liveDispatch.name, liveDispatch.model
 				},
-				save:      func() error { return config.Save(config.DefaultPath(), cfg) },
-				reapprove: func() { layered.SetMCPAutoApprove(mcpAutoApproveSet(cfg.MCP)) },
+				reapprove: func() { layered.SetMCPAutoApprove(mcpAutoApproveSet(cfgStore.Snapshot().MCP)) },
 			}),
 			// esc-to-interrupt: abort the current turn on the live Loop,
 			// read under loopMu so a /frame, /model, or agent swap still
@@ -895,7 +918,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 			}),
 			// Slice I-4: @vault/ mention tier completes from the
 			// configured vault. Empty path = tier off.
-			chat.WithVaultPath(cfg.Vault.Path),
+			chat.WithVaultPath(snap.Vault.Path),
 		}
 		if frameUI.Active != "" {
 			opts = append(opts, chat.WithFrame(frameUI))
@@ -953,7 +976,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 			loopMu.Unlock()
 			newLoop, createdNew, err := switchResumedSession(
 				ctx, log, sup, src, old, defaultAgentID, picked,
-				curDispatch.name, cfg.UserName,
+				curDispatch.name, cfgStore.Snapshot().UserName,
 				chatglue.Config{
 					Provider:   curDispatch.provider,
 					Model:      curDispatch.model,

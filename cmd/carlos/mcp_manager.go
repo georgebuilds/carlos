@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -18,6 +19,7 @@ import (
 // happens at spec-assembly, not registration), so the picker can list the
 // full set even for tools currently hidden.
 type mcpManager struct {
+	store     *config.Store
 	cfg       *config.Config
 	reg       *tools.Registry
 	connected map[string]bool
@@ -45,9 +47,17 @@ func connectedSet(servers []*mcp.Server) map[string]bool {
 	return m
 }
 
+func (mm *mcpManager) currentConfig() *config.Config {
+	if mm.store != nil {
+		return mm.store.Snapshot()
+	}
+	return mm.cfg
+}
+
 // Servers reports the active frame's configured servers with their full tool
 // list and current exposed state.
 func (mm *mcpManager) Servers() []chat.MCPManagedServer {
+	cfg := mm.currentConfig()
 	byServer := map[string][]chat.MCPManagedTool{}
 	for _, t := range mm.reg.All() {
 		name := t.Name()
@@ -60,10 +70,10 @@ func (mm *mcpManager) Servers() []chat.MCPManagedServer {
 		byServer[srv] = append(byServer[srv], chat.MCPManagedTool{
 			Raw:         raw,
 			Description: t.Description(),
-			Enabled:     mm.cfg.MCP.ToolExposed(name),
+			Enabled:     cfg.MCP.ToolExposed(name),
 		})
 	}
-	configured := mm.cfg.MCP.ForFrame(mm.cfg.Frames.Active)
+	configured := cfg.MCP.ForFrame(cfg.Frames.Active)
 	out := make([]chat.MCPManagedServer, 0, len(configured))
 	for _, sc := range configured {
 		toolList := byServer[sc.Name]
@@ -79,6 +89,22 @@ func (mm *mcpManager) Servers() []chat.MCPManagedServer {
 }
 
 func (mm *mcpManager) SetAllow(server string, allow []string) error {
+	if mm.store != nil {
+		if _, err := mm.store.Update(func(c *config.Config) error {
+			sc := c.MCP.Find(server)
+			if sc == nil {
+				return fmt.Errorf("mcp: unknown server %q", server)
+			}
+			sc.Tools = slices.Clone(allow)
+			return nil
+		}); err != nil {
+			return err
+		}
+		if mm.avail != nil {
+			mm.avail.set(server, allow) // apply to the live selector, race-free
+		}
+		return nil
+	}
 	sc := mm.cfg.MCP.Find(server)
 	if sc == nil {
 		return fmt.Errorf("mcp: unknown server %q", server)
@@ -102,6 +128,22 @@ func (mm *mcpManager) SetAllow(server string, allow []string) error {
 }
 
 func (mm *mcpManager) SetAutoApprove(server string, on bool) error {
+	if mm.store != nil {
+		if _, err := mm.store.Update(func(c *config.Config) error {
+			sc := c.MCP.Find(server)
+			if sc == nil {
+				return fmt.Errorf("mcp: unknown server %q", server)
+			}
+			sc.AutoApprove = on
+			return nil
+		}); err != nil {
+			return err
+		}
+		if mm.reapprove != nil {
+			mm.reapprove() // apply this session, not just next start
+		}
+		return nil
+	}
 	sc := mm.cfg.MCP.Find(server)
 	if sc == nil {
 		return fmt.Errorf("mcp: unknown server %q", server)
@@ -120,5 +162,6 @@ func (mm *mcpManager) SetAutoApprove(server string, on bool) error {
 
 func (mm *mcpManager) CapStatus() (string, int, int) {
 	provider, model := mm.dispatch()
-	return model, providers.MaxToolsFor(provider, model), exposedToolCount(mm.reg, mm.cfg.MCP)
+	cfg := mm.currentConfig()
+	return model, providers.MaxToolsFor(provider, model), exposedToolCount(mm.reg, cfg.MCP)
 }
