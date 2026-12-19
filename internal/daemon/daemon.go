@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -17,8 +19,11 @@ import (
 	"github.com/georgebuilds/carlos/internal/config"
 	"github.com/georgebuilds/carlos/internal/frame"
 	"github.com/georgebuilds/carlos/internal/gateway"
+	"github.com/georgebuilds/carlos/internal/mcp"
 	"github.com/georgebuilds/carlos/internal/providers"
+	"github.com/georgebuilds/carlos/internal/runtime"
 	"github.com/georgebuilds/carlos/internal/schedule"
+	"github.com/georgebuilds/carlos/internal/skills"
 	"github.com/georgebuilds/carlos/internal/tools"
 	"github.com/georgebuilds/carlos/internal/usershell"
 )
@@ -202,6 +207,9 @@ type Daemon struct {
 	vaultCfg        config.VaultConfig
 	todosCfg        config.TodosConfig
 	formatterCfg    config.FormatterConfig
+	mcpCfg          mcp.Config
+	skillsCfg       config.SkillsConfig
+	skillsLib       *skills.Library
 
 	// activeCount tracks in-flight scheduled spawns so the status
 	// response can surface "n schedules running right now".
@@ -566,6 +574,7 @@ func (d *Daemon) loadConfig() error {
 		}
 		good = append(good, s)
 	}
+	skillsLib, _ := skills.LoadFromConfig(cfg, "")
 	d.mu.Lock()
 	d.schedules = good
 	d.gatewayCfg = cfg.Gateway
@@ -579,6 +588,9 @@ func (d *Daemon) loadConfig() error {
 	d.vaultCfg = cfg.Vault
 	d.todosCfg = cfg.Todos
 	d.formatterCfg = cfg.Formatter
+	d.mcpCfg = cfg.MCP
+	d.skillsCfg = cfg.Skills
+	d.skillsLib = skillsLib
 	d.mu.Unlock()
 	return nil
 }
@@ -678,9 +690,21 @@ func (d *Daemon) fire(ctx context.Context, s schedule.Schedule) bool {
 	// then cfg.Frames.Default, then frame.DefaultPersonalName.
 	frameName, frameInfo, frameReg, frameProvider, frameModel := d.resolveFrameForFire(s)
 
+	capProvider, capModel := d.resolveCapTarget(frameName, frameModel)
+
 	d.mu.Lock()
 	userName := d.userName
+	mcpCfg := d.mcpCfg
 	d.mu.Unlock()
+
+	var mcpBuf bytes.Buffer
+	_, mcpClose, _ := runtime.WireMCPFiltered(ctx, &mcpBuf, mcpCfg, frameName, frameReg, capProvider, capModel)
+	defer mcpClose()
+	for _, line := range strings.Split(mcpBuf.String(), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			d.slogger().Warn("mcp", "frame", frameName, "detail", line)
+		}
+	}
 
 	contract := agent.SpawnContract{
 		Objective:    s.Prompt,
@@ -730,11 +754,14 @@ func (d *Daemon) fire(ctx context.Context, s schedule.Schedule) bool {
 // FrameInfo, registry, and (when ProviderBuilder is wired) provider + model.
 func (d *Daemon) resolveFrameForFire(s schedule.Schedule) (string, agent.FrameInfo, *tools.Registry, providers.Provider, string) {
 	d.mu.Lock()
+	userName := d.userName
 	frameCfg := d.frameCfg
 	defaultProvider := d.defaultProvider
 	providersCfg := d.providersCfg
 	vaultCfg := d.vaultCfg
+	todosCfg := d.todosCfg
 	formatterCfg := d.formatterCfg
+	skillsLib := d.skillsLib
 	d.mu.Unlock()
 
 	name := s.Frame
@@ -761,24 +788,29 @@ func (d *Daemon) resolveFrameForFire(s schedule.Schedule) (string, agent.FrameIn
 		}
 	}
 
-	frameInfo := agent.FrameInfo{
-		Name:        name,
-		VaultPath:   vaultCfg.Path,
-		VaultFormat: tools.ResolveVaultFormat(vaultCfg),
-	}
+	var frameInfo agent.FrameInfo
 	if f != nil {
-		frameInfo.Append = f.SystemPromptAppend
-		frameInfo.Mode = frame.EffectiveMode(*f)
-		frameInfo.VaultSubtree = f.VaultSubtree
+		frameInfo = runtime.BuildFrameInfo(&config.Config{Vault: vaultCfg}, f, skillsLib)
+	} else {
+		frameInfo = agent.FrameInfo{
+			Name:        name,
+			VaultPath:   vaultCfg.Path,
+			VaultFormat: tools.ResolveVaultFormat(vaultCfg),
+		}
 	}
 
-	// Per-fire registry. Empty baseDir matches the foreground daemon
-	// boot path in cmd/carlos/daemon.go: scheduled runs share the home
-	// dir as their sandbox root.
-	reg := tools.NewDefaultRegistryWithBaseDirAndFrames("", vaultCfg, frameCfg, name)
-	// Auto-format files after write/edit for scheduled runs, matching the
-	// foreground default-on contract (opt-out via config.formatter).
-	tools.EnableFormatter(reg, tools.NewFormatter(formatterCfg))
+	// Per-fire registry: frame-scoped with full todos, carlos_about identity,
+	// skill_use, and formatter parity.
+	reg := tools.NewRegistry(tools.RegistryConfig{
+		Vault:       vaultCfg,
+		Frames:      frameCfg,
+		ActiveFrame: name,
+		Providers:   tools.ProviderSummariesFromConfig(providersCfg),
+		UserName:    userName,
+		Todos:       todosCfg,
+		Formatter:   tools.NewFormatter(formatterCfg),
+		Skills:      skillsLib,
+	})
 
 	// Per-fire paths are reserved for the daemon daily-digest feature;
 	// reading PathsFor here keeps the import live and signals intent
@@ -810,6 +842,37 @@ func (d *Daemon) resolveFrameForFire(s schedule.Schedule) (string, agent.FrameIn
 	}
 
 	return name, frameInfo, reg, prov, model
+}
+
+// resolveCapTarget returns the (provider, model) pair used to enforce tool
+// caps on OverrideRegistry even when ProviderBuilder is unset.
+func (d *Daemon) resolveCapTarget(frameName, frameModel string) (string, string) {
+	d.mu.Lock()
+	frameCfg := d.frameCfg
+	defaultProvider := d.defaultProvider
+	providersCfg := d.providersCfg
+	d.mu.Unlock()
+
+	f := frameCfg.Find(frameName)
+	if f == nil {
+		return defaultProvider, frameModel
+	}
+	pantry := make(map[string]frame.SharedProvider, len(providersCfg))
+	for n, pc := range providersCfg {
+		pantry[n] = frame.SharedProvider{
+			APIKey:       pc.APIKey,
+			BaseURL:      pc.BaseURL,
+			DefaultModel: pc.DefaultModel,
+		}
+	}
+	if resolved, ok := frame.ResolveProvider(*f, defaultProvider, pantry); ok {
+		model := frameModel
+		if model == "" {
+			model = resolved.Model
+		}
+		return resolved.Provider, model
+	}
+	return defaultProvider, frameModel
 }
 
 // pushNotification dispatches a desktop banner for a finished

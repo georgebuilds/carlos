@@ -68,6 +68,24 @@ func WithPreflight(provider research.Preflight) Option {
 	}
 }
 
+// WithPreflightFunc wires a dynamic resolver for `/research` pre-flight so
+// mid-session /frame and /model swaps take effect on the next clarify/brief
+// call without recreating the chat Model.
+func WithPreflightFunc(fn func() research.Preflight) Option {
+	return func(m *Model) {
+		m.preflightFn = fn
+	}
+}
+
+func (m *Model) currentPreflight() *research.Preflight {
+	if m.preflightFn != nil {
+		if pf := m.preflightFn(); pf.Provider != nil {
+			return &pf
+		}
+	}
+	return m.preflight
+}
+
 // clarifyResultMsg carries the outcome of the async ClarifyQuestions
 // call back into Update.
 type clarifyResultMsg struct {
@@ -132,7 +150,7 @@ func (m *Model) startPreflight(question string) tea.Cmd {
 // a clarifyResultMsg. The provider call is the only blocking work; the
 // timeout fences a hung provider.
 func (m *Model) clarifyCmd(question string) tea.Cmd {
-	pf := m.preflight
+	pf := m.currentPreflight()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), preflightTimeout)
 		defer cancel()
@@ -144,7 +162,7 @@ func (m *Model) clarifyCmd(question string) tea.Cmd {
 // briefCmd runs Brief off the Update goroutine and returns a
 // briefResultMsg.
 func (m *Model) briefCmd(question string, answers []string) tea.Cmd {
-	pf := m.preflight
+	pf := m.currentPreflight()
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), preflightTimeout)
 		defer cancel()

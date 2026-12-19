@@ -56,12 +56,8 @@ import (
 	"github.com/georgebuilds/carlos/internal/frame"
 	"github.com/georgebuilds/carlos/internal/memory"
 	"github.com/georgebuilds/carlos/internal/providers"
-	"github.com/georgebuilds/carlos/internal/providers/anthropic"
-	"github.com/georgebuilds/carlos/internal/providers/gemini"
-	"github.com/georgebuilds/carlos/internal/providers/ollama"
-	"github.com/georgebuilds/carlos/internal/providers/openai"
-	"github.com/georgebuilds/carlos/internal/providers/openrouter"
 	"github.com/georgebuilds/carlos/internal/research"
+	"github.com/georgebuilds/carlos/internal/runtime"
 	"github.com/georgebuilds/carlos/internal/skills"
 	"github.com/georgebuilds/carlos/internal/theme"
 	"github.com/georgebuilds/carlos/internal/tools"
@@ -740,142 +736,32 @@ func buildDispatch(cfg *config.Config, opts pleaseOptions) (*dispatch, error) {
 // URLs win over the legacy cfg.Providers entry. nil activeFrame keeps
 // the legacy pantry-only behaviour.
 func buildDispatchForFrame(cfg *config.Config, opts pleaseOptions, activeFrame *frame.Frame) (*dispatch, error) {
-	name := opts.provider
-	if name == "" && activeFrame != nil {
-		name = activeFrame.Provider
+	d, err := runtime.BuildDispatch(cfg, runtime.DispatchOptions{
+		Provider: opts.provider,
+		Model:    opts.model,
+	}, activeFrame)
+	if err != nil {
+		return nil, err
 	}
-	if name == "" {
-		name = cfg.DefaultProvider
-	}
-	if name == "" {
-		// First configured wins. Iteration order is the YAML map order,
-		// which Go randomizes - but with a single configured provider this
-		// is deterministic, and with multiple the user explicitly picked
-		// DefaultProvider, so we're only here in degenerate cases.
-		for n, pc := range cfg.Providers {
-			if pc.APIKey != "" || pc.BaseURL != "" {
-				name = n
-				break
-			}
-		}
-	}
-	if name == "" {
-		return nil, errors.New("no provider configured - run `carlos onboard`")
-	}
-
-	apiKey, baseURL, frameDefaultModel := resolveProviderCreds(cfg, name, activeFrame)
-	if apiKey == "" && baseURL == "" {
-		return nil, fmt.Errorf("provider %q not configured - run `carlos onboard`", name)
-	}
-
-	var p providers.Provider
-	switch name {
-	case "anthropic":
-		p = anthropic.New(apiKey)
-	case "openai":
-		p = openai.New(apiKey)
-	case "gemini":
-		p = gemini.New(apiKey)
-	case "openrouter":
-		p = openrouter.New(apiKey)
-	case "ollama":
-		p = ollama.New(baseURL)
-	default:
-		return nil, fmt.Errorf("unknown provider %q (expected anthropic | openai | gemini | openrouter | ollama)", name)
-	}
-
-	model := opts.model
-	if model == "" && activeFrame != nil {
-		model = activeFrame.Model
-	}
-	if model == "" {
-		model = frameDefaultModel
-	}
-	if model == "" {
-		model = providerDefaultModel(name)
-	}
-	return &dispatch{provider: p, name: name, model: model}, nil
+	return &dispatch{provider: d.Provider, name: d.Name, model: d.Model}, nil
 }
 
-// persistModelChoice records a `/model` selection into cfg so a NEW
-// session resolves to it, not just the session that issued the swap.
-// Without this, /model only updates the live loop + the current agent
-// row, and the next `carlos` boot reverts to the config defaults.
-//
-// The write mirrors buildDispatchForFrame's resolution precedence so the
-// next boot actually lands on the choice:
-//
-//   - With a frame active, the choice is frame-scoped: frame.Provider and
-//     frame.Model are the highest-precedence slots (checked before the
-//     provider_override and pantry default_model), so pinning them is
-//     authoritative for that frame and never bleeds into other frames.
-//   - With no frame (legacy single-shelf), update the global default
-//     provider and that provider's pantry default_model.
-//
-// activeFrame, when non-nil, must be a pointer into cfg.Frames.List (e.g.
-// from activeFrameForDispatch / Frames.Find) so the mutation is captured
-// by a subsequent config.Save(cfg). Callers Save.
 func persistModelChoice(cfg *config.Config, activeFrame *frame.Frame, provider, model string) {
-	if activeFrame != nil {
-		activeFrame.Provider = provider
-		activeFrame.Model = model
-		return
-	}
-	cfg.DefaultProvider = provider
-	if pc, ok := cfg.Providers[provider]; ok {
-		pc.DefaultModel = model
-		cfg.Providers[provider] = pc
-	}
+	runtime.PersistModelChoice(cfg, activeFrame, provider, model)
 }
 
-// activeFrameForDispatch returns a pointer to the active frame's record
-// in cfg.Frames.List, honouring CARLOS_FRAME env + cwd + persisted-active
-// resolution. Returns nil when frames aren't wired or the resolved name
-// can't be found. nil is the legacy single-shelf signal - buildDispatch
-// then uses the shared pantry without applying provider_override.
 func activeFrameForDispatch(cfg *config.Config, flag string) *frame.Frame {
-	if len(cfg.Frames.List) == 0 {
-		return nil
-	}
 	cwd, _ := os.Getwd()
-	res, ok := frame.ResolveActive(&cfg.Frames, frame.Input{
+	f, _, _ := runtime.ResolveFrame(cfg, runtime.FrameInput{
 		Env:  os.Getenv("CARLOS_FRAME"),
 		Flag: flag,
 		Cwd:  cwd,
 	})
-	if !ok {
-		return nil
-	}
-	return cfg.Frames.Find(res.Frame)
+	return f
 }
 
-// resolveProviderCreds returns the resolved (api_key, base_url, default_model)
-// for a provider, with the active frame's provider_override (Phase F-9)
-// applied on top of the shared pantry. Returns zero strings when neither
-// source has the provider configured; the caller treats that as "not
-// configured" and prompts re-onboarding.
 func resolveProviderCreds(cfg *config.Config, providerName string, activeFrame *frame.Frame) (apiKey, baseURL, defaultModel string) {
-	pc, ok := cfg.Providers[providerName]
-	if ok {
-		apiKey = pc.APIKey
-		baseURL = pc.BaseURL
-		defaultModel = pc.DefaultModel
-	}
-	if activeFrame == nil {
-		return apiKey, baseURL, defaultModel
-	}
-	if ov, ok := activeFrame.ProviderOverride[providerName]; ok {
-		if ov.APIKey != "" {
-			apiKey = ov.APIKey
-		}
-		if ov.BaseURL != "" {
-			baseURL = ov.BaseURL
-		}
-		if ov.DefaultModel != "" {
-			defaultModel = ov.DefaultModel
-		}
-	}
-	return apiKey, baseURL, defaultModel
+	return runtime.ResolveProviderCreds(cfg, providerName, activeFrame)
 }
 
 // modelCompletionsFor powers the /model slash autocomplete. The
@@ -1034,104 +920,19 @@ func dedupStrings(in []string) []string {
 // prompt". Returns nil for a nil library so callers can pass straight
 // through to FrameInfo without a nil-check.
 func summariseSkills(lib *skills.Library, frameName string) []agent.SkillSummary {
-	if lib == nil {
-		return nil
-	}
-	applicable := lib.ForFrame(frameName)
-	if len(applicable) == 0 {
-		return nil
-	}
-	out := make([]agent.SkillSummary, 0, len(applicable))
-	for _, s := range applicable {
-		if s == nil {
-			continue
-		}
-		out = append(out, agent.SkillSummary{
-			Name:        s.Name,
-			Description: s.Description,
-		})
-	}
-	return out
+	return runtime.SummariseSkills(lib, frameName)
 }
 
-// extractCapabilityBackends collapses a frame's full Capabilities map
-// (capability name -> per-frame settings) into the flat
-// capability->backend lookup the chat FrameUI needs for /capabilities.
-// Settings without a `backend` key are dropped. Phase C-7.
 func extractCapabilityBackends(f frame.Frame) map[string]string {
-	if len(f.Capabilities) == 0 {
-		return nil
-	}
-	out := make(map[string]string, len(f.Capabilities))
-	for name, settings := range f.Capabilities {
-		if settings == nil {
-			continue
-		}
-		if v, ok := settings["backend"].(string); ok && v != "" {
-			out[name] = v
-		}
-	}
-	if len(out) == 0 {
-		return nil
-	}
-	return out
+	return runtime.ExtractCapabilityBackends(f)
 }
 
-// providerDefaultModel is the last-resort model when neither --model nor
-// cfg.Providers[name].DefaultModel is set. Onboarding already prompts for
-// one; this is a belt-and-braces guard for a brand-new config.
 func providerDefaultModel(name string) string {
-	switch name {
-	case "anthropic":
-		return "claude-3-5-sonnet-latest"
-	case "openai":
-		return "gpt-4o"
-	case "gemini":
-		return "gemini-3.5-flash"
-	case "openrouter":
-		return "anthropic/claude-3.5-sonnet"
-	case "ollama":
-		return "llama3.1:latest"
-	}
-	return ""
+	return runtime.ProviderDefaultModel(name)
 }
 
-// buildResearchEngine constructs a *research.Engine from the tools the
-// chat surface already has registered. Returns nil if either web tool
-// is missing - the chat surface still works fine without /research, so
-// the option-injection point treats nil as "feature disabled".
-//
-// Pulled out as a helper so cmd/carlos.runDefault stays under one
-// screen and so a future daemon-side wiring (which uses a different
-// registry) can call the same builder with its own *tools.Registry.
 func buildResearchEngine(provider providers.Provider, model string, reg *tools.Registry) *research.Engine {
-	if provider == nil || reg == nil {
-		return nil
-	}
-	wsRaw, ok := reg.Get("web_search")
-	if !ok {
-		return nil
-	}
-	ws, ok := wsRaw.(*tools.WebSearchTool)
-	if !ok || ws.Backend == nil {
-		return nil
-	}
-	wfRaw, ok := reg.Get("web_fetch")
-	if !ok {
-		return nil
-	}
-	wf, ok := wfRaw.(*tools.WebFetchTool)
-	if !ok {
-		return nil
-	}
-	return &research.Engine{
-		Provider:        provider,
-		Model:           model,
-		Search:          ws.Backend,
-		Fetcher:         &research.WebFetchAdapter{Tool: wf},
-		MaxSubQueries:   research.DefaultMaxSubQueries,
-		SourcesPerQuery: research.DefaultSourcesPerQuery,
-	}
+	return runtime.BuildResearchEngine(provider, model, reg)
 }
 
 // saveResearchReport writes the rendered markdown to

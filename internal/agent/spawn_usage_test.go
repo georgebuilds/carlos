@@ -31,7 +31,7 @@ func spawnToolChild(t *testing.T, parentID string) (string, *agent.SQLiteEventLo
 	if err != nil {
 		t.Fatalf("open eventlog: %v", err)
 	}
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	reg.Register(echoTool{})
 	sup := agent.NewSupervisor(log, &toolUseProvider{toolName: "echo"}, reg)
 	t.Cleanup(func() {

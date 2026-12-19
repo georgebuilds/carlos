@@ -203,7 +203,7 @@ func TestSwitchResumedSession_MovesHeartbeatAndUsesActiveSystemPrompt(t *testing
 	defer cancel()
 
 	prov := &captureSystemProvider{}
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	sup := agent.NewSupervisor(log, prov, reg)
 	sup.Run(ctx)
 	defer sup.Shutdown()

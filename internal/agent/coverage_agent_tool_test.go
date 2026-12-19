@@ -25,7 +25,7 @@ func newHangingSupervisor(t *testing.T) (*agent.Supervisor, func()) {
 	if err != nil {
 		t.Fatalf("open eventlog: %v", err)
 	}
-	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewRegistry())
+	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewEmptyRegistry())
 	return sup, func() {
 		sup.Shutdown()
 		_ = log.Close()

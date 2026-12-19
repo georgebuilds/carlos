@@ -28,7 +28,7 @@ import (
 // buildResearchEngine wrong-type tests stay readable.
 func mustToolsRegistry(t *testing.T) *tools.Registry {
 	t.Helper()
-	return tools.NewRegistry()
+	return tools.NewEmptyRegistry()
 }
 
 // newRegistryWithRealSearch seeds the registry with a real WebSearchTool
@@ -36,7 +36,7 @@ func mustToolsRegistry(t *testing.T) *tools.Registry {
 // un-registered so the caller can plug in a stub.
 func newRegistryWithRealSearch(t *testing.T) *tools.Registry {
 	t.Helper()
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	// Real WebSearchTool with a non-nil Backend so the
 	// Backend == nil branch doesn't short-circuit ahead of the
 	// web_fetch type check.

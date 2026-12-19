@@ -118,9 +118,28 @@ type SpawnContract struct {
 	// OverrideRegistry, when non-nil, is used as the child's tool
 	// registry directly (NOT filtered through ToolAllowlist). The
 	// daemon's per-fire registry is already frame-scoped via
-	// tools.NewDefaultRegistryWithBaseDirAndFrames; the supervisor
-	// passes it through as-is.
+	// tools.NewRegistry; the supervisor passes it through as-is.
 	OverrideRegistry *tools.Registry
+
+	// Approver, when non-nil, overrides both any per-session binding
+	// approver and the supervisor-wide SetSubAgentApprover for this Spawn.
+	Approver Approver
+
+	// Frame records the resolved active frame name for this Spawn when
+	// supplied by a caller or per-session binding.
+	Frame string
+}
+
+// SessionBinding holds per-session overrides for spawns rooted at a specific
+// parent agent ID (such as a concurrent Web browser thread). Zero/nil fields
+// fall back to the Supervisor's process-wide defaults.
+type SessionBinding struct {
+	Approver     Approver
+	Provider     providers.Provider
+	Model        string
+	Frame        string
+	Mode         string
+	BaseRegistry *tools.Registry
 }
 
 // Errors surfaced by Spawn / Retry. Exported so Slice 3e's Agent tool
@@ -232,6 +251,11 @@ type Supervisor struct {
 	// import (and to keep tests fakeable).
 	worktrees map[string]AgentWorktree
 
+	// Per-session bindings keyed by parent/root agent ID so concurrent
+	// sessions (e.g. Web browser threads) isolate approvers, providers,
+	// models, frames, modes, and registries without clobbering each other.
+	bindings map[string]SessionBinding
+
 	// childNotifier, when set, is invoked with the PARENT agent id every
 	// time one of its children crosses a lifecycle edge (spawned, running,
 	// terminal). The web backend installs one that publishes a fresh
@@ -288,6 +312,7 @@ func NewSupervisor(log *SQLiteEventLog, p providers.Provider, baseReg *tools.Reg
 		children:  map[string]*runningChild{},
 		retries:   map[string]*retryAttempts{},
 		worktrees: map[string]AgentWorktree{},
+		bindings:  map[string]SessionBinding{},
 	}
 	if log != nil {
 		s.heartbeat = NewHeartbeatTicker(log, RealClock{}, HeartbeatInterval)
@@ -365,12 +390,27 @@ func (s *Supervisor) Spawn(ctx context.Context, parentID string, contract SpawnC
 	if s.log == nil {
 		return nil, nil, errors.New("supervisor.Spawn: nil log (constructed without state.db)")
 	}
-	// Pick the per-spawn provider: contract override wins so the daemon
-	// can honour a frame's provider_override without rebuilding the
-	// whole supervisor.
+
+	rootID := s.resolveRootID(ctx, parentID)
+
+	// Snapshot supervisor defaults and any per-session binding under s.mu.
+	s.mu.Lock()
+	binding, hasBinding := s.lookupBindingLocked(parentID, rootID)
+	defaultProv := s.provider
+	defaultBaseReg := s.baseReg
+	defaultModel := s.defaultModel
+	defaultApprover := s.subAgentApprover
+	maxDepth := s.maxSpawnDepth
+	parentTracker := s.parentTracker
+	s.mu.Unlock()
+
+	// Pick the per-spawn provider: contract override -> session binding -> supervisor default.
 	spawnProvider := contract.OverrideProvider
+	if spawnProvider == nil && hasBinding {
+		spawnProvider = binding.Provider
+	}
 	if spawnProvider == nil {
-		spawnProvider = s.provider
+		spawnProvider = defaultProv
 	}
 	if spawnProvider == nil {
 		return nil, nil, errors.New("supervisor.Spawn: nil provider (constructor passed nil)")
@@ -388,11 +428,6 @@ func (s *Supervisor) Spawn(ctx context.Context, parentID string, contract SpawnC
 	if err != nil {
 		return nil, nil, fmt.Errorf("supervisor.Spawn: depth check: %w", err)
 	}
-	// Snapshot maxSpawnDepth under s.mu so a concurrent
-	// SetMaxSpawnDepth doesn't race the read.
-	s.mu.Lock()
-	maxDepth := s.maxSpawnDepth
-	s.mu.Unlock()
 	if childDepth > maxDepth {
 		return nil, nil, ErrSpawnDepthExceeded
 	}
@@ -419,8 +454,11 @@ func (s *Supervisor) Spawn(ctx context.Context, parentID string, contract SpawnC
 			active++
 		}
 	}
-	cap := s.effectiveSpawnCapLocked()
 	mode := s.mode
+	if hasBinding && frame.IsValidMode(binding.Mode) {
+		mode = binding.Mode
+	}
+	cap := s.effectiveSpawnCapForModeLocked(mode)
 	s.mu.Unlock()
 	if active >= cap {
 		switch mode {
@@ -436,10 +474,27 @@ func (s *Supervisor) Spawn(ctx context.Context, parentID string, contract SpawnC
 	// 6. Event-log writes.
 	id := newSpawnIDStrong()
 	now := time.Now().UTC().Truncate(time.Millisecond)
-	rootID := parentID
 	if rootID == "" {
 		rootID = id
 	}
+	childModel := contract.Model
+	if childModel == "" && hasBinding {
+		childModel = binding.Model
+	}
+	if childModel == "" {
+		childModel = defaultModel
+	}
+	childApprover := contract.Approver
+	if childApprover == nil && hasBinding {
+		childApprover = binding.Approver
+	}
+	if childApprover == nil {
+		childApprover = defaultApprover
+	}
+	if childApprover == nil {
+		childApprover = AutoApprover{}
+	}
+
 	created, err := NewStateChangeCreated(AgentCreated{
 		ID:       id,
 		ParentID: parentID,
@@ -509,11 +564,14 @@ func (s *Supervisor) Spawn(ctx context.Context, parentID string, contract SpawnC
 	// child's spend meter - runChild flushes its totals into the event
 	// log + agents projection row on termination, which is where the
 	// crew column's tokens/cost come from.
-	subtreeTracker := NewTracker(s.parentTracker)
+	subtreeTracker := NewTracker(parentTracker)
 
 	child := &runningChild{
 		id:       id,
 		parentID: parentID,
+		rootID:   rootID,
+		model:    childModel,
+		approver: childApprover,
 		cancel:   childCancel,
 		done:     make(chan struct{}),
 		// Buffered so a rapid-fire Steer doesn't block the supervisor.
@@ -524,6 +582,10 @@ func (s *Supervisor) Spawn(ctx context.Context, parentID string, contract SpawnC
 	}
 	s.mu.Lock()
 	s.children[id] = child
+	// Register the worker with childWG atomically alongside s.children under
+	// s.mu so Shutdown's s.mu.Lock() -> s.childWG.Wait() never misses a
+	// newly registered child or races WaitGroup Add/Wait.
+	s.childWG.Add(1)
 	s.mu.Unlock()
 
 	if s.heartbeat != nil {
@@ -535,19 +597,18 @@ func (s *Supervisor) Spawn(ctx context.Context, parentID string, contract SpawnC
 	// Phase F-14: a contract may carry its own pre-built registry
 	// (the daemon does this so scheduled fires see a frame-scoped tool
 	// set without round-tripping through ToolAllowlist). When set we
-	// hand it through verbatim; otherwise fall back to the legacy
-	// allowlist-filtered child registry.
+	// hand it through verbatim; otherwise fall back to session/default
+	// base registry filtered by ToolAllowlist.
 	var childReg *tools.Registry
 	if contract.OverrideRegistry != nil {
 		childReg = contract.OverrideRegistry
 	} else {
-		childReg = buildChildRegistry(s.baseReg, contract.ToolAllowlist)
+		baseReg := defaultBaseReg
+		if hasBinding && binding.BaseRegistry != nil {
+			baseReg = binding.BaseRegistry
+		}
+		childReg = buildChildRegistry(baseReg, contract.ToolAllowlist)
 	}
-	// Register the worker with childWG BEFORE launching it so Shutdown's
-	// Wait sees a non-zero count for this child. runChild's deferred
-	// Done() (paired in the function body) balances this Add after its
-	// last write completes.
-	s.childWG.Add(1)
 	go s.runChild(childCtx, child, spawnProvider, childReg, contract, resultCh)
 
 	// Lifecycle edge: a child appeared under parentID. Fired after the
@@ -907,16 +968,11 @@ func (s *Supervisor) SpawnCap() int {
 // solo / tight cap below it; the smaller wins so test knobs that lower
 // the ceiling stay authoritative.
 func (s *Supervisor) effectiveSpawnCapLocked() int {
-	modeCap := frame.SpawnCapFor(s.mode)
-	if s.mode == frame.ModeOrchestrator {
-		// Orchestrator wants the legacy hard ceiling; SpawnCapFor's
-		// constant (5) matches today's default but the
-		// SetMaxConcurrentChildren test knob may lower it.
-		if s.maxConcurrentChildren < modeCap {
-			return s.maxConcurrentChildren
-		}
-		return modeCap
-	}
+	return s.effectiveSpawnCapForModeLocked(s.mode)
+}
+
+func (s *Supervisor) effectiveSpawnCapForModeLocked(mode string) int {
+	modeCap := frame.SpawnCapFor(mode)
 	if s.maxConcurrentChildren < modeCap {
 		return s.maxConcurrentChildren
 	}
@@ -1058,4 +1114,106 @@ func (s *Supervisor) ClearAgentWorktree(agentID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.worktrees, agentID)
+}
+
+// SetSessionBinding installs per-session overrides (approver, provider, model,
+// frame, mode, base registry) for spawns rooted at agentID. Concurrent callers
+// (such as concurrent Web browser threads) isolate their sub-agent approvals
+// and dispatch defaults without mutating process-global supervisor state.
+func (s *Supervisor) SetSessionBinding(agentID string, b SessionBinding) {
+	if s == nil || agentID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.bindings == nil {
+		s.bindings = map[string]SessionBinding{}
+	}
+	s.bindings[agentID] = b
+}
+
+// ClearSessionBinding removes the per-session overrides registered for agentID.
+func (s *Supervisor) ClearSessionBinding(agentID string) {
+	if s == nil || agentID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.bindings, agentID)
+}
+
+// SessionBindingFor returns the per-session overrides registered for agentID.
+func (s *Supervisor) SessionBindingFor(agentID string) (SessionBinding, bool) {
+	if s == nil || agentID == "" {
+		return SessionBinding{}, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, ok := s.bindings[agentID]
+	return b, ok
+}
+
+// SetProvider updates the supervisor's default provider for subsequent Spawn calls
+// without interrupting already-running child agents.
+func (s *Supervisor) SetProvider(p providers.Provider) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.provider = p
+}
+
+// Provider returns the supervisor's current default provider.
+func (s *Supervisor) Provider() providers.Provider {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.provider
+}
+
+// SetBaseRegistry updates the supervisor's default base tool registry for
+// subsequent Spawn calls without mutating registries held by running children.
+func (s *Supervisor) SetBaseRegistry(reg *tools.Registry) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.baseReg = reg
+}
+
+// BaseRegistry returns the supervisor's current default base tool registry.
+func (s *Supervisor) BaseRegistry() *tools.Registry {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.baseReg
+}
+
+func (s *Supervisor) resolveRootID(ctx context.Context, parentID string) string {
+	if parentID == "" {
+		return ""
+	}
+	s.mu.Lock()
+	if c, ok := s.children[parentID]; ok && c.rootID != "" {
+		s.mu.Unlock()
+		return c.rootID
+	}
+	s.mu.Unlock()
+	if s.log != nil {
+		if row, ok, err := s.log.GetAgent(ctx, parentID); err == nil && ok && row.RootID != "" {
+			return row.RootID
+		}
+	}
+	return parentID
+}
+
+func (s *Supervisor) lookupBindingLocked(parentID, rootID string) (SessionBinding, bool) {
+	if len(s.bindings) == 0 {
+		return SessionBinding{}, false
+	}
+	if parentID != "" {
+		if b, ok := s.bindings[parentID]; ok {
+			return b, true
+		}
+	}
+	if rootID != "" && rootID != parentID {
+		if b, ok := s.bindings[rootID]; ok {
+			return b, true
+		}
+	}
+	return SessionBinding{}, false
 }

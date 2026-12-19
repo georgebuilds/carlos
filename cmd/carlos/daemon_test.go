@@ -14,6 +14,7 @@ import (
 	"github.com/georgebuilds/carlos/internal/config"
 	"github.com/georgebuilds/carlos/internal/daemon"
 	"github.com/georgebuilds/carlos/internal/frame"
+	"github.com/georgebuilds/carlos/internal/mcp"
 	"github.com/georgebuilds/carlos/internal/providers/anthropic"
 	"github.com/georgebuilds/carlos/internal/providers/gemini"
 	"github.com/georgebuilds/carlos/internal/providers/ollama"
@@ -313,6 +314,47 @@ func TestRunDaemonRun_EnsureCarlosDirFails(t *testing.T) {
 	err := runDaemonRun()
 	if err == nil {
 		t.Fatal("expected EnsureCarlosDir error when HOME is a regular file")
+	}
+}
+
+func TestRunDaemonRun_AssemblesRuntimeAndWiresDaemon(t *testing.T) {
+	home := isolateHome(t)
+	saveCfgD(t, &config.Config{
+		UserName:        "tester",
+		DefaultProvider: "anthropic",
+		Providers: map[string]config.ProviderConfig{
+			"anthropic": {APIKey: "sk-test", DefaultModel: "claude-sonnet-4-6"},
+		},
+		MCP: mcp.Config{
+			Servers: []mcp.ServerConfig{
+				// Would emit a boot warning on os.Stderr if runDaemonRun did not set SkipMCP: true.
+				{Name: "broken", Command: "/nonexistent/daemon-boot-mcp-bin"},
+			},
+		},
+	})
+	// Block state.db with a directory so dmn.Run fails immediately after
+	// runtime.Assemble + daemon.New complete.
+	if err := os.MkdirAll(filepath.Join(home, ".carlos", "state.db"), 0o700); err != nil {
+		t.Fatalf("seed state.db blocker: %v", err)
+	}
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	origStderr := os.Stderr
+	os.Stderr = w
+	runErr := runDaemonRun()
+	_ = w.Close()
+	os.Stderr = origStderr
+	var stderrBuf strings.Builder
+	_, _ = io.Copy(&stderrBuf, r)
+	_ = r.Close()
+
+	if runErr == nil || !strings.Contains(runErr.Error(), "state.db") {
+		t.Fatalf("runDaemonRun() = %v, want state.db open error", runErr)
+	}
+	if strings.Contains(stderrBuf.String(), "broken") || strings.Contains(stderrBuf.String(), "carlos: mcp:") {
+		t.Fatalf("expected runDaemonRun to skip boot MCP connections, got stderr %q", stderrBuf.String())
 	}
 }
 

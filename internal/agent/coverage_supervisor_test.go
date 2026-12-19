@@ -21,7 +21,7 @@ func newSpawnSupervisor(t *testing.T) (*agent.Supervisor, *agent.SQLiteEventLog)
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
-	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewRegistry())
+	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewEmptyRegistry())
 	t.Cleanup(func() {
 		sup.Shutdown()
 		_ = log.Close()
@@ -61,7 +61,7 @@ func TestSpawn_RunBudgetAndOverrideRegistry(t *testing.T) {
 	sup, _ := newSpawnSupervisor(t)
 	sup.SetRunBudget(agent.NewTracker(nil)) // installs parentTracker
 
-	override := tools.NewRegistry()
+	override := tools.NewEmptyRegistry()
 	sub, _, err := sup.Spawn(context.Background(), "", agent.SpawnContract{
 		Objective:        "with override",
 		OverrideRegistry: override,

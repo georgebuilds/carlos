@@ -30,7 +30,7 @@ func TestAgentTool_Execute_MalformedInputErrors(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 	defer agent.CloseStateDB(log)
-	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewRegistry())
+	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewEmptyRegistry())
 	defer sup.Shutdown()
 	tool := agent.NewAgentTool(sup)
 	if _, err := tool.Execute(context.Background(), []byte("not-json")); err == nil {
@@ -45,7 +45,7 @@ func TestAgentTool_Execute_MissingObjectiveErrors(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 	defer agent.CloseStateDB(log)
-	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewRegistry())
+	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewEmptyRegistry())
 	defer sup.Shutdown()
 	tool := agent.NewAgentTool(sup)
 	in, _ := json.Marshal(map[string]any{"output_format": "x", "tool_allowlist": []string{}})
@@ -61,7 +61,7 @@ func TestAgentTool_Execute_MissingOutputFormatErrors(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 	defer agent.CloseStateDB(log)
-	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewRegistry())
+	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewEmptyRegistry())
 	defer sup.Shutdown()
 	tool := agent.NewAgentTool(sup)
 	in, _ := json.Marshal(map[string]any{"objective": "x", "tool_allowlist": []string{}})
@@ -79,7 +79,7 @@ func TestAgentTool_Execute_CapRefusalSurfacesAsToolResult(t *testing.T) {
 		t.Fatalf("open: %v", err)
 	}
 	defer agent.CloseStateDB(log)
-	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewRegistry())
+	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewEmptyRegistry())
 	defer sup.Shutdown()
 	sup.SetMaxConcurrentChildren(0) // every spawn refused
 	tool := agent.NewAgentTool(sup)

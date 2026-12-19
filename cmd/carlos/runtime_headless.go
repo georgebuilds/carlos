@@ -24,11 +24,10 @@ import (
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/config"
 	"github.com/georgebuilds/carlos/internal/frame"
-	"github.com/georgebuilds/carlos/internal/projectctx"
 	"github.com/georgebuilds/carlos/internal/providers"
 	"github.com/georgebuilds/carlos/internal/research"
+	"github.com/georgebuilds/carlos/internal/runtime"
 	"github.com/georgebuilds/carlos/internal/sandbox"
-	"github.com/georgebuilds/carlos/internal/skills"
 	"github.com/georgebuilds/carlos/internal/tools"
 	"github.com/georgebuilds/carlos/internal/tui/chat"
 	"github.com/georgebuilds/carlos/internal/workspace"
@@ -65,25 +64,12 @@ func runHeadless(prompt string, opts pleaseOptions) error {
 	warnGatewayOrphaned(cfg)
 	warnLegacyObsidianVault(cfg)
 
-	d, err := buildDispatchForFrame(cfg, opts, activeFrameForDispatch(cfg, opts.frame))
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "carlos:", scrubProviderName(err))
-		os.Exit(1)
-	}
-
-	// State.db lifecycle (Phase 1h): open ~/.carlos/state.db (created
-	// at 0700 if absent), recover any leftover non-terminal agents
-	// from a prior process kill into `orphaned`. Logged but not auto-
-	// retried - the user explicitly retries via the TUI.
 	home, _ := os.UserHomeDir()
 	migrateFrameLayout(home)
-	// Phase F-19: inline TTY frame picker. When the user didn't pass
-	// -f / --frame, didn't set CARLOS_FRAME, the run is interactive
-	// (stdin is a tty), and the config has multiple frames, prompt
-	// for one before the rest of the boot path resolves the frame.
-	// Single-frame configs get a one-line dim notice and skip the
-	// picker so non-TTY / cron runs keep their old quiet behavior.
-	if opts.frame == "" && os.Getenv("CARLOS_FRAME") == "" && stdinIsTTY() {
+	envFrame := os.Getenv("CARLOS_FRAME")
+	// Phase F-19: inline TTY frame picker runs BEFORE runtime assembly so
+	// dispatch, worktree, tools, MCP, and sysprompt all use the chosen frame.
+	if opts.frame == "" && envFrame == "" && stdinIsTTY() {
 		switch len(cfg.Frames.List) {
 		case 0:
 		case 1:
@@ -99,23 +85,18 @@ func runHeadless(prompt string, opts pleaseOptions) error {
 			opts.frame = name
 		}
 	}
-	// Phase F-17: resolve the active frame NAME early so the worktree
-	// + usershell scoping below use frame-aware paths. The full
-	// FrameInfo (with SystemPromptAppend) is computed lower; this is
-	// just the name for path construction.
-	activeFrameName := ""
-	if dispatchCwd, derr := os.Getwd(); derr == nil {
-		if res, ok := frame.ResolveActive(&cfg.Frames, frame.Input{
-			Env:  os.Getenv("CARLOS_FRAME"),
-			Flag: opts.frame,
-			Cwd:  dispatchCwd,
-		}); ok {
-			activeFrameName = res.Frame
-			if res.Warning != "" {
-				fmt.Fprintf(os.Stderr, "carlos: %s; using %s (%s)\n", res.Warning, res.Frame, res.Reason)
-			}
-		}
+
+	cwd, _ := os.Getwd()
+	preFrame, _, _ := runtime.ResolveFrame(cfg, runtime.FrameInput{
+		Env:  envFrame,
+		Flag: opts.frame,
+		Cwd:  cwd,
+	})
+	preFrameName := ""
+	if preFrame != nil {
+		preFrameName = preFrame.Name
 	}
+
 	dbPath := filepath.Join(home, ".carlos", "state.db")
 	log, err := agent.OpenStateDB(dbPath)
 	if err != nil {
@@ -130,11 +111,6 @@ func runHeadless(prompt string, opts pleaseOptions) error {
 		fmt.Fprintf(os.Stderr, "carlos: recovered %d orphaned agent(s) from prior session\n", len(report.Orphaned))
 	}
 
-	// Slice 7f: worktree-per-coding-task. When `-w/--worktree` is set
-	// the bash + file tools resolve relative paths against the
-	// sandbox dir so the model's edits land inside the worktree
-	// instead of the user's cwd. Apply / Discard happen via the
-	// approval gate (see worktree wiring below).
 	var wt *sandbox.Worktree
 	baseDir := ""
 	if opts.worktree {
@@ -142,86 +118,59 @@ func runHeadless(prompt string, opts pleaseOptions) error {
 		if err != nil {
 			return fmt.Errorf("--worktree: %w", err)
 		}
-		// F-17: scope the worktree base to the active frame so each
-		// frame's sub-agent sandboxes live alongside its other artifacts.
-		// Empty frame falls back to the legacy location.
 		wtBase := ""
-		if activeFrameName != "" && home != "" {
-			wtBase = frame.PathsFor(home, activeFrameName).WorktreesDir
+		if preFrameName != "" && home != "" {
+			wtBase = frame.PathsFor(home, preFrameName).WorktreesDir
 		}
 		wt, err = sandbox.NewWorktreeIn(repoRoot, "HEAD", wtBase)
 		if err != nil {
 			return fmt.Errorf("--worktree: open sandbox: %w", err)
 		}
 		baseDir = wt.Root
-		// Discard the worktree on session-end unless an Accept fired
-		// (the apply handler clears the supervisor mapping after a
-		// successful Apply or Discard, so this is a no-op in that
-		// case). Defensive: if anything else aborts the session, the
-		// worktree directory still gets cleaned up.
 		defer func() {
 			_ = wt.Close()
 		}()
 	}
 
-	// Base registry - what children inherit (filtered by their spawn
-	// contract's tool_allowlist). Phase 7 adds the full coding-agent
-	// tool set: bash + file ops + git read-only. The Agent tool
-	// itself is added to the PARENT'S registry only (below), NOT the
-	// base - children at depth 1 (the v0 cap) can't further spawn.
-	baseReg := tools.NewDefaultRegistryWithIdentity(baseDir, cfg.Vault, cfg.Frames, cfg.Frames.Active, tools.ProviderSummariesFromConfig(cfg.Providers), cfg.UserName, cfg.Todos)
-	// Auto-format files after write/edit (opt-out via config.formatter).
-	// Children inherit baseReg, so sandboxed sub-agent edits format too.
-	tools.EnableFormatter(baseReg, tools.NewFormatter(cfg.Formatter))
-	// Skill library + the skill_use tool so `carlos please` sees the
-	// same skill catalog the chat surface does. Bundled-overlay path
-	// means even a fresh brew install gets the starter pack.
-	headlessSkillsLib, _ := skills.LoadFromConfig(cfg, "")
-	baseReg.Register(tools.NewSkillUseTool(headlessSkillsLib, cfg.Frames.Active))
-	// MCP v1: same registration as the TUI path. Children inherit
-	// these tools because we register into baseReg before the
-	// parentReg copy below is built.
-	_, mcpClose, mcpCount := wireMCP(ctx, os.Stderr, cfg.MCP, cfg.Frames.Active, baseReg)
-	defer mcpClose()
-	if mcpCount > 0 {
-		fmt.Fprintf(os.Stderr, "carlos: mcp: registered %d tool(s) from %d server(s)\n", mcpCount, len(cfg.MCP.Servers))
+	rt, err := runtime.Assemble(ctx, runtime.AssembleOptions{
+		Config:       cfg,
+		EnvFrame:     envFrame,
+		FlagFrame:    opts.frame,
+		Cwd:          cwd,
+		Home:         home,
+		BaseDir:      baseDir,
+		Provider:     opts.provider,
+		Model:        opts.model,
+		Log:          log,
+		DiagWriter:   os.Stderr,
+		SkipResearch: true,
+	})
+	if err != nil {
+		return err
+	}
+	defer rt.Close()
+
+	if rt.FrameResolved && rt.FrameResolution.Warning != "" {
+		fmt.Fprintf(os.Stderr, "carlos: %s; using %s (%s)\n", rt.FrameResolution.Warning, rt.FrameResolution.Frame, rt.FrameResolution.Reason)
+	}
+	if rt.FrameResolved && rt.ActiveFrame != nil && (opts.frame != "" || envFrame != "") {
+		fmt.Fprintf(os.Stderr, "carlos: frame=%s (via %s)\n", rt.FrameResolution.Frame, rt.FrameResolution.Reason)
+	}
+	if rt.MCPCount > 0 {
+		fmt.Fprintf(os.Stderr, "carlos: mcp: registered %d tool(s) from %d server(s)\n", rt.MCPCount, len(cfg.MCP.Servers))
 	}
 
-	// Supervisor takes the resolved provider + base registry. Its
-	// goroutine sweep + per-agent heartbeats run for the lifetime of
-	// this process; Shutdown stops them cleanly on exit.
-	sup := agent.NewSupervisor(log, d.provider, baseReg)
+	d := &dispatch{provider: rt.Dispatch.Provider, name: rt.Dispatch.Name, model: rt.Dispatch.Model}
+	sup := agent.NewSupervisor(log, d.provider, rt.BaseReg)
 	sup.Run(ctx)
 	defer sup.Shutdown()
-	// Align the supervisor's spawn cap with the active frame's mode.
-	// The headless dispatch has no /frame switch, so this is a one-shot
-	// at session boot. Empty frame name falls back to the supervisor's
-	// default (orchestrator) which preserves pre-modes behaviour.
-	if activeFrameName != "" {
-		if f := cfg.Frames.Find(activeFrameName); f != nil {
-			sup.SetMode(frame.EffectiveMode(*f))
-		}
+	if rt.ActiveFrame != nil {
+		sup.SetMode(frame.EffectiveMode(*rt.ActiveFrame))
 	}
-	// Hand d.model through as the supervisor's sub-agent fallback so a
-	// `carlos please` invocation that spawns a child via the `agent`
-	// tool inherits the parent's model. Without this, OpenAI-compatible
-	// providers reject the child's first call with HTTP 400.
 	sup.SetDefaultModel(d.model)
 
-	// Parent's registry = base + Agent tool (Phase 3e). The parent
-	// can delegate to sub-agents; the description steers strongly
-	// toward single-agent default per SPEC § goals.
-	parentReg := tools.NewRegistry()
-	for _, t := range baseReg.All() {
-		parentReg.Register(t)
-	}
-	agentTool := agent.NewAgentTool(sup)
-	parentReg.Register(agentTool)
+	parentReg := rt.BuildParentRegistry(sup, nil)
 
-	// Slice 7e: plan/preview/apply gate. With --worktree the parent
-	// gets PlanTool so the model can queue its accumulated edits for
-	// the user's review, and the apply handler watches the resolver
-	// namespace to dispatch accept→Apply / reject→Discard.
 	if opts.worktree && wt != nil {
 		headlessID, err := seedHeadlessParentAgent(ctx, log, d.name, d.model)
 		if err != nil {
@@ -239,56 +188,25 @@ func runHeadless(prompt string, opts pleaseOptions) error {
 			Name: t.Name(), Description: t.Description(), Schema: t.Schema(),
 		})
 	}
-	// Apply per-server MCP availability + the model's tool cap, same as the
-	// chat path, so the headless `please` run never advertises a hidden tool
-	// or overflows a provider's tool limit.
 	toolSpecs = newToolSelector(cfg.MCP, d.name, os.Stderr)(toolSpecs, d.model)
 
 	approver := agent.Approver(agent.AutoApprover{})
 	if !opts.autoApprove {
 		approver = newStdinApprover()
 	}
-	// Phase T-1: wrap the fallback in the LayeredApprover so the
-	// built-in read-only allowlist (notes_*, read, grep, glob, ls,
-	// git_status, …) bypasses any prompt. Same policy in the headless
-	// runDispatch path as in the chat path below - the model can't
-	// learn one set of approval rules from one entry point and a
-	// different set from another.
 	layered := agent.NewLayeredApprover(approver, agent.DefaultBuiltinAllow, nil)
 	layered.SetMCPAutoApprove(mcpAutoApproveSet(cfg.MCP))
-	// Phase T-2: wire workspace-trust. When the cwd is in the
-	// trusted-workspaces store the policy allows a small set of
-	// read-only bash verbs (git status/diff/log/…, ls, pwd, cat,
-	// head, tail, wc, file, which, echo). cwd is normalized at
-	// policy construction and held for the run's lifetime.
-	if cwd, err := os.Getwd(); err == nil {
+	if cwd != "" {
 		layered.SetWorkspacePolicy(workspace.NewPolicy(
 			workspace.NewStore(workspace.DefaultPath()), cwd,
 		))
 	}
-	// Phase F-12: cross-frame write/edit detector. Same wiring as the
-	// chat path so a `carlos please` run sees the same boundary as
-	// the interactive surface.
-	if home != "" && len(cfg.Frames.List) > 0 {
-		subtrees := make(map[string]string, len(cfg.Frames.List))
-		for _, f := range cfg.Frames.List {
-			subtrees[f.Name] = frame.PathsFor(home, f.Name).Root
-		}
-		layered.SetFrameSubtrees(activeFrameName, subtrees)
+	if len(rt.FrameSubtrees) > 0 {
+		layered.SetFrameSubtrees(rt.FrameName, rt.FrameSubtrees)
 	}
 	approver = layered
-	// Phase F-12 (Fix 4): subagents inherit the parent's layered
-	// approver. A `carlos please` invocation that delegates via the
-	// `agent` tool would otherwise run the child under AutoApprover,
-	// bypassing the cross-frame WRITE prompt entirely. Same wiring as
-	// the chat path.
 	sup.SetSubAgentApprover(layered)
 
-	// Surface which provider/model we're using on stderr so scripts
-	// and users both see it. Skipped when the live status panel is
-	// going to render (TTY mode): the panel's footer row carries the
-	// same provider/model label, and a duplicate line above the
-	// rounded box reads as visual noise.
 	caps := d.provider.Capabilities()
 	pleasePanelOn := stdoutIsTTY()
 	if !pleasePanelOn {
@@ -299,49 +217,7 @@ func runHeadless(prompt string, opts pleaseOptions) error {
 		fmt.Fprintf(os.Stderr, "carlos: worktree=%s branch=%s\n", wt.Root, wt.Branch)
 	}
 
-	// Identity prompt: same builder the chat path uses so headless
-	// `carlos please ...` runs see the same "you are carlos"
-	// framing and the same AGENTS.md / CLAUDE.md context.
-	hcwd := ""
-	hctx := ""
-	if dispatchCwd, err := os.Getwd(); err == nil {
-		hcwd = dispatchCwd
-		if pc, err := projectctx.LoadFromCwd(dispatchCwd); err == nil && pc != nil {
-			hctx = pc.Combined
-		}
-	}
-	// Phase F-18: resolve the active frame for this please run. Honours
-	// CARLOS_FRAME, then --frame, then cwd-hint match, then persisted
-	// active. Headless run, no TTY picker - the persisted active is
-	// the canonical fallback for cron / pipe invocations.
-	pleaseFrameInfo := agent.FrameInfo{}
-	if res, ok := frame.ResolveActive(&cfg.Frames, frame.Input{
-		Env:  os.Getenv("CARLOS_FRAME"),
-		Flag: opts.frame,
-		Cwd:  hcwd,
-	}); ok {
-		if res.Warning != "" {
-			fmt.Fprintf(os.Stderr, "carlos: %s; using %s (%s)\n", res.Warning, res.Frame, res.Reason)
-		}
-		if f := cfg.Frames.Find(res.Frame); f != nil {
-			pleaseLib := headlessSkillsLib
-			pleaseFrameInfo = agent.FrameInfo{
-				Name:         f.Name,
-				Append:       f.SystemPromptAppend,
-				Mode:         frame.EffectiveMode(*f),
-				VaultPath:    cfg.Vault.Path,
-				VaultFormat:  tools.ResolveVaultFormat(cfg.Vault),
-				VaultSubtree: f.VaultSubtree,
-				CwdHints:     f.CwdHints,
-				Capabilities: extractCapabilityBackends(*f),
-				Skills:       summariseSkills(pleaseLib, f.Name),
-			}
-			if opts.frame != "" || os.Getenv("CARLOS_FRAME") != "" {
-				fmt.Fprintf(os.Stderr, "carlos: frame=%s (via %s)\n", res.Frame, res.Reason)
-			}
-		}
-	}
-	system := agent.SystemPromptWithFrame(cfg.UserName, hcwd, hctx, pleaseFrameInfo)
+	system := rt.SystemPrompt
 
 	initial := []providers.Message{
 		{Role: "user", Content: []providers.Block{{Kind: "text", Text: prompt}}},
@@ -488,8 +364,7 @@ func runResearchInternal(args []string) error {
 	}
 	d, err := buildDispatchForFrame(cfg, pleaseOptions{}, activeFrameForDispatch(cfg, ""))
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "carlos:", scrubProviderName(err))
-		os.Exit(1)
+		return err
 	}
 
 	searchTool := tools.NewWebSearchTool()
@@ -597,8 +472,7 @@ func runResearch(args []string) error {
 	}
 	d, err := buildDispatchForFrame(cfg, pleaseOptions{}, cfg.Frames.Find(researchFrameName))
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "carlos:", scrubProviderName(err))
-		os.Exit(1)
+		return err
 	}
 
 	searchTool := tools.NewWebSearchTool()

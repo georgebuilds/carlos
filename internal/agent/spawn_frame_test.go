@@ -174,7 +174,7 @@ func setupFrameSpawn(t *testing.T, dbDir string, fallbackAllow bool) (*agent.Sup
 		t.Fatalf("open db: %v", err)
 	}
 	t.Cleanup(func() { agent.CloseStateDB(log) })
-	base := tools.NewRegistry()
+	base := tools.NewEmptyRegistry()
 	base.Register(fakeWriteTool{})
 	sup := agent.NewSupervisor(log, &frameWriteProvider{writePath: "placeholder"}, base)
 	t.Cleanup(sup.Shutdown)

@@ -113,7 +113,7 @@ func TestWriteToolFormatterFailureStillSucceeds(t *testing.T) {
 }
 
 func TestEnableFormatterWiresWriteAndEdit(t *testing.T) {
-	r := NewDefaultRegistry()
+	r := NewRegistry(RegistryConfig{})
 	EnableFormatter(r, fakeFoundFormatter())
 
 	wt, _ := r.Get("write")
@@ -129,7 +129,7 @@ func TestEnableFormatterWiresWriteAndEdit(t *testing.T) {
 func TestEnableFormatterNilSafe(t *testing.T) {
 	// None of these should panic.
 	EnableFormatter(nil, fakeFoundFormatter())
-	r := NewDefaultRegistry()
+	r := NewRegistry(RegistryConfig{})
 	EnableFormatter(r, nil)
 	if wt, _ := r.Get("write"); wt.(*WriteTool).Formatter != nil {
 		t.Error("nil formatter should leave write tool unwired")

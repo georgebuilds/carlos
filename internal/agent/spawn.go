@@ -90,6 +90,9 @@ type SpawnResult struct {
 type runningChild struct {
 	id       string
 	parentID string
+	rootID   string
+	model    string
+	approver Approver
 	cancel   context.CancelFunc
 	done     chan struct{}
 	// steering is the per-child channel Supervisor.Steer sends on. The
@@ -192,16 +195,7 @@ func composeInitialPrompt(c SpawnContract) string {
 // silently skipped; the loop will surface them at execution time as
 // "tool error: unknown tool" through the standard tool_result path.
 func buildChildRegistry(base *tools.Registry, allowlist []string) *tools.Registry {
-	child := tools.NewRegistry()
-	if base == nil || len(allowlist) == 0 {
-		return child
-	}
-	for _, name := range allowlist {
-		if t, ok := base.Get(name); ok {
-			child.Register(t)
-		}
-	}
-	return child
+	return base.Subset(allowlist)
 }
 
 // buildChildToolSpecs returns the provider-facing ToolSpec list for the
@@ -307,28 +301,14 @@ func (s *Supervisor) runChild(ctx context.Context, child *runningChild, p provid
 		MaxTokens:    int64(contract.MaxTokens),
 		MaxWallClock: contract.MaxWallClock,
 	}
-	// Model fallback: the chat-side `agent` tool builds a SpawnContract
-	// without a Model field (it has no plumbing for per-call model
-	// selection). Hand the supervisor's installed defaultModel through
-	// so the child's first provider call doesn't go out with an empty
-	// model id — OpenAI-compatible endpoints (notably OpenRouter)
-	// reject those with HTTP 400.
-	childModel := contract.Model
+	childModel := child.model
+	if childModel == "" {
+		childModel = contract.Model
+	}
 	if childModel == "" {
 		childModel = s.DefaultModel()
 	}
-	// Phase F-12 (Fix 4): the child must run under the parent's approver
-	// when one is wired, so cross-frame WRITE attempts the child issues
-	// trip the same Phase F-12 prompt the parent would have seen. Without
-	// this, a parent in frame `work` could delegate "write to personal"
-	// to a child and the child's AutoApprover would silently let it
-	// through. The supervisor stores the approver by reference (typically
-	// the cmd/carlos *LayeredApprover whose active frame + subtree map
-	// stay live across /frame switch), so an in-flight child sees the
-	// up-to-date frame contract automatically. nil falls back to the
-	// legacy AutoApprover so existing tests that never wire one keep
-	// working unchanged.
-	childApprover := s.SubAgentApprover()
+	childApprover := child.approver
 	if childApprover == nil {
 		childApprover = AutoApprover{}
 	}

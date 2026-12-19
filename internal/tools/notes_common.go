@@ -75,9 +75,8 @@ func newNotesEnv(cfg config.VaultConfig) *notesEnv {
 
 // newNotesEnvWithFrames is the Phase F-11 constructor: same as
 // newNotesEnv but also carries the configured frame list + the active
-// frame name. Used by NewDefaultRegistryWithBaseDirAndFrames; the
-// older constructor still works for call sites that never wired
-// frames.
+// frame name. Used by NewRegistry; the older constructor still works
+// for call sites that never wired frames.
 func newNotesEnvWithFrames(cfg config.VaultConfig, frames frame.Config, active string) *notesEnv {
 	return &notesEnv{
 		cache:  notes.NewCache(cfg.Exclude),
@@ -85,6 +84,10 @@ func newNotesEnvWithFrames(cfg config.VaultConfig, frames frame.Config, active s
 		frames: frames,
 		active: active,
 	}
+}
+
+func (e *notesEnv) vaultConfig() config.VaultConfig {
+	return e.cfg
 }
 
 // hasFrames reports whether the env was wired with at least one frame.

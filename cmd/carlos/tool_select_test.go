@@ -91,6 +91,33 @@ func TestMCPAvailability_ExposedAndSet(t *testing.T) {
 	}
 }
 
+func TestMCPAvailability_FrameFiltering(t *testing.T) {
+	cfg := mcp.Config{
+		Servers: []mcp.ServerConfig{
+			{Name: "shared"},
+			{Name: "workonly", Frames: []string{"work"}},
+		},
+	}
+	a := newMCPAvailability(cfg)
+	a.setFrame(cfg, "personal")
+	if !a.ToolExposed("shared__ping") {
+		t.Fatal("shared__ping must be exposed in personal")
+	}
+	if a.ToolExposed("workonly__secret") {
+		t.Fatal("workonly__secret must be hidden in personal")
+	}
+	a.setFrame(cfg, "work")
+	if !a.ToolExposed("workonly__secret") {
+		t.Fatal("workonly__secret must be exposed after switching to work")
+	}
+	a.setFrame(cfg, "")
+	if !a.ToolExposed("workonly__secret") {
+		t.Fatal("empty active frame must disable frame filtering")
+	}
+	var nilAvail *mcpAvailability
+	nilAvail.setFrame(cfg, "personal")
+}
+
 // TestMCPAvailability_ConcurrentAccess exercises the lock under -race: a
 // reader (agent-loop analog) and a writer (UI-goroutine analog) hit the same
 // snapshot. Without the mutex this trips the race detector.
@@ -148,7 +175,7 @@ func TestCapNotice(t *testing.T) {
 }
 
 func TestExposedToolCount(t *testing.T) {
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	reg.Register(ftool{"read"})
 	reg.Register(ftool{"digitalocean__a"})
 	reg.Register(ftool{"digitalocean__b"})

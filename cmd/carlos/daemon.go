@@ -27,13 +27,8 @@ import (
 	"github.com/georgebuilds/carlos/internal/farewell"
 	"github.com/georgebuilds/carlos/internal/frame"
 	"github.com/georgebuilds/carlos/internal/providers"
-	"github.com/georgebuilds/carlos/internal/providers/anthropic"
-	"github.com/georgebuilds/carlos/internal/providers/gemini"
-	"github.com/georgebuilds/carlos/internal/providers/ollama"
-	"github.com/georgebuilds/carlos/internal/providers/openai"
-	"github.com/georgebuilds/carlos/internal/providers/openrouter"
+	"github.com/georgebuilds/carlos/internal/runtime"
 	"github.com/georgebuilds/carlos/internal/schedule"
-	"github.com/georgebuilds/carlos/internal/tools"
 )
 
 // runDaemon dispatches `carlos daemon <subcommand>`.
@@ -68,11 +63,6 @@ func runDaemonRun() error {
 		return errors.New("daemon run: config incomplete (run `carlos onboard` first)")
 	}
 
-	d, err := buildDispatch(cfg, pleaseOptions{})
-	if err != nil {
-		return fmt.Errorf("daemon run: build dispatch: %w", err)
-	}
-
 	home, _ := os.UserHomeDir()
 	dbPath := filepath.Join(home, ".carlos", "state.db")
 
@@ -80,32 +70,39 @@ func runDaemonRun() error {
 		return err
 	}
 
-	// Auto-format files after write/edit for daemon-spawned sub-agents,
-	// matching the TUI/headless/web default-on contract. The per-fire
-	// primary-agent registry is wired separately inside the daemon, which
-	// reads cfg.Formatter on load and SIGHUP reload.
-	baseTools := tools.NewDefaultRegistryWithBaseDirAndFrames("", cfg.Vault, cfg.Frames, cfg.Frames.Active)
-	tools.EnableFormatter(baseTools, tools.NewFormatter(cfg.Formatter))
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+
+	rt, err := runtime.Assemble(ctx, runtime.AssembleOptions{
+		Config:         cfg,
+		EnvFrame:       os.Getenv("CARLOS_FRAME"),
+		Home:           home,
+		DiagWriter:     os.Stderr,
+		SkipMCP:        true,
+		SkipProjectCtx: true,
+		SkipResearch:   true,
+	})
+	if err != nil {
+		return fmt.Errorf("daemon run: build dispatch: %w", err)
+	}
+	defer rt.Close()
 
 	dmn, err := daemon.New(daemon.Options{
 		ConfigPath:      cfgPath,
 		StateDBPath:     dbPath,
 		SocketPath:      daemon.DefaultSocketPath(),
-		Provider:        d.provider,
-		BaseTools:       baseTools,
+		Provider:        rt.Dispatch.Provider,
+		BaseTools:       rt.BaseReg,
 		TickInterval:    30 * time.Second,
 		Notifier:        &daemon.SystemNotifier{}, // slice 8d: desktop banners on fire
 		Home:            home,
 		JobsDir:         filepath.Join(home, ".carlos", "jobs"),
 		JobsDBPath:      filepath.Join(home, ".carlos", "jobs.db"),
-		ProviderBuilder: buildProviderForFrame,
+		ProviderBuilder: runtime.BuildProviderFromResolved,
 	})
 	if err != nil {
 		return fmt.Errorf("daemon run: %w", err)
 	}
-
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
 
 	fmt.Fprintf(os.Stderr, "carlos daemon: starting (config=%s db=%s socket=%s)\n",
 		cfgPath, dbPath, daemon.DefaultSocketPath())
@@ -416,22 +413,9 @@ func signalDaemonReload() bool {
 	return resp.Ok
 }
 
-// buildProviderForFrame mirrors buildDispatch's switch so the daemon's per-fire provider matches the chat path's set of backends.
+// buildProviderForFrame delegates to runtime.BuildProviderFromResolved.
 func buildProviderForFrame(r frame.ResolvedProvider) (providers.Provider, error) {
-	switch r.Provider {
-	case "anthropic":
-		return anthropic.New(r.APIKey), nil
-	case "openai":
-		return openai.New(r.APIKey), nil
-	case "gemini":
-		return gemini.New(r.APIKey), nil
-	case "openrouter":
-		return openrouter.New(r.APIKey), nil
-	case "ollama":
-		return ollama.New(r.BaseURL), nil
-	default:
-		return nil, fmt.Errorf("daemon: unknown provider %q", r.Provider)
-	}
+	return runtime.BuildProviderFromResolved(r)
 }
 
 // _ keeps the json import live for a future enhancement (the daemon

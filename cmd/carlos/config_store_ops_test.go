@@ -75,7 +75,7 @@ func submitChatLine(t *testing.T, m *chat.Model, line string) {
 func TestConfigStoreOps_PreservesChatEditsAcrossRuntimeMutations(t *testing.T) {
 	store, path, _ := seedRuntimeStore(t)
 
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	for _, n := range []string{"read", "digitalocean__droplet_list", "digitalocean__database_create"} {
 		reg.Register(ftool{n})
 	}
@@ -197,7 +197,7 @@ func TestConfigStoreOps_ErrorPaths(t *testing.T) {
 		t.Error("expected error for duplicate frame")
 	}
 
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	mm := &mcpManager{store: store, reg: reg}
 	if err := mm.SetAllow("ghost", []string{"x"}); err == nil {
 		t.Error("expected error for unknown server in SetAllow")

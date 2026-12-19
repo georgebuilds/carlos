@@ -3,9 +3,14 @@ package tools
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
+	"sync"
 
 	"github.com/georgebuilds/carlos/internal/config"
 	"github.com/georgebuilds/carlos/internal/frame"
+	"github.com/georgebuilds/carlos/internal/notes"
+	"github.com/georgebuilds/carlos/internal/skills"
 )
 
 type Tool interface {
@@ -16,18 +21,35 @@ type Tool interface {
 }
 
 type Registry struct {
+	mu    sync.RWMutex
 	tools map[string]Tool
+	notes *notesEnv
+	todos *todoEnv
 }
 
-func NewRegistry() *Registry {
+// NewEmptyRegistry constructs an empty Registry with no pre-registered tools.
+func NewEmptyRegistry() *Registry {
 	return &Registry{tools: make(map[string]Tool)}
 }
 
 func (r *Registry) Register(t Tool) {
+	if r == nil || t == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.tools == nil {
+		r.tools = make(map[string]Tool)
+	}
 	r.tools[t.Name()] = t
 }
 
 func (r *Registry) Get(name string) (Tool, bool) {
+	if r == nil {
+		return nil, false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
 	t, ok := r.tools[name]
 	return t, ok
 }
@@ -44,10 +66,15 @@ func (r *Registry) Execute(ctx context.Context, name string, input []byte) ([]by
 // for callers that need to expose the tool list to a provider (e.g.
 // Anthropic's `tools` array on /v1/messages).
 func (r *Registry) All() []Tool {
+	if r == nil {
+		return nil
+	}
+	r.mu.RLock()
 	out := make([]Tool, 0, len(r.tools))
 	for _, t := range r.tools {
 		out = append(out, t)
 	}
+	r.mu.RUnlock()
 	// Sort by name so the order is stable across processes (map
 	// iteration is randomized in Go).
 	for i := 1; i < len(out); i++ {
@@ -58,241 +85,327 @@ func (r *Registry) All() []Tool {
 	return out
 }
 
-// EnableBackgroundShell wires a BackgroundShell into the registry's bash
-// tool (so run_in_background works) and registers the BashOutput + KillShell
-// companion tools. Call once per session after the job runner exists. A nil
-// shell is a no-op, so callers without a runner (sub-agents) can call it
-// unconditionally and keep bash on its synchronous-only path.
-//
-// Kept as a post-construction step rather than a NewDefaultRegistry*
-// parameter because the runner is per-session and built after the registry;
-// threading it through every factory signature would churn a dozen call
-// sites for a single optional capability.
+func cloneMutableTool(t Tool) Tool {
+	switch v := t.(type) {
+	case *BashTool:
+		cp := *v
+		return &cp
+	case *WriteTool:
+		cp := *v
+		return &cp
+	case *EditTool:
+		cp := *v
+		return &cp
+	default:
+		return t
+	}
+}
+
+// Clone returns a copy of the Registry containing all currently registered
+// tools. Mutable built-in tool structs (bash, write, edit) are copied by value
+// so post-clone mutations on one registry do not race or leak into another.
+func (r *Registry) Clone() *Registry {
+	out := NewEmptyRegistry()
+	if r == nil {
+		return out
+	}
+	for _, t := range r.All() {
+		out.Register(cloneMutableTool(t))
+	}
+	return out
+}
+
+// Subset returns a new Registry containing only the tools named in names,
+// copying mutable built-in tool structs by value under a single read lock.
+func (r *Registry) Subset(names []string) *Registry {
+	out := NewEmptyRegistry()
+	if r == nil || len(names) == 0 {
+		return out
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, name := range names {
+		if t, ok := r.tools[name]; ok {
+			out.tools[t.Name()] = cloneMutableTool(t)
+		}
+	}
+	return out
+}
+
+// RemoveWhere deletes every registered tool for which drop(t) returns true.
+func (r *Registry) RemoveWhere(drop func(Tool) bool) {
+	if r == nil || drop == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for name, t := range r.tools {
+		if drop(t) {
+			delete(r.tools, name)
+		}
+	}
+}
+
+// EnableBackgroundShell wires a BackgroundShell into a value copy of the
+// registry's bash tool (so run_in_background works without mutating tools
+// shared with other registries) and registers BashOutput + KillShell tools.
 func EnableBackgroundShell(r *Registry, shell BackgroundShell) {
 	if r == nil || shell == nil {
 		return
 	}
-	if t, ok := r.Get("bash"); ok {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.tools == nil {
+		r.tools = make(map[string]Tool)
+	}
+	if t, ok := r.tools["bash"]; ok {
 		if bt, ok := t.(*BashTool); ok {
-			bt.Background = shell
+			cp := *bt
+			cp.Background = shell
+			r.tools["bash"] = &cp
 		}
 	}
-	r.Register(&BashOutputTool{Shell: shell})
-	r.Register(&KillShellTool{Shell: shell})
+	bo := &BashOutputTool{Shell: shell}
+	ks := &KillShellTool{Shell: shell}
+	r.tools[bo.Name()] = bo
+	r.tools[ks.Name()] = ks
 }
 
-// EnableFormatter wires a Formatter into the registry's write and edit
-// tools so a successful write/edit auto-formats the touched file. Call once
-// per session after the registry is built. A nil formatter is a no-op, so
-// callers can pass NewFormatter(cfg.Formatter) unconditionally; the built-in
-// formatter set is active unless cfg disables it.
-//
-// Kept as a post-construction step (like EnableBackgroundShell) so the
-// formatter, derived from session config, does not have to thread through
-// every NewDefaultRegistry* factory variant.
+// EnableFormatter wires a Formatter into value copies of the registry's write
+// and edit tools so concurrent Execute calls never race with Rebind or
+// cross-registry mutations. A nil formatter is a no-op.
 func EnableFormatter(r *Registry, f *Formatter) {
 	if r == nil || f == nil {
 		return
 	}
-	if t, ok := r.Get("write"); ok {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.tools == nil {
+		r.tools = make(map[string]Tool)
+	}
+	enableFormatterLocked(r, f)
+}
+
+func enableFormatterLocked(r *Registry, f *Formatter) {
+	if f == nil {
+		return
+	}
+	if t, ok := r.tools["write"]; ok {
 		if wt, ok := t.(*WriteTool); ok {
-			wt.Formatter = f
+			cp := *wt
+			cp.Formatter = f
+			r.tools["write"] = &cp
 		}
 	}
-	if t, ok := r.Get("edit"); ok {
+	if t, ok := r.tools["edit"]; ok {
 		if et, ok := t.(*EditTool); ok {
-			et.Formatter = f
+			cp := *et
+			cp.Formatter = f
+			r.tools["edit"] = &cp
 		}
 	}
 }
 
-// NewDefaultRegistry constructs a Registry pre-populated with every
-// tool shipped in this package. The foreground (cmd/carlos) is free to
-// build its own Registry from scratch and pick & choose; this factory
-// just saves the typing in the common case.
-//
-// Tools registered:
-//   - bash              - shell command runner (non-PTY)
-//   - read/write/edit   - file ops
-//   - grep/glob         - search
-//   - git_status / git_diff / git_log / git_blame / git_show - git read-only
-//   - web_fetch / web_search - Phase 11 web access
-//   - notes_get / notes_search / notes_backlinks / notes_tagged /
-//     notes_neighbors / notes_recent / notes_resolve - Phase 12
-//     Obsidian-aware vault queries (no-op envelope when no vault
-//     configured AND no per-call override).
-//
-// The bash tool registered here uses the no-PTY default. Callers that
-// want PTY can construct a separate BashTool{PTY:true} and register it
-// under a distinct name (e.g. "bash_pty") to keep the two surfaces
-// addressable from the model side.
-//
-// Vault is zero-valued: the seven notes_* tools register but reply with
-// the "vault not configured" envelope until cmd/carlos hands them a
-// VaultConfig via NewDefaultRegistryWithBaseDir.
-func NewDefaultRegistry() *Registry {
-	return NewDefaultRegistryWithBaseDir("", config.VaultConfig{})
+// RegistryConfig configures the default tool registry built by NewRegistry.
+type RegistryConfig struct {
+	BaseDir           string
+	Vault             config.VaultConfig
+	Frames            frame.Config
+	ActiveFrame       string
+	Providers         map[string]ProviderSummary
+	UserName          string
+	Todos             config.TodosConfig
+	Formatter         *Formatter
+	BackgroundShell   BackgroundShell
+	Skills            *skills.Library
+	SyncMCPTools      bool
+	MCPTools          []Tool
+	MCPAllowedServers map[string]bool
 }
 
-// NewDefaultRegistryWithBaseDir is the slice-7f sandbox-aware variant,
-// extended in Phase 12 with the VaultConfig for the notes_* tools.
-//
-// When baseDir is non-empty the bash + 5 file tools (read/write/edit/
-// grep/glob) resolve relative path inputs against baseDir, landing
-// inside a sandbox.Worktree the foreground opened. Absolute paths are
-// honored as-is so a model that asks for /etc/hosts isn't silently
-// redirected. Git tools are NOT BaseDir-sandboxed in v0 because they
-// shell out to `git` which has its own -C semantics; a future slice
-// can extend them.
-//
-// vaultCfg is the user's Obsidian vault settings. The seven notes_*
-// tools share a single process-wide *notes.Cache constructed with
-// vaultCfg.Exclude. When vaultCfg.Path is empty the tools still
-// register but reply with the documented "vault not configured"
-// envelope (unless the caller passes the per-call `vault:` override).
-//
-// Empty baseDir + zero VaultConfig → backwards-compatible behavior
-// for legacy call sites.
-func NewDefaultRegistryWithBaseDir(baseDir string, vaultCfg config.VaultConfig) *Registry {
-	return NewDefaultRegistryWithBaseDirAndFrames(baseDir, vaultCfg, frame.Config{}, "")
-}
-
-// NewDefaultRegistryWithBaseDirAndFrames is the Phase F-11 variant that
-// also threads the configured frame list + active frame name through to
-// the notes_* and obsidian_* tools.
-//
-// When `frames.List` is empty (legacy single shelf mode), the tools
-// behave byte for byte the same as before F-11: no `frame:` defaulting,
-// no prefix labels on search/recent/tagged results.
-//
-// When frames are configured, the seven notes_* tools honor an optional
-// `frame:` argument:
-//
-//   - notes_get / notes_neighbors / notes_backlinks / notes_resolve are
-//     point queries; they restrict resolution to the frame's
-//     vault_subtree (default to the active frame's subtree on omission).
-//   - notes_search / notes_recent / notes_tagged are fan out queries; an
-//     omitted `frame:` sweeps every frame and labels each hit with its
-//     source frame in a new `frame` result field.
-//
-// The seven obsidian_* tools take `frame:` as a shorthand for "use the
-// configured vault + this frame's subtree"; explicit `vault:` still
-// wins when both are passed.
-//
-// active is the in-session active frame name (e.g. from a recent
-// /frame switch). Empty means "honor the on-disk frames.Active".
-func NewDefaultRegistryWithBaseDirAndFrames(
-	baseDir string,
-	vaultCfg config.VaultConfig,
-	frames frame.Config,
-	active string,
-) *Registry {
-	return NewDefaultRegistryWithIdentity(baseDir, vaultCfg, frames, active, nil, "", config.TodosConfig{})
-}
-
-// NewDefaultRegistryWithIdentity is the variant that also wires the
-// carlos_about introspection tool with the user name + a provider
-// summary map. cmd/carlos populates the provider map from cfg.Providers;
-// the API keys never enter the tool's surface (only HasKey is exposed).
-// Empty providers + empty userName are fine - carlos_about still
-// registers and returns the rest of the introspection envelope.
-func NewDefaultRegistryWithIdentity(
-	baseDir string,
-	vaultCfg config.VaultConfig,
-	frames frame.Config,
-	active string,
-	providers map[string]ProviderSummary,
-	userName string,
-	todosCfg config.TodosConfig,
-) *Registry {
-	r := NewRegistry()
+// NewRegistry constructs a Registry pre-populated with every built-in tool
+// configured according to cfg.
+func NewRegistry(cfg RegistryConfig) *Registry {
+	r := NewEmptyRegistry()
 	bash := NewBashTool()
-	bash.BaseDir = baseDir
+	bash.BaseDir = cfg.BaseDir
 	r.Register(bash)
 	read := NewReadTool()
-	read.BaseDir = baseDir
+	read.BaseDir = cfg.BaseDir
 	r.Register(read)
 	write := NewWriteTool()
-	write.BaseDir = baseDir
+	write.BaseDir = cfg.BaseDir
 	r.Register(write)
 	edit := NewEditTool()
-	edit.BaseDir = baseDir
+	edit.BaseDir = cfg.BaseDir
 	r.Register(edit)
 	grep := NewGrepTool()
-	grep.BaseDir = baseDir
+	grep.BaseDir = cfg.BaseDir
 	r.Register(grep)
 	glob := NewGlobTool()
-	glob.BaseDir = baseDir
+	glob.BaseDir = cfg.BaseDir
 	r.Register(glob)
 	r.Register(NewGitStatusTool())
 	r.Register(NewGitDiffTool())
 	r.Register(NewGitLogTool())
 	r.Register(NewGitBlameTool())
 	r.Register(NewGitShowTool())
-	// Phase 11a/b: web_fetch + web_search. Don't touch the local
-	// filesystem, so BaseDir is irrelevant - register the same
-	// instance for both the worktree-sandboxed and non-sandboxed
-	// factories. web_search picks its backend from env at
-	// construction (BRAVE_API_KEY → Brave; SEARXNG_URL → SearXNG;
-	// else DuckDuckGo HTML fallback).
 	r.Register(NewWebFetchTool())
 	r.Register(NewWebSearchTool())
-	// Specialty single-source search tools the model can reach for
-	// when it knows the right shape (paper / wiki / code). They share
-	// rate-limit state with the same backend instances inside the
-	// MultiBackend when web_search is multi-wired — produces one
-	// rate-limiter per process, not one per tool.
 	r.Register(NewArxivSearchTool())
 	r.Register(NewWikipediaSearchTool())
 	r.Register(NewGHSearchTool())
 	r.Register(NewCodeSearchTool())
-	// http_request: method-parametric HTTP for API consumption.
-	// web_fetch handles human-readable web pages (GET + HTML→text);
-	// http_request handles JSON / REST / GraphQL / webhooks with raw
-	// status + headers + body and any verb. AllowPrivate flag mirrors
-	// web_fetch so the two share one policy lever.
-	httpReq := NewHTTPRequestTool()
-	r.Register(httpReq)
-	// Phase 12 / T-1: two tool families share one *notes.Cache.
-	//
-	//   - notes_*    - hard-pinned to the user's configured vault.
-	//                  Schema doesn't accept a per-call `vault:` field.
-	//                  Auto-approved by LayeredApprover because the
-	//                  trust anchor is the configuration boundary set
-	//                  during onboarding.
-	//   - obsidian_* - generalized vault tools; `vault:` is required
-	//                  on every call. The model has to convince the
-	//                  user (via the approval prompt) to read each
-	//                  arbitrary vault.
-	//
-	// Both share the same notesEnv + Cache so opening any vault is
-	// memoized across both families.
-	nenv := newNotesEnvWithFrames(vaultCfg, frames, active)
-	r.Register(NewNotesGetTool(nenv))
-	r.Register(NewNotesSearchTool(nenv))
-	r.Register(NewNotesBacklinksTool(nenv))
-	r.Register(NewNotesTaggedTool(nenv))
-	r.Register(NewNotesNeighborsTool(nenv))
-	r.Register(NewNotesRecentTool(nenv))
-	r.Register(NewNotesResolveTool(nenv))
-	r.Register(NewNotesWriteTool(nenv))
-	// Phase: todos. The four todo_* tools share one todo.Router built from
-	// the same vault + frames, plus the todos config block. They reuse the
-	// notes cache as their write-invalidator so a todo edit is reflected by
-	// the next notes_search. Obsidian is the default backend; frames may pin
-	// an external backend via capabilities.todos.backend.
-	tenv := newTodoEnv(vaultCfg, todosCfg, frames, active, nenv.cache)
-	r.Register(NewTodoListTool(tenv))
-	r.Register(NewTodoAddTool(tenv))
-	r.Register(NewTodoDoneTool(tenv))
-	r.Register(NewTodoUpdateTool(tenv))
-	r.Register(NewCarlosAboutTool(vaultCfg, frames, active, providers, userName))
-	r.Register(NewObsidianGetTool(nenv))
-	r.Register(NewObsidianSearchTool(nenv))
-	r.Register(NewObsidianBacklinksTool(nenv))
-	r.Register(NewObsidianTaggedTool(nenv))
-	r.Register(NewObsidianNeighborsTool(nenv))
-	r.Register(NewObsidianRecentTool(nenv))
-	r.Register(NewObsidianResolveTool(nenv))
+	r.Register(NewHTTPRequestTool())
+
+	nenv := newNotesEnvWithFrames(cfg.Vault, cfg.Frames, cfg.ActiveFrame)
+	r.notes = nenv
+	registerNotesTools(r, nenv)
+
+	tenv := newTodoEnv(cfg.Vault, cfg.Todos, cfg.Frames, cfg.ActiveFrame, nenv.cache)
+	r.todos = tenv
+	registerTodoTools(r, tenv)
+
+	r.Register(NewCarlosAboutTool(cfg.Vault, cfg.Frames, cfg.ActiveFrame, cfg.Providers, cfg.UserName))
+	r.Register(NewSkillUseTool(cfg.Skills, cfg.ActiveFrame))
+	for _, mt := range cfg.MCPTools {
+		if mt != nil {
+			r.Register(mt)
+		}
+	}
+
+	if cfg.Formatter != nil {
+		EnableFormatter(r, cfg.Formatter)
+	}
+	if cfg.BackgroundShell != nil {
+		EnableBackgroundShell(r, cfg.BackgroundShell)
+	}
 	return r
+}
+
+func (r *Registry) registerLocked(t Tool) {
+	if t == nil {
+		return
+	}
+	if r.tools == nil {
+		r.tools = make(map[string]Tool)
+	}
+	r.tools[t.Name()] = t
+}
+
+func registerNotesTools(r *Registry, nenv *notesEnv) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	registerNotesToolsLocked(r, nenv)
+}
+
+func registerNotesToolsLocked(r *Registry, nenv *notesEnv) {
+	r.registerLocked(NewNotesGetTool(nenv))
+	r.registerLocked(NewNotesSearchTool(nenv))
+	r.registerLocked(NewNotesBacklinksTool(nenv))
+	r.registerLocked(NewNotesTaggedTool(nenv))
+	r.registerLocked(NewNotesNeighborsTool(nenv))
+	r.registerLocked(NewNotesRecentTool(nenv))
+	r.registerLocked(NewNotesResolveTool(nenv))
+	r.registerLocked(NewNotesWriteTool(nenv))
+	r.registerLocked(NewObsidianGetTool(nenv))
+	r.registerLocked(NewObsidianSearchTool(nenv))
+	r.registerLocked(NewObsidianBacklinksTool(nenv))
+	r.registerLocked(NewObsidianTaggedTool(nenv))
+	r.registerLocked(NewObsidianNeighborsTool(nenv))
+	r.registerLocked(NewObsidianRecentTool(nenv))
+	r.registerLocked(NewObsidianResolveTool(nenv))
+}
+
+func registerTodoTools(r *Registry, tenv *todoEnv) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	registerTodoToolsLocked(r, tenv)
+}
+
+func registerTodoToolsLocked(r *Registry, tenv *todoEnv) {
+	r.registerLocked(NewTodoListTool(tenv))
+	r.registerLocked(NewTodoAddTool(tenv))
+	r.registerLocked(NewTodoDoneTool(tenv))
+	r.registerLocked(NewTodoUpdateTool(tenv))
+}
+
+// Rebind atomically re-wires frame-, vault-, todo-, skill-, identity-,
+// formatter-, and (when requested) MCP-scoped tools in r under a single
+// write lock without mutating any separate registry's envs or in-flight tools.
+func (r *Registry) Rebind(cfg RegistryConfig) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.tools == nil {
+		r.tools = make(map[string]Tool)
+	}
+	var prevCache *notes.Cache
+	if r.notes != nil && slices.Equal(r.notes.cfg.Exclude, cfg.Vault.Exclude) {
+		prevCache = r.notes.cache
+	}
+	nenv := &notesEnv{
+		cache:  prevCache,
+		cfg:    cfg.Vault,
+		frames: cfg.Frames,
+		active: cfg.ActiveFrame,
+	}
+	if nenv.cache == nil {
+		nenv.cache = notes.NewCache(cfg.Vault.Exclude)
+	}
+	r.notes = nenv
+
+	tenv := newTodoEnv(cfg.Vault, cfg.Todos, cfg.Frames, cfg.ActiveFrame, nenv.cache)
+	r.todos = tenv
+
+	var liveFn func() (string, string)
+	if existingAbout, ok := r.tools["carlos_about"]; ok {
+		if about, ok := existingAbout.(*CarlosAboutTool); ok {
+			about.mu.RLock()
+			liveFn = about.liveDispatch
+			about.mu.RUnlock()
+		}
+	}
+	var existingSkills *skills.Library
+	if existingSkillTool, ok := r.tools["skill_use"]; ok {
+		if su, ok := existingSkillTool.(*SkillUseTool); ok {
+			existingSkills = su.lib
+		}
+	}
+	lib := cfg.Skills
+	if lib == nil {
+		lib = existingSkills
+	}
+
+	registerNotesToolsLocked(r, nenv)
+	registerTodoToolsLocked(r, tenv)
+	about := NewCarlosAboutTool(cfg.Vault, cfg.Frames, cfg.ActiveFrame, cfg.Providers, cfg.UserName)
+	if liveFn != nil {
+		about.SetLiveDispatch(liveFn)
+	}
+	r.registerLocked(about)
+	r.registerLocked(NewSkillUseTool(lib, cfg.ActiveFrame))
+	if cfg.SyncMCPTools {
+		for name := range r.tools {
+			if strings.Contains(name, "__") {
+				delete(r.tools, name)
+			}
+		}
+		for _, mt := range cfg.MCPTools {
+			if mt != nil {
+				r.tools[mt.Name()] = cloneMutableTool(mt)
+			}
+		}
+	} else if cfg.MCPAllowedServers != nil {
+		for name := range r.tools {
+			if i := strings.Index(name, "__"); i > 0 {
+				if !cfg.MCPAllowedServers[name[:i]] {
+					delete(r.tools, name)
+				}
+			}
+		}
+	}
+	enableFormatterLocked(r, cfg.Formatter)
 }

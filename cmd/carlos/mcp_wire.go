@@ -11,11 +11,11 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"strings"
 
 	"github.com/georgebuilds/carlos/internal/mcp"
+	"github.com/georgebuilds/carlos/internal/runtime"
 	"github.com/georgebuilds/carlos/internal/tools"
 	"github.com/georgebuilds/carlos/internal/tui/chat"
 )
@@ -30,19 +30,7 @@ import (
 // warnings, the returned close func is also a no-op so callers can
 // always defer without nil-checks.
 func wireMCP(ctx context.Context, w io.Writer, cfg mcp.Config, frame string, reg *tools.Registry) ([]*mcp.Server, func(), int) {
-	servers, warns := mcp.ConnectAll(ctx, cfg, frame)
-	for _, msg := range warns {
-		fmt.Fprintln(w, "carlos: mcp:", msg)
-	}
-	discovered, dWarns := mcp.DiscoverTools(ctx, servers)
-	for _, msg := range dWarns {
-		fmt.Fprintln(w, "carlos: mcp:", msg)
-	}
-	for _, t := range discovered {
-		reg.Register(t)
-	}
-	closer := func() { mcp.CloseAll(servers) }
-	return servers, closer, len(discovered)
+	return runtime.WireMCP(ctx, w, cfg, frame, reg)
 }
 
 // buildMCPStatusFn snapshots, for every MCP server configured in the

@@ -117,7 +117,7 @@ func TestSupervisor_DefaultModel_FallsBackInChildSpawn(t *testing.T) {
 		defer agent.CloseStateDB(log)
 
 		cap := &capturingProvider{}
-		sup := agent.NewSupervisor(log, cap, tools.NewRegistry())
+		sup := agent.NewSupervisor(log, cap, tools.NewEmptyRegistry())
 		defer sup.Shutdown()
 		sup.SetMode(frame.ModeOrchestrator)
 		sup.SetDefaultModel("google/gemini-3.5-flash")
@@ -148,7 +148,7 @@ func TestSupervisor_DefaultModel_FallsBackInChildSpawn(t *testing.T) {
 		defer agent.CloseStateDB(log)
 
 		cap := &capturingProvider{}
-		sup := agent.NewSupervisor(log, cap, tools.NewRegistry())
+		sup := agent.NewSupervisor(log, cap, tools.NewEmptyRegistry())
 		defer sup.Shutdown()
 		sup.SetMode(frame.ModeOrchestrator)
 		sup.SetDefaultModel("default-fallback")
@@ -235,7 +235,7 @@ func TestSupervisor_Spawn_SoloAndTightDistinctErrors(t *testing.T) {
 	defer agent.CloseStateDB(log)
 
 	// Solo refuses every Spawn.
-	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewRegistry())
+	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewEmptyRegistry())
 	defer sup.Shutdown()
 	sup.SetMode(frame.ModeSolo)
 	if _, _, err := sup.Spawn(context.Background(), "", agent.SpawnContract{Objective: "x"}); err == nil {
@@ -243,7 +243,7 @@ func TestSupervisor_Spawn_SoloAndTightDistinctErrors(t *testing.T) {
 	}
 
 	// Tight allows one in-flight child; second Spawn is refused.
-	sup2 := agent.NewSupervisor(log, newHangingProvider(), tools.NewRegistry())
+	sup2 := agent.NewSupervisor(log, newHangingProvider(), tools.NewEmptyRegistry())
 	defer sup2.Shutdown()
 	sup2.SetMode(frame.ModeTight)
 	_, res, err := sup2.Spawn(context.Background(), "", agent.SpawnContract{Objective: "x"})
@@ -369,7 +369,7 @@ func TestSupervisor_SettersAreRaceFreeUnderConcurrentSpawn(t *testing.T) {
 	}
 	defer agent.CloseStateDB(log)
 
-	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewRegistry())
+	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewEmptyRegistry())
 	defer sup.Shutdown()
 	sup.SetMode(frame.ModeOrchestrator)
 	sup.SetMaxConcurrentChildren(8)
@@ -459,7 +459,7 @@ func TestSupervisor_Spawn_CancelReleasesBothContexts(t *testing.T) {
 	}
 	defer agent.CloseStateDB(log)
 
-	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewRegistry())
+	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewEmptyRegistry())
 	sup.SetMode(frame.ModeOrchestrator)
 
 	_, res, err := sup.Spawn(context.Background(), "", agent.SpawnContract{
@@ -515,7 +515,7 @@ func TestSupervisor_Shutdown_JoinsChildGoroutines(t *testing.T) {
 	}
 	defer agent.CloseStateDB(log)
 
-	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewRegistry())
+	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewEmptyRegistry())
 	sup.SetMode(frame.ModeOrchestrator)
 
 	// Top-level spawns (empty parent) so computeDepth lands at 0 without
@@ -574,7 +574,7 @@ func TestSupervisor_Shutdown_Idempotent(t *testing.T) {
 	}
 	defer agent.CloseStateDB(log)
 
-	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewRegistry())
+	sup := agent.NewSupervisor(log, newHangingProvider(), tools.NewEmptyRegistry())
 	sup.SetMode(frame.ModeOrchestrator)
 	sup.Run(context.Background())
 

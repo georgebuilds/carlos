@@ -104,14 +104,14 @@ func (t *SkillUseTool) Execute(_ context.Context, input []byte) ([]byte, error) 
 	}
 	name := strings.TrimSpace(in.Name)
 	if name == "" {
-		return t.list()
+		return listSkillsForFrame(t.lib, t.frame)
 	}
-	s := t.lookup(name)
+	s := lookupSkillForFrame(t.lib, t.frame, name)
 	if s == nil {
 		// Surface the catalog alongside the not-found error so the
 		// model can self-correct: maybe they typed the wrong name.
 		// Marshal both branches as a structured tool error.
-		avail := t.availableNames()
+		avail := availableSkillNames(t.lib, t.frame)
 		return nil, fmt.Errorf("skill_use: skill %q not found in this frame; available: %s", name, strings.Join(avail, ", "))
 	}
 	resp := skillUseBodyResponse{
@@ -123,9 +123,9 @@ func (t *SkillUseTool) Execute(_ context.Context, input []byte) ([]byte, error) 
 	return json.Marshal(resp)
 }
 
-func (t *SkillUseTool) list() ([]byte, error) {
-	out := skillUseListResponse{Frame: t.frame}
-	for _, s := range t.lib.ForFrame(t.frame) {
+func listSkillsForFrame(lib *skills.Library, frameName string) ([]byte, error) {
+	out := skillUseListResponse{Frame: frameName}
+	for _, s := range lib.ForFrame(frameName) {
 		if s == nil {
 			continue
 		}
@@ -141,8 +141,8 @@ func (t *SkillUseTool) list() ([]byte, error) {
 	return json.Marshal(out)
 }
 
-func (t *SkillUseTool) lookup(name string) *skills.Skill {
-	for _, s := range t.lib.ForFrame(t.frame) {
+func lookupSkillForFrame(lib *skills.Library, frameName, name string) *skills.Skill {
+	for _, s := range lib.ForFrame(frameName) {
 		if s != nil && s.Name == name {
 			return s
 		}
@@ -150,9 +150,9 @@ func (t *SkillUseTool) lookup(name string) *skills.Skill {
 	return nil
 }
 
-func (t *SkillUseTool) availableNames() []string {
+func availableSkillNames(lib *skills.Library, frameName string) []string {
 	names := make([]string, 0)
-	for _, s := range t.lib.ForFrame(t.frame) {
+	for _, s := range lib.ForFrame(frameName) {
 		if s != nil {
 			names = append(names, s.Name)
 		}

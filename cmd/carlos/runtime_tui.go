@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -22,11 +21,9 @@ import (
 	"github.com/georgebuilds/carlos/internal/config"
 	"github.com/georgebuilds/carlos/internal/farewell"
 	"github.com/georgebuilds/carlos/internal/frame"
-	"github.com/georgebuilds/carlos/internal/memory"
-	"github.com/georgebuilds/carlos/internal/projectctx"
+	"github.com/georgebuilds/carlos/internal/providers"
 	"github.com/georgebuilds/carlos/internal/research"
-	"github.com/georgebuilds/carlos/internal/skills"
-	"github.com/georgebuilds/carlos/internal/skills/skillwire"
+	"github.com/georgebuilds/carlos/internal/runtime"
 	"github.com/georgebuilds/carlos/internal/tools"
 	"github.com/georgebuilds/carlos/internal/tui/chat"
 	"github.com/georgebuilds/carlos/internal/tui/chatglue"
@@ -175,24 +172,28 @@ func runDefault(cfg *config.Config, sessionID string) error {
 	var janitorWG sync.WaitGroup
 	defer janitorWG.Wait()
 
-	d, err := buildDispatchForFrame(cfg, pleaseOptions{}, activeFrameForDispatch(cfg, ""))
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+
+	cwd, _ := os.Getwd()
+	rt, err := runtime.Assemble(ctx, runtime.AssembleOptions{
+		ConfigStore: cfgStore,
+		EnvFrame:    os.Getenv("CARLOS_FRAME"),
+		Cwd:         cwd,
+		Home:        home,
+		Log:         log,
+		DiagWriter:  diagWriter,
+	})
 	if err != nil {
 		return err
 	}
+	defer rt.Close()
 	trace.Mark("dispatch_ready")
-
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer cancel()
 
 	if report, err := agent.Recover(ctx, log); err == nil && len(report.Orphaned) > 0 {
 		notices = append(notices, fmt.Sprintf("recovered %d orphaned agent(s) from prior session", len(report.Orphaned)))
 	}
 
-	// Phase R: fresh session per invocation by default. -c/-r flag
-	// path resolved sessionID upstream; empty means "mint a new
-	// ULID-keyed session". The conversation persists in the event
-	// log forever; the user picks which one to continue via the
-	// `carlos -r` picker or `/resume` slash command in chat.
 	defaultAgentID := sessionID
 	if defaultAgentID == "" {
 		minted, err := mintSessionID(time.Now().UTC())
@@ -201,606 +202,50 @@ func runDefault(cfg *config.Config, sessionID string) error {
 		}
 		defaultAgentID = minted
 	}
-	createdNew, err := ensureDefaultAgent(ctx, log, defaultAgentID, d.name, d.model, cfg.UserName)
+	createdNew, err := ensureDefaultAgent(ctx, log, defaultAgentID, rt.Dispatch.Name, rt.Dispatch.Model, cfg.UserName)
 	if err != nil {
 		return err
 	}
 	trace.Mark("agent_ready")
 	if createdNew {
-		// Brand-new thread: kick the empty-orphan janitor in the
-		// background. Same trigger condition as the pre-9f inline
-		// prune (fires exactly as often), just off the boot path so
-		// a large state.db can't delay the first frame.
 		startJanitorPrune(ctx, log, diagWriter, &janitorWG)
 	}
 
-	// Load the skill library before registry construction so the
-	// skill_use tool can ship with the bundled + user-installed
-	// catalog. Without this the model has no execution path for the
-	// "Available skills" sysprompt block — it would know the names
-	// but couldn't fetch the body of instructions. LoadFromConfig
-	// walks the five canonical disk paths and overlays the binary's
-	// embedded starter pack last, so a fresh install still sees the
-	// shipped calendar skill without manual copy. Failures aren't
-	// fatal; the chat boots either way.
-	skillsLib, _ := skills.LoadFromConfig(cfg, "")
-
-	// Phase F-11: thread the frame list + active frame through so the
-	// notes_* / obsidian_* tools can default to the active frame's
-	// vault_subtree and fan out across every configured frame on
-	// cross-frame queries.
-	baseReg := tools.NewDefaultRegistryWithIdentity("", cfg.Vault, cfg.Frames, cfg.Frames.Active, tools.ProviderSummariesFromConfig(cfg.Providers), cfg.UserName, cfg.Todos)
-	baseReg.Register(tools.NewSkillUseTool(skillsLib, cfg.Frames.Active))
-	// Auto-format files after write/edit (opt-out via config.formatter).
-	tools.EnableFormatter(baseReg, tools.NewFormatter(cfg.Formatter))
-	// MCP v1: connect every configured MCP server enabled for the
-	// active frame and register each discovered tool under the
-	// "<server>__<tool>" namespace. Failures don't block boot - the
-	// user sees the warning on stderr and the rest of the catalog
-	// keeps wiring up. Sessions are closed on session end via defer.
-	mcpServers, mcpClose, mcpCount := wireMCP(ctx, diagWriter, cfg.MCP, cfg.Frames.Active, baseReg)
-	defer mcpClose()
-	if mcpCount > 0 {
-		notices = append(notices, fmt.Sprintf("mcp: registered %d tool(s) from %d server(s)", mcpCount, len(cfg.MCP.Servers)))
+	if rt.MCPCount > 0 {
+		notices = append(notices, fmt.Sprintf("mcp: registered %d tool(s) from %d server(s)", rt.MCPCount, len(cfg.MCP.Servers)))
 	}
-	// Per-turn tool narrowing: hide MCP tools the user has not allowlisted,
-	// then cap to the model's tool limit. Shared by every loop this session
-	// builds (initial, /model swap, frame swap). The boot notice fires when
-	// the exposed set already overflows the active model's cap.
-	// Lock-guarded availability snapshot: the per-turn selector reads it on
-	// the agent-loop goroutine while the /mcp overlay edits it on the UI
-	// goroutine, so both go through mcpAvailability rather than racing on
-	// cfg.MCP directly.
+	notices = append(notices, rt.ProjectWarnings...)
+	if rt.FrameResolved && rt.FrameResolution.Warning != "" {
+		notices = append(notices, fmt.Sprintf("%s; using %s (%s)", rt.FrameResolution.Warning, rt.FrameResolution.Frame, rt.FrameResolution.Reason))
+	}
+
 	mcpAvail := newMCPAvailability(cfg.MCP)
-	toolSelector := newToolSelector(mcpAvail, d.name, diagWriter)
-	// Connection snapshot for the /mcp overlay (servers connect at boot).
-	connectedMCP := connectedSet(mcpServers)
-	// Read-only snapshot for the /mcp listing: which configured servers
-	// connected at boot and how many tools each contributed. Built once
-	// (servers connect only at startup) and handed to the chat as a
-	// closure so /mcp can annotate live state without the chat package
-	// importing internal/mcp's session types. Per-server tool counts come
-	// from the registry's "<server>__<tool>" namespacing, so there's no
-	// extra round-trip to the servers.
-	mcpStatusFn := buildMCPStatusFn(cfg.MCP, cfg.Frames.Active, mcpServers, baseReg)
-	sup := agent.NewSupervisor(log, d.provider, baseReg)
+	mcpAvail.setFrame(cfg.MCP, rt.FrameName)
+	toolSelector := runtime.NewToolSelectorDynamic(mcpAvail, rt.LiveProviderName, diagWriter)
+	connectedMCP := connectedSet(rt.MCPServers)
+
+	sup := agent.NewSupervisor(log, rt.Dispatch.Provider, rt.BaseReg)
 	sup.Run(ctx)
 	defer sup.Shutdown()
-
-	// Keep the chat-default agent alive so Recover doesn't orphan
-	// it on the next carlos invocation. The supervisor's heartbeat
-	// ticker (5s emit, 10s stale tolerance) ticks for as long as
-	// this process is up.
 	sup.StartHeartbeat(ctx, defaultAgentID)
 
-	// Parent's registry = baseReg + the Agent delegation tool. This
-	// is the same shape carlos please uses (runtime_headless.go);
-	// without it the interactive TUI model literally cannot reach
-	// Supervisor.Spawn and the /agents view stays empty even when
-	// the active frame is in orchestrator mode. Sub-agents inherit
-	// the BASE registry (no Agent tool) so they can't further
-	// delegate; that's enforced by Supervisor.Spawn's depth cap
-	// independently, but keeping the child registry tool-list
-	// honest avoids a confusing tool spec the child can't use.
-	parentReg := tools.NewRegistry()
-	for _, t := range baseReg.All() {
-		parentReg.Register(t)
-	}
-	parentReg.Register(agent.NewAgentTool(sup))
-
-	// Phase 11 slice 11f: wire the research engine off the same
-	// provider + web tools the chat already uses. nil-safe - the
-	// chat-side /research handler echoes "not wired" when this is
-	// missing, so a degenerate registry (e.g. without web tools)
-	// just disables the feature rather than crashing.
-	researchEngine := buildResearchEngine(d.provider, d.model, baseReg)
-	// Phase 11 slice 11h: a GOOD research run can surface a reusable
-	// skill candidate through the SAME induction + approval pipeline
-	// coding sessions use. Best-effort and gated inside SpawnResearch;
-	// nil-safe (no engine = no proposer). Failures land in the diag log,
-	// never on the research run.
-	if researchEngine != nil {
-		var existing []string
-		if skillsLib != nil {
-			existing = skillsLib.Descriptions()
-		}
-		researchEngine.SkillProposer = skillwire.NewResearchSkillProposer(
-			log, skills.NewInducer(d.provider), d.model, existing,
-			func(msg string) { fmt.Fprintln(diagWriter, "[research-induction] "+msg) },
-		)
-	}
-
-	src := chat.NewMemTextSource()
-	approver := chat.NewTUIApprover()
-	defer approver.Close()
-	// Phase T-1/T-2: the loop sees a LayeredApprover that auto-
-	// approves the hardcoded read-only allowlist (notes_*,
-	// read/grep/glob/ls, git_status, …) AND - when the cwd is
-	// trusted via the workspace store - a small set of read-only
-	// bash verbs (git status/diff/log/…, ls, pwd, cat, head, tail,
-	// wc, file, which, echo). Everything else falls through to the
-	// TUI prompt. The TUI surface still gets the bare approver via
-	// WithTUIApprover so the in-process y/N channel stays wired.
-	layered := agent.NewLayeredApprover(approver, agent.DefaultBuiltinAllow, nil)
-	layered.SetMCPAutoApprove(mcpAutoApproveSet(cfg.MCP))
-	var trustPolicy *workspace.Policy
-	cwd, err := os.Getwd()
-	if err == nil {
-		trustPolicy = workspace.NewPolicy(
-			workspace.NewStore(workspace.DefaultPath()), cwd,
-		)
-		layered.SetWorkspacePolicy(trustPolicy)
-	}
-	// Phase F-12: plug the cross-frame detector. Active frame name +
-	// every frame's on-disk root. write/edit calls landing in a
-	// non-active frame's subtree get forced through the prompt path
-	// with the cross-frame audit reason.
-	if home != "" && len(cfg.Frames.List) > 0 {
-		subtrees := make(map[string]string, len(cfg.Frames.List))
-		for _, f := range cfg.Frames.List {
-			subtrees[f.Name] = frame.PathsFor(home, f.Name).Root
-		}
-		activeName := cfg.Frames.Active
-		if activeName == "" {
-			activeName = cfg.Frames.Default
-		}
-		layered.SetFrameSubtrees(activeName, subtrees)
-	}
-	// Phase F-12 (Fix 4): subagents inherit the parent's layered
-	// approver so a child writing into a non-active frame's subtree
-	// trips the same cross-frame WRITE prompt the parent would have
-	// seen. Without this the child runs under AutoApprover and a parent
-	// in frame `work` could delegate a write into `personal` with no
-	// audit hit. The supervisor stores the approver by reference, so the
-	// SetFrameSubtrees call on /frame switch propagates to in-flight
-	// children automatically.
-	sup.SetSubAgentApprover(layered)
-	// Identity prompt: tells the model it is carlos (Gemini in
-	// particular otherwise answers "I am Gemini" to "what's your
-	// name?"). Also folds in AGENTS.md / CLAUDE.md from cwd up to
-	// the git root via projectctx so the model sees house rules
-	// without the user having to paste them per session.
-	chatCwd := ""
-	chatProjectCtx := ""
-	if cwd != "" {
-		chatCwd = cwd
-		if pc, err := projectctx.LoadFromCwd(cwd); err == nil && pc != nil {
-			chatProjectCtx = pc.Combined
-			notices = append(notices, pc.Warnings...)
-		}
-	}
-
-	// Phase F: resolve the session's active frame. The chat path has no
-	// CLI flag of its own (users switch with /frame), so ResolveActive
-	// here walks CARLOS_FRAME env -> cwd_hint match -> persisted
-	// active -> default. The frame supplies the sysprompt append + the
-	// header pill. When migration has just synthesised a personal
-	// frame, this always returns it.
-	resolution, frameOK := frame.ResolveActive(&cfg.Frames, frame.Input{
-		Env: os.Getenv("CARLOS_FRAME"),
-		Cwd: cwd,
-	})
-	// Surface any "you typed something we couldn't honor" warning at
-	// startup so the user knows their CARLOS_FRAME / -f was ignored
-	// instead of silently booting under the wrong frame.
-	if frameOK && resolution.Warning != "" {
-		notices = append(notices, fmt.Sprintf("%s; using %s (%s)", resolution.Warning, resolution.Frame, resolution.Reason))
-	}
-	// Phase F live-swap state. liveLoop holds the currently-running
-	// chatglue.Loop; liveDispatch mirrors d so /whoami reflects the
-	// currently-active provider + model after a swap. swapLoop is
-	// filled in once the initial Loop is constructed further down;
-	// SwitchActive captures the var so it can call the eventual
-	// closure even though the Loop needs the systemPrompt which needs
-	// frameInfo which needs frameOK to be resolved first.
-	var (
-		loopMu          sync.Mutex
-		liveLoop        *chatglue.Loop
-		liveDispatch    = d
-		activeFrameName string
-		swapLoop        func(name string) error
-		swapModel       func(provider, model string) (string, string, error)
-	)
-	// Point carlos_about at the live dispatch so the introspection
-	// tool's "active" section reports the currently-running provider +
-	// model after a mid-session /model swap. Without this, the tool
-	// reads the frame config's Provider/Model fields - which are never
-	// mutated by swapModel - and the model parrots the original
-	// session-start identity back to the user even though dispatch is
-	// going to the freshly-chosen model. (See the v0.7.7 release notes
-	// for the swap path; the gap was that liveDispatch fed Identity()
-	// for the header but no path fed it to the carlos_about tool.)
-	if tool, ok := baseReg.Get("carlos_about"); ok {
-		if about, ok := tool.(*tools.CarlosAboutTool); ok {
-			about.SetLiveDispatch(func() (string, string) {
-				loopMu.Lock()
-				defer loopMu.Unlock()
-				if liveDispatch == nil {
-					return "", ""
-				}
-				return liveDispatch.name, liveDispatch.model
-			})
-		}
-	}
-	var activeFrame frame.Frame
-	frameInfo := agent.FrameInfo{}
-	frameUI := chat.FrameUI{}
-	if frameOK {
-		if f := cfg.Frames.Find(resolution.Frame); f != nil {
-			activeFrame = *f
-			activeFrameName = activeFrame.Name
-			frameInfo = agent.FrameInfo{
-				Name:         activeFrame.Name,
-				Append:       activeFrame.SystemPromptAppend,
-				Mode:         frame.EffectiveMode(activeFrame),
-				VaultPath:    cfg.Vault.Path,
-				VaultFormat:  tools.ResolveVaultFormat(cfg.Vault),
-				VaultSubtree: activeFrame.VaultSubtree,
-				CwdHints:     activeFrame.CwdHints,
-				Capabilities: extractCapabilityBackends(activeFrame),
-				Skills:       summariseSkills(skillsLib, activeFrame.Name),
-			}
-			// Wire the supervisor's spawn cap to the active frame's
-			// mode at session boot. Without this the sysprompt would
-			// say "delegate aggressively" while the supervisor still
-			// enforced the legacy hard ceiling (or refused everything
-			// because the default flipped to solo).
-			sup.SetMode(frame.EffectiveMode(activeFrame))
-			// Also hand the active model through as the supervisor's
-			// fallback for sub-agents. The chat-side `agent`
-			// delegation tool builds SpawnContracts without a Model
-			// field; without this the child's first provider call
-			// went out with an empty model id and OpenRouter rejected
-			// with HTTP 400.
-			sup.SetDefaultModel(d.model)
-			frameUI = chat.FrameUI{
-				Active:    activeFrame.Name,
-				Glyph:     activeFrame.Glyph,
-				Accent:    activeFrame.Accent,
-				Mode:      frame.EffectiveMode(activeFrame),
-				Available: cfg.Frames.Names(),
-				SwitchActive: func(name string) error {
-					updated, err := switchActiveFrameInStore(cfgStore, name)
-					if err != nil {
-						return err
-					}
-					loopMu.Lock()
-					activeFrameName = name
-					loopMu.Unlock()
-					// Keep the supervisor's spawn cap aligned with the
-					// new frame's mode. Without this update the cap
-					// would still reflect the previous frame until the
-					// next session restart.
-					if nf := updated.Frames.Find(name); nf != nil {
-						sup.SetMode(frame.EffectiveMode(*nf))
-					}
-					if swapLoop != nil {
-						return swapLoop(name)
-					}
-					return nil
-				},
-				SwitchMode: func(mode string) error {
-					loopMu.Lock()
-					targetFrame := activeFrameName
-					loopMu.Unlock()
-					if targetFrame == "" {
-						targetFrame = activeFrame.Name
-					}
-					if _, err := switchFrameModeInStore(cfgStore, targetFrame, mode); err != nil {
-						return err
-					}
-					sup.SetMode(mode)
-					return nil
-				},
-				Capabilities: extractCapabilityBackends(activeFrame),
-				MatchCwd: func(cwd string) string {
-					snap := cfgStore.Snapshot()
-					res, ok := frame.ResolveActive(&snap.Frames, frame.Input{Cwd: cwd})
-					if !ok {
-						return ""
-					}
-					if res.Reason != frame.ReasonCwdHintExact && res.Reason != frame.ReasonCwdHintMultiple {
-						return ""
-					}
-					loopMu.Lock()
-					curFrame := activeFrameName
-					loopMu.Unlock()
-					if curFrame == "" {
-						curFrame = activeFrame.Name
-					}
-					if res.Frame == curFrame {
-						return ""
-					}
-					return res.Frame
-				},
-				AddFrame: func(f frame.Frame) error {
-					_, err := addFrameInStore(cfgStore, f)
-					return err
-				},
-				RefreshAvailable: func() []string {
-					// Source-of-truth refresh: every Ctrl+F open re-
-					// reads cfgStore so a frame added via the wizard,
-					// /frame new <name>, OR an out-of-band edit of
-					// ~/.carlos/config.yaml shows up in the switcher
-					// without an app restart.
-					snap, err := cfgStore.Reload()
-					if err != nil {
-						snap = cfgStore.Snapshot()
-					}
-					return snap.Frames.Names()
-				},
-				PersonalTemplate: func() frame.Frame {
-					snap := cfgStore.Snapshot()
-					if p := snap.Frames.Find(frame.DefaultPersonalName); p != nil {
-						return *p
-					}
-					return frame.Frame{}
-				},
-				Identity: func() (string, string) {
-					loopMu.Lock()
-					defer loopMu.Unlock()
-					return liveDispatch.name, liveDispatch.model
-				},
-				LookupFrame: func(name string) (chat.FrameUIUpdate, bool) {
-					snap := cfgStore.Snapshot()
-					f := snap.Frames.Find(name)
-					if f == nil {
-						return chat.FrameUIUpdate{}, false
-					}
-					return chat.FrameUIUpdate{
-						Glyph:        f.Glyph,
-						Accent:       f.Accent,
-						Mode:         frame.EffectiveMode(*f),
-						Capabilities: extractCapabilityBackends(*f),
-					}, true
-				},
-				SwitchModel: func(provider, model string) (string, string, error) {
-					if swapModel == nil {
-						return "", "", fmt.Errorf("model swap not wired")
-					}
-					return swapModel(provider, model)
-				},
-				ModelCompletions: func(partial string) []string {
-					return modelCompletionsFor(cfgStore.Snapshot(), partial)
-				},
-				SkillsCatalog: func() []chat.SkillCatalogEntry {
-					if skillsLib == nil {
-						return nil
-					}
-					loopMu.Lock()
-					curFrame := activeFrameName
-					loopMu.Unlock()
-					if curFrame == "" {
-						curFrame = activeFrame.Name
-					}
-					out := make([]chat.SkillCatalogEntry, 0)
-					for _, s := range skillsLib.ForFrame(curFrame) {
-						if s == nil {
-							continue
-						}
-						out = append(out, chat.SkillCatalogEntry{
-							Name:        s.Name,
-							Description: s.Description,
-							Backend:     s.Backend,
-						})
-					}
-					return out
-				},
-			}
-		}
-	}
-	_ = activeFrame // referenced by Phase F-9 provider re-resolution slice
-
-	systemPrompt := agent.SystemPromptWithFrame(cfg.UserName, chatCwd, chatProjectCtx, frameInfo)
-	liveSystem := systemPrompt
-
-	loop := chatglue.NewLoop(chatglue.Config{
-		Provider:   d.provider,
-		Model:      d.model,
-		Tools:      parentReg,
-		Approver:   layered,
-		System:     liveSystem,
-		ToolSelect: toolSelector,
-	}, log, src, defaultAgentID)
-	if err := loop.Start(ctx); err != nil {
-		return err
-	}
-	liveLoop = loop
-	defer func() {
-		loopMu.Lock()
-		l := liveLoop
-		loopMu.Unlock()
-		l.Stop()
-	}()
-	swapLoop = func(newFrameName string) error {
-		curCfg := cfgStore.Snapshot()
-		f := curCfg.Frames.Find(newFrameName)
-		if f == nil {
-			return fmt.Errorf("unknown frame: %s", newFrameName)
-		}
-		newDispatch, err := buildDispatchForFrame(curCfg, pleaseOptions{provider: f.Provider, model: f.Model}, f)
-		if err != nil {
-			return fmt.Errorf("rebuild dispatch: %w", err)
-		}
-		newInfo := agent.FrameInfo{
-			Name:         f.Name,
-			Append:       f.SystemPromptAppend,
-			Mode:         frame.EffectiveMode(*f),
-			VaultPath:    curCfg.Vault.Path,
-			VaultFormat:  tools.ResolveVaultFormat(curCfg.Vault),
-			VaultSubtree: f.VaultSubtree,
-			CwdHints:     f.CwdHints,
-			Capabilities: extractCapabilityBackends(*f),
-			Skills:       summariseSkills(skillsLib, f.Name),
-		}
-		newSys := agent.SystemPromptWithFrame(curCfg.UserName, chatCwd, chatProjectCtx, newInfo)
-		newLoop := chatglue.NewLoop(chatglue.Config{
-			Provider:   newDispatch.provider,
-			Model:      newDispatch.model,
-			Tools:      parentReg,
-			Approver:   layered,
-			System:     newSys,
-			ToolSelect: toolSelector,
-		}, log, src, defaultAgentID)
-		if err := newLoop.Start(ctx); err != nil {
-			return fmt.Errorf("start new loop: %w", err)
-		}
-		loopMu.Lock()
-		old := liveLoop
-		liveLoop = newLoop
-		liveDispatch = newDispatch
-		liveSystem = newSys
-		loopMu.Unlock()
-		old.Stop()
-		// Refresh the cross-frame approver's notion of which frame is
-		// active so write/edit prompts label the new frame correctly.
-		if len(curCfg.Frames.List) > 0 && home != "" {
-			subtrees := make(map[string]string, len(curCfg.Frames.List))
-			for _, fr := range curCfg.Frames.List {
-				subtrees[fr.Name] = frame.PathsFor(home, fr.Name).Root
-			}
-			layered.SetFrameSubtrees(newFrameName, subtrees)
-		}
-		return nil
-	}
-	// swapModel mirrors swapLoop's atomic chatglue.Loop rebuild but
-	// pivots on (provider, model) instead of a frame name. Empty
-	// provider means "keep the active provider, swap only the model"
-	// — the most common case for OpenRouter users hopping between
-	// catalog entries. Returns the resolved (provider, model) so the
-	// slash echo can confirm exactly what landed (useful when the
-	// caller passed a bare model and the provider was inferred).
-	swapModel = func(reqProvider, reqModel string) (string, string, error) {
-		if strings.TrimSpace(reqModel) == "" {
-			return "", "", fmt.Errorf("model is required (got empty)")
-		}
-		loopMu.Lock()
-		curName := liveDispatch.name
-		loopMu.Unlock()
-		provName := strings.TrimSpace(reqProvider)
-		if provName == "" {
-			provName = curName
-		}
-		curCfg := cfgStore.Snapshot()
-		newDispatch, err := buildDispatchForFrame(curCfg, pleaseOptions{
-			provider: provName,
-			model:    strings.TrimSpace(reqModel),
-		}, activeFrameForDispatch(curCfg, ""))
-		if err != nil {
-			return "", "", fmt.Errorf("rebuild dispatch: %w", err)
-		}
-		// Re-derive sysprompt + skill summaries against the CURRENT
-		// active frame so the new turn sees the same frame context as
-		// the prior one (model swaps preserve frame; frame swaps go
-		// through swapLoop).
-		var newInfo agent.FrameInfo
-		if af := curCfg.Frames.Find(curCfg.Frames.Active); af != nil {
-			newInfo = agent.FrameInfo{
-				Name:         af.Name,
-				Append:       af.SystemPromptAppend,
-				Mode:         frame.EffectiveMode(*af),
-				VaultPath:    curCfg.Vault.Path,
-				VaultFormat:  tools.ResolveVaultFormat(curCfg.Vault),
-				VaultSubtree: af.VaultSubtree,
-				CwdHints:     af.CwdHints,
-				Capabilities: extractCapabilityBackends(*af),
-				Skills:       summariseSkills(skillsLib, af.Name),
-			}
-		}
-		newSys := agent.SystemPromptWithFrame(curCfg.UserName, chatCwd, chatProjectCtx, newInfo)
-		newLoop := chatglue.NewLoop(chatglue.Config{
-			Provider:   newDispatch.provider,
-			Model:      newDispatch.model,
-			Tools:      parentReg,
-			Approver:   layered,
-			System:     newSys,
-			ToolSelect: toolSelector,
-		}, log, src, defaultAgentID)
-		if err := newLoop.Start(ctx); err != nil {
-			return "", "", fmt.Errorf("start new loop: %w", err)
-		}
-		loopMu.Lock()
-		old := liveLoop
-		liveLoop = newLoop
-		liveDispatch = newDispatch
-		liveSystem = newSys
-		loopMu.Unlock()
-		old.Stop()
-		// Keep the supervisor's default model in sync so sub-agents
-		// spawned after the swap inherit the freshly-chosen model.
-		sup.SetDefaultModel(newDispatch.model)
-		// Update the persisted agents table row so a future session
-		// resume + projection rebuild lands on the freshly-chosen
-		// model. The in-memory header read goes through Identity()
-		// (see headerState in internal/tui/chat/view.go), so the user
-		// sees the swap immediately without a state_change event.
-		_ = log.UpdateAgentModel(ctx, defaultAgentID, newDispatch.model)
-		// Persist the choice into config so a brand-new session (fresh
-		// ULID, not a resume) also boots on this model. UpdateAgentModel
-		// above only sticks for THIS agent; buildDispatchForFrame on the
-		// next boot reads config, so the choice must land there too.
-		// Best-effort, like UpdateAgentModel: the in-session swap already
-		// succeeded, so a Save failure must not present as a failed switch.
-		_, _ = persistModelChoiceInStore(cfgStore, newDispatch.name, newDispatch.model)
-		return newDispatch.name, newDispatch.model, nil
-	}
-
-	// Phase 9 slice 9j: build the summarizer the chat-side /compact verb
-	// uses. The provider is always non-nil at this point (runDefault
-	// returns early if buildDispatch failed), so we can always wire an
-	// LLM-backed summarizer; chat.WithSummarizer's nil-check is the
-	// safety net for tests + dev-aid callers, not this path.
-	summarizer := memory.LLMSummarizer{Provider: d.provider, Model: d.model}
-
-	// Phase U: user-shell manager scoped to this chat session. The
-	// chat surface routes "!cmd" submissions here; the Manager writes
-	// EvtUserShellStart/End events into the same log the chat is
-	// already reading from, so the model context projection picks
-	// them up on the next turn for free.
-	//
-	// F-17 + v0.7.3 bug fix: per-job logs ALWAYS land under a frame's
-	// JobsDir. Previously this was conditional on activeFrame.Name
-	// being non-empty AND $HOME resolving; either branch failing
-	// silently dropped jobs into the legacy ~/.carlos/usershell
-	// directory, which the next session's farewell migration then
-	// shoveled into the per-frame tree. The cycle repeated every
-	// boot ("migrated N shell jobs to per-frame layout"). Now we
-	// resolve a frame name (active → "personal" fallback) and a
-	// home (resolved → "" fallback handled inside Manager) so the
-	// OutputDir is always set; usershell.defaultOutputDir() also
-	// targets the per-frame personal layout as a belt-and-braces
-	// guard for any caller that doesn't pass an explicit option.
-	usershellFrame := activeFrame.Name
+	// Phase U + background bash: construct shellMgr and bgShell BEFORE
+	// BuildParentRegistry and loop.Start so parentReg receives its own value
+	// copies of BashTool/BashOutput/KillShell atomically and sub-agents stay
+	// isolated on synchronous bash.
+	usershellFrame := rt.FrameName
 	if usershellFrame == "" {
 		usershellFrame = frame.DefaultPersonalName
 	}
 	shellOpts := usershell.Options{Log: log, FrameName: usershellFrame}
-	if home, herr := os.UserHomeDir(); herr == nil {
+	if home != "" {
 		shellOpts.OutputDir = frame.PathsFor(home, usershellFrame).JobsDir
+	} else if uhome, herr := os.UserHomeDir(); herr == nil {
+		shellOpts.OutputDir = frame.PathsFor(uhome, usershellFrame).JobsDir
 	}
 	shellMgr := usershell.New(shellOpts)
 	defer shellMgr.Close()
-	// Background bash: let the model dispatch detached jobs (bash
-	// run_in_background) that keep running while the chat continues, then
-	// poll with BashOutput / stop with KillShell. The dispatcher reuses the
-	// same job engine as the user's `!cmd` and tracks agent-owned ids so a
-	// later wake-on-completion path can react only to the model's own jobs.
-	// Wired onto parentReg (the interactive chat agent); sub-agents keep
-	// synchronous bash. parentReg is a shared pointer reused across every
-	// chatglue.Loop rebuild, so enabling once here holds for the session.
 	bgShell := usershell.NewBackgroundDispatcher(shellMgr)
-	tools.EnableBackgroundShell(parentReg, bgShell)
-	// Wake-on-completion: subscribe to the job engine's terminal-completion
-	// feed once for the session. When an agent-dispatched background job
-	// finishes, append a wake event to the stream of the agent that
-	// dispatched it (OwnerOf), so the wake follows a /agents switch instead
-	// of always hitting the boot-time default. chatglue's loop consumes the
-	// event on the same goroutine that handles user messages, so the model
-	// reacts without the user prompting again - serialized politely behind
-	// any in-flight turn. The user's own `!cmd &` jobs never flow through
-	// the dispatcher, so they stay passive (output still folds into the next
-	// turn via buildHistory). The dedicated completion feed (not Subscribe)
-	// means a chatty job's output chunks can't crowd out the wake.
 	go func() {
 		completions, unsub := shellMgr.SubscribeCompletions()
 		defer unsub()
@@ -826,6 +271,179 @@ func runDefault(cfg *config.Config, sessionID string) error {
 			}
 		}
 	}()
+
+	parentReg := rt.BuildParentRegistry(sup, bgShell)
+
+	src := chat.NewMemTextSource()
+	approver := chat.NewTUIApprover()
+	defer approver.Close()
+	layered := agent.NewLayeredApprover(approver, agent.DefaultBuiltinAllow, nil)
+	layered.SetMCPAutoApprove(mcpAutoApproveSet(cfg.MCP))
+	var trustPolicy *workspace.Policy
+	if cwd != "" {
+		trustPolicy = workspace.NewPolicy(
+			workspace.NewStore(workspace.DefaultPath()), cwd,
+		)
+		layered.SetWorkspacePolicy(trustPolicy)
+	}
+	if len(rt.FrameSubtrees) > 0 {
+		layered.SetFrameSubtrees(rt.FrameName, rt.FrameSubtrees)
+	}
+	sup.SetSubAgentApprover(layered)
+
+	if rt.Dispatch != nil {
+		sup.SetDefaultModel(rt.Dispatch.Model)
+	}
+
+	ctrl := &tuiRuntimeController{
+		ctx:             ctx,
+		cfgStore:        cfgStore,
+		rt:              rt,
+		sup:             sup,
+		parentReg:       parentReg,
+		layered:         layered,
+		mcpAvail:        mcpAvail,
+		toolSelector:    toolSelector,
+		log:             log,
+		src:             src,
+		defaultAgentID:  defaultAgentID,
+		cwd:             cwd,
+		liveSystem:      rt.SystemPrompt,
+		activeFrameName: rt.FrameName,
+	}
+
+	mcpStatusFn := func() []chat.MCPServerStatus {
+		snap := cfgStore.Snapshot()
+		fn := buildMCPStatusFn(snap.MCP, ctrl.liveFrameName(), rt.MCPServers, parentReg)
+		if fn == nil {
+			return nil
+		}
+		return fn()
+	}
+
+	var activeFrame frame.Frame
+	frameUI := chat.FrameUI{}
+	if rt.ActiveFrame != nil {
+		activeFrame = *rt.ActiveFrame
+		sup.SetMode(frame.EffectiveMode(activeFrame))
+		frameUI = chat.FrameUI{
+			Active:    activeFrame.Name,
+			Glyph:     activeFrame.Glyph,
+			Accent:    activeFrame.Accent,
+			Mode:      frame.EffectiveMode(activeFrame),
+			Available: cfg.Frames.Names(),
+			SwitchActive: func(name string) error {
+				return ctrl.switchActive(name)
+			},
+			SwitchMode: func(mode string) error {
+				targetFrame := ctrl.liveFrameName()
+				if targetFrame == "" {
+					targetFrame = activeFrame.Name
+				}
+				if _, err := switchFrameModeInStore(cfgStore, targetFrame, mode); err != nil {
+					return err
+				}
+				sup.SetMode(mode)
+				return nil
+			},
+			Capabilities: extractCapabilityBackends(activeFrame),
+			MatchCwd: func(cwd string) string {
+				snap := cfgStore.Snapshot()
+				res, ok := frame.ResolveActive(&snap.Frames, frame.Input{Cwd: cwd})
+				if !ok {
+					return ""
+				}
+				if res.Reason != frame.ReasonCwdHintExact && res.Reason != frame.ReasonCwdHintMultiple {
+					return ""
+				}
+				curFrame := ctrl.liveFrameName()
+				if curFrame == "" {
+					curFrame = activeFrame.Name
+				}
+				if res.Frame == curFrame {
+					return ""
+				}
+				return res.Frame
+			},
+			AddFrame: func(f frame.Frame) error {
+				_, err := addFrameInStore(cfgStore, f)
+				return err
+			},
+			RefreshAvailable: func() []string {
+				snap, err := cfgStore.Reload()
+				if err != nil {
+					snap = cfgStore.Snapshot()
+				}
+				return snap.Frames.Names()
+			},
+			PersonalTemplate: func() frame.Frame {
+				snap := cfgStore.Snapshot()
+				if p := snap.Frames.Find(frame.DefaultPersonalName); p != nil {
+					return *p
+				}
+				return frame.Frame{}
+			},
+			Identity: rt.LiveIdentity,
+			LookupFrame: func(name string) (chat.FrameUIUpdate, bool) {
+				snap := cfgStore.Snapshot()
+				f := snap.Frames.Find(name)
+				if f == nil {
+					return chat.FrameUIUpdate{}, false
+				}
+				return chat.FrameUIUpdate{
+					Glyph:        f.Glyph,
+					Accent:       f.Accent,
+					Mode:         frame.EffectiveMode(*f),
+					Capabilities: extractCapabilityBackends(*f),
+				}, true
+			},
+			SwitchModel: func(provider, model string) (string, string, error) {
+				return ctrl.swapModel(provider, model)
+			},
+			ModelCompletions: func(partial string) []string {
+				return modelCompletionsFor(cfgStore.Snapshot(), partial)
+			},
+			SkillsCatalog: func() []chat.SkillCatalogEntry {
+				if rt.SkillsLib == nil {
+					return nil
+				}
+				curFrame := ctrl.liveFrameName()
+				if curFrame == "" {
+					curFrame = activeFrame.Name
+				}
+				out := make([]chat.SkillCatalogEntry, 0)
+				for _, s := range rt.SkillsLib.ForFrame(curFrame) {
+					if s == nil {
+						continue
+					}
+					out = append(out, chat.SkillCatalogEntry{
+						Name:        s.Name,
+						Description: s.Description,
+						Backend:     s.Backend,
+					})
+				}
+				return out
+			},
+		}
+	}
+
+	loop := chatglue.NewLoop(chatglue.Config{
+		Provider:   rt.Dispatch.Provider,
+		Model:      rt.Dispatch.Model,
+		Tools:      parentReg,
+		Approver:   layered,
+		System:     ctrl.liveSystemPrompt(),
+		ToolSelect: toolSelector,
+	}, log, src, defaultAgentID)
+	if err := loop.Start(ctx); err != nil {
+		return err
+	}
+	ctrl.setLiveLoop(loop)
+	defer func() {
+		if l := ctrl.getLiveLoop(); l != nil {
+			l.Stop()
+		}
+	}()
 	// Phase U S7: separate ~/.carlos/shell-history file walked via
 	// ↑/↓ in shell mode. Created lazily on first Add; reads on
 	// startup so previous-session entries are available.
@@ -837,7 +455,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 	// chat doesn't need to know either; if the chat ever runs
 	// against a non-default parent id the adapter can be rebuilt.
 	childrenView := chat.ChildrenViewFunc(func() []chat.ChildSnapshot {
-		snaps := sup.SnapshotChildrenOf(ctx, defaultAgentID)
+		snaps := sup.SnapshotChildrenOf(ctx, ctrl.liveAgentID())
 		if len(snaps) == 0 {
 			return nil
 		}
@@ -859,18 +477,12 @@ func runDefault(cfg *config.Config, sessionID string) error {
 	// actually caps: baseReg + the agent tool + background-shell tools), so the
 	// exposed count matches what is advertised per turn. Placed before the
 	// chat/manage relaunch loop so it is not duplicated on a round-trip.
-	if n := capNotice(d.name, d.model, exposedToolCount(parentReg, cfg.MCP)); n != "" {
+	if n := capNotice(rt.Dispatch.Name, rt.Dispatch.Model, exposedToolCount(parentReg, cfg.MCP)); n != "" {
 		notices = append(notices, n)
 	}
 
 	for {
 		snap := cfgStore.Snapshot()
-		// Refresh the frame list each iteration so a new frame
-		// created in the previous chat session (wizard or `/frame
-		// new`) is visible in this iteration's switcher even on the
-		// chat ⇄ manage ⇄ chat round-trip. The wizard already
-		// appends to the live chat Model's mirror; this line keeps
-		// the outer-loop snapshot honest too.
 		if frameUI.Active != "" {
 			frameUI.Available = snap.Frames.Names()
 		}
@@ -879,45 +491,27 @@ func runDefault(cfg *config.Config, sessionID string) error {
 			chat.WithConfigStore(cfgStore),
 			chat.WithUserName(snap.UserName),
 			chat.WithMCPManager(&mcpManager{
-				store:     cfgStore,
-				reg:       parentReg,
-				connected: connectedMCP,
-				avail:     mcpAvail,
-				dispatch: func() (string, string) {
-					loopMu.Lock()
-					defer loopMu.Unlock()
-					if liveDispatch == nil {
-						return "", ""
-					}
-					return liveDispatch.name, liveDispatch.model
-				},
-				reapprove: func() { layered.SetMCPAutoApprove(mcpAutoApproveSet(cfgStore.Snapshot().MCP)) },
+				store:       cfgStore,
+				reg:         parentReg,
+				connected:   connectedMCP,
+				avail:       mcpAvail,
+				dispatch:    rt.LiveIdentity,
+				activeFrame: ctrl.liveFrameName,
+				reapprove:   func() { layered.SetMCPAutoApprove(mcpAutoApproveSet(cfgStore.Snapshot().MCP)) },
 			}),
-			// esc-to-interrupt: abort the current turn on the live Loop,
-			// read under loopMu so a /frame, /model, or agent swap still
-			// hits the loop that's actually running the turn.
 			chat.WithInterrupter(func() bool {
-				loopMu.Lock()
-				l := liveLoop
-				loopMu.Unlock()
-				return l.Interrupt()
+				if l := ctrl.getLiveLoop(); l != nil {
+					return l.Interrupt()
+				}
+				return false
 			}),
-			chat.WithSummarizer(summarizer),
+			chat.WithSummarizer(rt.LiveSummarizer()),
 			chat.WithUserShell(shellMgr),
 			chat.WithShellHistory(shellHistory),
 			chat.WithChildrenView(childrenView),
-			// Slice I-3 capability gate: resolved against the LIVE
-			// dispatch on every render, so /model swaps and frame
-			// switches (both rebuild liveDispatch under loopMu) flip
-			// the image-chip warn treatment without a restart.
 			chat.WithVisionProbe(func() bool {
-				loopMu.Lock()
-				defer loopMu.Unlock()
-				return liveDispatch != nil && liveDispatch.provider != nil &&
-					liveDispatch.provider.Capabilities().Vision
+				return rt.LiveCapabilities().Vision
 			}),
-			// Slice I-4: @vault/ mention tier completes from the
-			// configured vault. Empty path = tier off.
 			chat.WithVaultPath(snap.Vault.Path),
 		}
 		if frameUI.Active != "" {
@@ -926,60 +520,38 @@ func runDefault(cfg *config.Config, sessionID string) error {
 		if trustPolicy != nil {
 			opts = append(opts, chat.WithWorkspacePolicy(trustPolicy))
 		}
-		if researchEngine != nil {
-			opts = append(opts, chat.WithResearchEngine(researchEngine))
-			// Phase 11 slice 11e: when the research engine is wired,
-			// also wire the sub-agent spawner so /research takes the
-			// async path. The spawner closes over the same log + engine
-			// the chat already references; SpawnResearch handles the
-			// projection-row insert + state-change emission itself, so
-			// the chat goroutine only needs to drain the done channel.
-			engine := researchEngine // capture for the closure
+		if rt.LiveResearchEngine().Engine() != nil {
+			opts = append(opts, chat.WithResearchEngine(rt.LiveResearchEngine()))
 			opts = append(opts, chat.WithResearchSpawner(chat.SpawnFunc(
 				func(ctx context.Context, q string) (string, <-chan research.ResearchResult, error) {
-					return research.SpawnResearch(ctx, log, engine, q)
+					return rt.LiveResearchEngine().Spawn(ctx, log, q)
 				},
 			)))
-			// Phase 11 slice 11k: wire the interactive Clarify -> Brief
-			// pre-flight off the same provider + model the dispatch uses.
-			// /research then runs the pre-flight before the pipeline fans
-			// out; --no-clarify skips it.
-			opts = append(opts, chat.WithPreflight(research.Preflight{
-				Provider: d.provider,
-				Model:    d.model,
-			}))
+			opts = append(opts, chat.WithPreflightFunc(rt.LivePreflight))
 		}
 		opts = append(opts, chat.WithStartupNotices(notices))
 		opts = append(opts, chat.WithDiagWriter(diagWriter))
 		opts = append(opts, chat.WithMCPStatus(mcpStatusFn))
 		if trace != nil {
-			// Slice 9f: stamp the final boot checkpoint when the chat
-			// composes its first frame. Finish is idempotent, so the
-			// chat<->manage re-entry loop can't double-print.
 			opts = append(opts, chat.WithFirstRenderHook(func() {
 				trace.Finish("first_frame")
 			}))
 		}
-		m := chat.New(log, defaultAgentID, src, opts...)
+		m := chat.New(log, ctrl.liveAgentID(), src, opts...)
 		if _, err := m.Run(); err != nil {
 			return fmt.Errorf("chat: %w", err)
 		}
-		// /resume picker: when the user committed a session pick, swap
-		// the current chatglue.Loop for one bound to the chosen agent
-		// id and re-enter the chat loop on the same iteration so the
-		// new transcript backfills inline.
 		if picked := m.ResumeRequested(); picked != "" {
-			loopMu.Lock()
-			old := liveLoop
-			curDispatch := liveDispatch
-			curSystem := liveSystem
-			loopMu.Unlock()
+			old := ctrl.getLiveLoop()
+			curSystem := ctrl.liveSystemPrompt()
+			curProvName, curModel := rt.LiveIdentity()
+			curProv := rt.LiveProvider()
 			newLoop, createdNew, err := switchResumedSession(
-				ctx, log, sup, src, old, defaultAgentID, picked,
-				curDispatch.name, cfgStore.Snapshot().UserName,
+				ctx, log, sup, src, old, ctrl.liveAgentID(), picked,
+				curProvName, cfgStore.Snapshot().UserName,
 				chatglue.Config{
-					Provider:   curDispatch.provider,
-					Model:      curDispatch.model,
+					Provider:   curProv,
+					Model:      curModel,
 					Tools:      parentReg,
 					Approver:   layered,
 					System:     curSystem,
@@ -996,9 +568,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 				startJanitorPrune(ctx, log, diagWriter, &janitorWG)
 			}
 			defaultAgentID = picked
-			loopMu.Lock()
-			liveLoop = newLoop
-			loopMu.Unlock()
+			ctrl.setResumedSession(picked, newLoop)
 			continue
 		}
 		if !m.OpenManageRequested() {
@@ -1372,4 +942,190 @@ func seedChatDevAid(log *agent.SQLiteEventLog, agentID string) error {
 		return err
 	}
 	return nil
+}
+
+type tuiRuntimeController struct {
+	ctx            context.Context
+	cfgStore       *config.Store
+	rt             *runtime.Runtime
+	sup            *agent.Supervisor
+	parentReg      *tools.Registry
+	layered        *agent.LayeredApprover
+	mcpAvail       *mcpAvailability
+	toolSelector   func([]providers.ToolSpec, string) []providers.ToolSpec
+	log            *agent.SQLiteEventLog
+	src            chatglue.TextSource
+	defaultAgentID string
+	cwd            string
+
+	// Optional hook in tests to observe or fail loop startup with the
+	// bound agentID.
+	startLoop func(chatglue.Config, string) (*chatglue.Loop, error)
+
+	loopMu          sync.Mutex
+	liveLoop        *chatglue.Loop
+	liveSystem      string
+	activeFrameName string
+}
+
+func (c *tuiRuntimeController) liveFrameName() string {
+	c.loopMu.Lock()
+	defer c.loopMu.Unlock()
+	return c.activeFrameName
+}
+
+func (c *tuiRuntimeController) liveSystemPrompt() string {
+	c.loopMu.Lock()
+	defer c.loopMu.Unlock()
+	return c.liveSystem
+}
+
+func (c *tuiRuntimeController) liveAgentID() string {
+	c.loopMu.Lock()
+	defer c.loopMu.Unlock()
+	return c.defaultAgentID
+}
+
+func (c *tuiRuntimeController) getLiveLoop() *chatglue.Loop {
+	c.loopMu.Lock()
+	defer c.loopMu.Unlock()
+	return c.liveLoop
+}
+
+func (c *tuiRuntimeController) setLiveLoop(l *chatglue.Loop) {
+	c.loopMu.Lock()
+	defer c.loopMu.Unlock()
+	c.liveLoop = l
+}
+
+func (c *tuiRuntimeController) setResumedSession(agentID string, l *chatglue.Loop) {
+	c.loopMu.Lock()
+	defer c.loopMu.Unlock()
+	c.defaultAgentID = agentID
+	c.liveLoop = l
+}
+
+func (c *tuiRuntimeController) launchLoop(cfg chatglue.Config, agentID string) (*chatglue.Loop, error) {
+	if c.startLoop != nil {
+		return c.startLoop(cfg, agentID)
+	}
+	nl := chatglue.NewLoop(cfg, c.log, c.src, agentID)
+	if err := nl.Start(c.ctx); err != nil {
+		return nil, err
+	}
+	return nl, nil
+}
+
+func (c *tuiRuntimeController) switchActive(name string) error {
+	if err := c.swapFrame(name); err != nil {
+		return err
+	}
+	if _, err := switchActiveFrameInStore(c.cfgStore, name); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (c *tuiRuntimeController) swapFrame(newFrameName string) error {
+	curCfg := c.cfgStore.Snapshot()
+	res, err := c.rt.SwitchFrame(curCfg, newFrameName)
+	if err != nil {
+		return err
+	}
+	// Update approver frame subtrees, selector frame allowlist, and registry
+	// BEFORE exposing the new frame to sup and starting newLoop.
+	if c.layered != nil {
+		if len(res.FrameSubtrees) > 0 {
+			c.layered.SetFrameSubtrees(res.FrameName, res.FrameSubtrees)
+		} else {
+			c.layered.SetFrameSubtrees("", nil)
+		}
+	}
+	if c.mcpAvail != nil {
+		c.mcpAvail.setFrame(curCfg.MCP, res.FrameName)
+	}
+	if c.parentReg != nil {
+		c.parentReg.Rebind(c.rt.RegistryConfig(curCfg, res.FrameName))
+	}
+	if c.sup != nil {
+		c.sup.SetMode(frame.EffectiveMode(*res.ActiveFrame))
+		c.sup.SetProvider(res.Dispatch.Provider)
+		c.sup.SetBaseRegistry(res.BaseReg)
+		c.sup.SetDefaultModel(res.Dispatch.Model)
+	}
+
+	agentID := c.liveAgentID()
+	newLoop, err := c.launchLoop(chatglue.Config{
+		Provider:   res.Dispatch.Provider,
+		Model:      res.Dispatch.Model,
+		Tools:      c.parentReg,
+		Approver:   c.layered,
+		System:     res.SystemPrompt,
+		ToolSelect: c.toolSelector,
+	}, agentID)
+	if err != nil {
+		return fmt.Errorf("start new loop: %w", err)
+	}
+
+	c.loopMu.Lock()
+	old := c.liveLoop
+	c.liveLoop = newLoop
+	c.liveSystem = res.SystemPrompt
+	c.activeFrameName = res.FrameName
+	c.loopMu.Unlock()
+	if old != nil {
+		old.Stop()
+	}
+	return nil
+}
+
+func (c *tuiRuntimeController) swapModel(reqProvider, reqModel string) (string, string, error) {
+	curCfg := c.cfgStore.Snapshot()
+	curFrameName := c.liveFrameName()
+	var af *frame.Frame
+	if curFrameName != "" {
+		af = curCfg.Frames.Find(curFrameName)
+	}
+	if af == nil {
+		af, _, _ = runtime.ResolveFrame(curCfg, runtime.FrameInput{
+			Env: os.Getenv("CARLOS_FRAME"),
+			Cwd: c.cwd,
+		})
+	}
+	res, err := c.rt.SwitchModel(curCfg, reqProvider, reqModel, af)
+	if err != nil {
+		return "", "", err
+	}
+	if c.parentReg != nil {
+		c.parentReg.Rebind(c.rt.RegistryConfig(curCfg, res.FrameName))
+	}
+	if c.sup != nil {
+		c.sup.SetProvider(res.Dispatch.Provider)
+		c.sup.SetDefaultModel(res.Dispatch.Model)
+	}
+
+	agentID := c.liveAgentID()
+	newLoop, err := c.launchLoop(chatglue.Config{
+		Provider:   res.Dispatch.Provider,
+		Model:      res.Dispatch.Model,
+		Tools:      c.parentReg,
+		Approver:   c.layered,
+		System:     res.SystemPrompt,
+		ToolSelect: c.toolSelector,
+	}, agentID)
+	if err != nil {
+		return "", "", fmt.Errorf("start new loop: %w", err)
+	}
+
+	c.loopMu.Lock()
+	old := c.liveLoop
+	c.liveLoop = newLoop
+	c.liveSystem = res.SystemPrompt
+	c.loopMu.Unlock()
+	if old != nil {
+		old.Stop()
+	}
+	_ = c.log.UpdateAgentModel(c.ctx, agentID, res.Dispatch.Model)
+	_, _ = persistModelChoiceInStore(c.cfgStore, res.Dispatch.Name, res.Dispatch.Model)
+	return res.Dispatch.Name, res.Dispatch.Model, nil
 }

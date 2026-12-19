@@ -68,7 +68,7 @@ func TestComposeInitialPrompt_EmptyContractStillProducesOutput(t *testing.T) {
 }
 
 func TestBuildChildRegistry_EmptyAllowlistYieldsEmptyRegistry(t *testing.T) {
-	base := tools.NewRegistry()
+	base := tools.NewEmptyRegistry()
 	base.Register(stubHelperTool{name: "read"})
 	got := buildChildRegistry(base, nil)
 	if got == nil {
@@ -87,7 +87,7 @@ func TestBuildChildRegistry_NilBaseYieldsEmpty(t *testing.T) {
 }
 
 func TestBuildChildRegistry_FiltersToAllowlist(t *testing.T) {
-	base := tools.NewRegistry()
+	base := tools.NewEmptyRegistry()
 	base.Register(stubHelperTool{name: "read"})
 	base.Register(stubHelperTool{name: "write"})
 	base.Register(stubHelperTool{name: "bash"})
@@ -105,7 +105,7 @@ func TestBuildChildRegistry_FiltersToAllowlist(t *testing.T) {
 }
 
 func TestBuildChildRegistry_UnknownToolSilentlyDropped(t *testing.T) {
-	base := tools.NewRegistry()
+	base := tools.NewEmptyRegistry()
 	base.Register(stubHelperTool{name: "read"})
 	got := buildChildRegistry(base, []string{"read", "nonexistent"})
 	if _, ok := got.Get("read"); !ok {
@@ -117,7 +117,7 @@ func TestBuildChildRegistry_UnknownToolSilentlyDropped(t *testing.T) {
 }
 
 func TestBuildChildToolSpecs_EmptyAllowlistReturnsNil(t *testing.T) {
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	reg.Register(stubHelperTool{name: "x"})
 	if got := buildChildToolSpecs(reg, nil); got != nil {
 		t.Errorf("empty allowlist should yield nil specs, got %v", got)
@@ -131,7 +131,7 @@ func TestBuildChildToolSpecs_NilRegYieldsNil(t *testing.T) {
 }
 
 func TestBuildChildToolSpecs_SkipsUnknownButReturnsPresent(t *testing.T) {
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	reg.Register(stubHelperTool{name: "read"})
 	reg.Register(stubHelperTool{name: "write"})
 

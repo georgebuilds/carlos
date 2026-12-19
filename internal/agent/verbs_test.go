@@ -155,7 +155,7 @@ func newQuietSupervisor(t *testing.T) *agent.Supervisor {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return agent.NewSupervisor(log, fake.New("q", fake.Script{}), tools.NewRegistry())
+	return agent.NewSupervisor(log, fake.New("q", fake.Script{}), tools.NewEmptyRegistry())
 }
 
 // newVerbHarness gives a freshly-spawned Supervisor + log + a
@@ -170,7 +170,7 @@ func newVerbHarness(t *testing.T) (*agent.Supervisor, *agent.SQLiteEventLog, *ga
 		t.Fatal(err)
 	}
 	p := newGatedProvider()
-	sup := agent.NewSupervisor(log, p, tools.NewRegistry())
+	sup := agent.NewSupervisor(log, p, tools.NewEmptyRegistry())
 	return sup, log, p, func() {
 		sup.Shutdown()
 		_ = log.Close()

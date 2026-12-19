@@ -459,7 +459,7 @@ func TestNewDefaultRegistryWithFramesPreserved(t *testing.T) {
 			{Name: "work", VaultSubtree: "sub"},
 		},
 	}
-	r := NewDefaultRegistryWithBaseDirAndFrames("", config.VaultConfig{}, frames, "")
+	r := NewRegistry(RegistryConfig{Frames: frames})
 	for _, name := range want {
 		if _, ok := r.Get(name); !ok {
 			t.Errorf("registry missing tool %q after F-11 constructor", name)

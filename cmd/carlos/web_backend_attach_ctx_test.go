@@ -114,7 +114,7 @@ func newTestWebBackend(t *testing.T, serverCtx context.Context, log *agent.SQLit
 	t.Helper()
 	srv := web.NewServer(web.Options{Log: log, Token: "test-token"})
 	prov := scriptedWebProvider(deltas...)
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	sup := agent.NewSupervisor(log, prov, reg)
 	sup.Run(serverCtx)
 	t.Cleanup(sup.Shutdown)

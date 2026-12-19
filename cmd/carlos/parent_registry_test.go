@@ -20,10 +20,10 @@ import (
 // build a parent registry the way runDefault does, and verify the
 // agent tool is present.
 func TestParentRegistry_IncludesAgentTool(t *testing.T) {
-	baseReg := tools.NewDefaultRegistry()
+	baseReg := tools.NewRegistry(tools.RegistryConfig{})
 	sup := &agent.Supervisor{}
 
-	parentReg := tools.NewRegistry()
+	parentReg := tools.NewEmptyRegistry()
 	for _, ttool := range baseReg.All() {
 		parentReg.Register(ttool)
 	}
@@ -51,7 +51,7 @@ func TestParentRegistry_IncludesAgentTool(t *testing.T) {
 // without this property a runaway model could spawn an unbounded
 // tree of children even with Supervisor.Spawn's depth cap.
 func TestParentRegistry_AgentToolNotInBaseRegistry(t *testing.T) {
-	baseReg := tools.NewDefaultRegistry()
+	baseReg := tools.NewRegistry(tools.RegistryConfig{})
 	if _, ok := baseReg.Get("agent"); ok {
 		t.Error("base registry leaked the `agent` delegation tool")
 	}

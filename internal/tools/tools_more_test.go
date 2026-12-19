@@ -345,7 +345,7 @@ func TestAsString_BadJSON(t *testing.T) {
 // TestRegistry_ExecuteHappyPath drives the dispatcher with a tool that
 // returns a known marshaled payload.
 func TestRegistry_ExecuteHappyPath(t *testing.T) {
-	r := NewRegistry()
+	r := NewEmptyRegistry()
 	r.Register(&fakeTool{name: "echo", out: []byte("hi")})
 	got, err := r.Execute(context.Background(), "echo", []byte(`{}`))
 	if err != nil {
@@ -359,7 +359,7 @@ func TestRegistry_ExecuteHappyPath(t *testing.T) {
 // TestRegistry_ExecuteUnknownTool surfaces an error rather than
 // returning nil silently.
 func TestRegistry_ExecuteUnknownTool(t *testing.T) {
-	r := NewRegistry()
+	r := NewEmptyRegistry()
 	_, err := r.Execute(context.Background(), "nope", nil)
 	if err == nil || !strings.Contains(err.Error(), "unknown tool") {
 		t.Errorf("expected unknown-tool err; got %v", err)

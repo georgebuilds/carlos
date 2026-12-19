@@ -140,7 +140,7 @@ func TestSaveResearchReport_FrameScopedPath(t *testing.T) {
 // TestBuildResearchEngine_Wires verifies the helper pulls the right
 // tools out of the registry and constructs a usable engine.
 func TestBuildResearchEngine_Wires(t *testing.T) {
-	reg := tools.NewDefaultRegistry()
+	reg := tools.NewRegistry(tools.RegistryConfig{})
 	prov := fake.New("fake", fake.Script{
 		{Kind: providers.EventStopReason, Stop: "end_turn"},
 	})
@@ -171,13 +171,13 @@ func TestBuildResearchEngine_Wires(t *testing.T) {
 // TestBuildResearchEngine_NilWhenToolsMissing — the chat surface must
 // degrade cleanly when the registry doesn't carry web tools.
 func TestBuildResearchEngine_NilWhenToolsMissing(t *testing.T) {
-	empty := tools.NewRegistry()
+	empty := tools.NewEmptyRegistry()
 	prov := fake.New("fake", nil)
 	if e := buildResearchEngine(prov, "m", empty); e != nil {
 		t.Errorf("expected nil engine when registry has no web tools, got %+v", e)
 	}
 	// Half-registered: only web_search → still nil.
-	half := tools.NewRegistry()
+	half := tools.NewEmptyRegistry()
 	half.Register(tools.NewWebSearchTool())
 	if e := buildResearchEngine(prov, "m", half); e != nil {
 		t.Errorf("expected nil engine when only web_search is registered, got %+v", e)
@@ -186,7 +186,7 @@ func TestBuildResearchEngine_NilWhenToolsMissing(t *testing.T) {
 
 // TestBuildResearchEngine_NilArgs is a defensive nil-check pass.
 func TestBuildResearchEngine_NilArgs(t *testing.T) {
-	reg := tools.NewDefaultRegistry()
+	reg := tools.NewRegistry(tools.RegistryConfig{})
 	if e := buildResearchEngine(nil, "m", reg); e != nil {
 		t.Error("expected nil engine when provider is nil")
 	}

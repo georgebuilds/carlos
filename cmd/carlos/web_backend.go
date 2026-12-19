@@ -23,8 +23,7 @@ import (
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/config"
 	"github.com/georgebuilds/carlos/internal/frame"
-	"github.com/georgebuilds/carlos/internal/projectctx"
-	"github.com/georgebuilds/carlos/internal/skills"
+	"github.com/georgebuilds/carlos/internal/runtime"
 	"github.com/georgebuilds/carlos/internal/tools"
 	"github.com/georgebuilds/carlos/internal/tui/chatglue"
 	"github.com/georgebuilds/carlos/internal/web"
@@ -41,8 +40,10 @@ type carlosBackend struct {
 	*web.CarlosReader
 
 	cfg      *config.Config
+	rt       *runtime.Runtime
 	log      *agent.SQLiteEventLog
 	sup      *agent.Supervisor
+	baseReg  *tools.Registry
 	parent   *tools.Registry
 	src      *web.WebTextSource
 	hub      *web.Server // for the approver's publish hook (srv.Hub())
@@ -51,6 +52,7 @@ type carlosBackend struct {
 	// Frame context resolved once (no per-thread frame in v1, spec §11.4).
 	system    string
 	frameName string
+	frameMode string
 	frameRoot map[string]string // frame name -> on-disk root, for cross-frame writes
 	activeFrm string
 	cwd       string
@@ -78,49 +80,60 @@ type webThread struct {
 // newCarlosBackend assembles the shared runtime. ctx is the server's
 // lifetime context; the supervisor and per-thread loops derive from it.
 func newCarlosBackend(ctx context.Context, cfg *config.Config, log *agent.SQLiteEventLog, srv *web.Server) (*carlosBackend, error) {
-	d, err := buildDispatchForFrame(cfg, pleaseOptions{}, activeFrameForDispatch(cfg, ""))
+	home, _ := os.UserHomeDir()
+	cwd, _ := os.Getwd()
+
+	rt, err := runtime.Assemble(ctx, runtime.AssembleOptions{
+		Config:       cfg,
+		EnvFrame:     os.Getenv("CARLOS_FRAME"),
+		Cwd:          cwd,
+		Home:         home,
+		Log:          log,
+		DiagWriter:   os.Stderr,
+		SkipResearch: true,
+	})
 	if err != nil {
 		return nil, err
 	}
+	if rt.MCPCount > 0 {
+		fmt.Fprintf(os.Stderr, "carlos: mcp: registered %d tool(s) from %d server(s)\n", rt.MCPCount, len(cfg.MCP.Servers))
+	}
 
-	skillsLib, _ := skills.LoadFromConfig(cfg, "")
-	baseReg := tools.NewDefaultRegistryWithIdentity("", cfg.Vault, cfg.Frames, cfg.Frames.Active,
-		tools.ProviderSummariesFromConfig(cfg.Providers), cfg.UserName, cfg.Todos)
-	baseReg.Register(tools.NewSkillUseTool(skillsLib, cfg.Frames.Active))
-	// Auto-format files after write/edit (opt-out via config.formatter).
-	tools.EnableFormatter(baseReg, tools.NewFormatter(cfg.Formatter))
-
-	sup := agent.NewSupervisor(log, d.provider, baseReg)
+	sup := agent.NewSupervisor(log, rt.Dispatch.Provider, rt.BaseReg)
 	sup.Run(ctx)
 
-	// parentReg = baseReg + the Agent delegation tool, exactly as runDefault
-	// builds it, so a thread in orchestrator mode can spawn sub-agents.
-	parentReg := tools.NewRegistry()
-	for _, t := range baseReg.All() {
-		parentReg.Register(t)
-	}
-	parentReg.Register(agent.NewAgentTool(sup))
-
-	home, _ := os.UserHomeDir()
-	cwd, _ := os.Getwd()
-	projCtx := ""
-	if cwd != "" {
-		if pc, err := projectctx.LoadFromCwd(cwd); err == nil && pc != nil {
-			projCtx = pc.Combined
-		}
+	parentReg := rt.BuildParentRegistry(sup, nil)
+	d := &dispatch{
+		provider: rt.Dispatch.Provider,
+		name:     rt.Dispatch.Name,
+		model:    rt.Dispatch.Model,
 	}
 
-	// Resolve the frame once (env -> cwd-hint -> persisted -> default) and
-	// build the system prompt + frame info shared by every attached thread.
 	b := &carlosBackend{
-		cfg: cfg, log: log, sup: sup, parent: parentReg,
+		cfg:       cfg,
+		rt:        rt,
+		log:       log,
+		sup:       sup,
+		baseReg:   rt.BaseReg,
+		parent:    parentReg,
 		src:       web.NewWebTextSource(srv.Hub()),
 		hub:       srv,
 		dispatch:  d,
+		system:    rt.SystemPrompt,
+		frameRoot: rt.FrameSubtrees,
 		cwd:       cwd,
 		lifeCtx:   ctx,
 		attached:  map[string]*webThread{},
-		frameRoot: map[string]string{},
+	}
+	if b.frameRoot == nil {
+		b.frameRoot = map[string]string{}
+	}
+	sup.SetDefaultModel(d.model)
+	if rt.ActiveFrame != nil {
+		b.frameName = rt.ActiveFrame.Name
+		b.activeFrm = rt.ActiveFrame.Name
+		b.frameMode = frame.EffectiveMode(*rt.ActiveFrame)
+		sup.SetMode(b.frameMode)
 	}
 
 	// Read surface: share the event log via CarlosReader, with an oracle
@@ -129,33 +142,6 @@ func newCarlosBackend(ctx context.Context, cfg *config.Config, log *agent.SQLite
 	// the oracle can close over it.
 	b.CarlosReader = web.NewCarlosReader(log, "carlos", b.Caps(),
 		func(id string) (bool, string) { return b.Attached(id), b.Frame(id) })
-
-	var frameInfo agent.FrameInfo
-	if res, ok := frame.ResolveActive(&cfg.Frames, frame.Input{Env: os.Getenv("CARLOS_FRAME"), Cwd: cwd}); ok {
-		if f := cfg.Frames.Find(res.Frame); f != nil {
-			b.frameName = f.Name
-			b.activeFrm = f.Name
-			frameInfo = agent.FrameInfo{
-				Name:         f.Name,
-				Append:       f.SystemPromptAppend,
-				Mode:         frame.EffectiveMode(*f),
-				VaultPath:    cfg.Vault.Path,
-				VaultFormat:  tools.ResolveVaultFormat(cfg.Vault),
-				VaultSubtree: f.VaultSubtree,
-				CwdHints:     f.CwdHints,
-				Capabilities: extractCapabilityBackends(*f),
-				Skills:       summariseSkills(skillsLib, f.Name),
-			}
-			sup.SetMode(frame.EffectiveMode(*f))
-			sup.SetDefaultModel(d.model)
-		}
-	}
-	if home != "" && len(cfg.Frames.List) > 0 {
-		for _, f := range cfg.Frames.List {
-			b.frameRoot[f.Name] = frame.PathsFor(home, f.Name).Root
-		}
-	}
-	b.system = agent.SystemPromptWithFrame(cfg.UserName, cwd, projCtx, frameInfo)
 
 	// Live crew updates: every child lifecycle edge publishes a fresh
 	// `children` snapshot for the parent thread to the SSE hub, so the
@@ -240,9 +226,18 @@ func (b *carlosBackend) attachWithTitle(ctx context.Context, id, title string) e
 
 	approver := web.NewWebApprover(id, b.hub.Hub().Publish)
 	layered := b.newLayered(approver)
-	// Sub-agents of this thread share its layered approver (last attach wins
-	// for the single shared supervisor - an accepted v1 quirk, spec §11.2).
-	b.sup.SetSubAgentApprover(layered)
+	// Per-session binding isolates this thread's sub-agent approver, provider,
+	// model, frame, mode, and base registry from concurrent web threads.
+	if b.sup != nil {
+		b.sup.SetSessionBinding(id, agent.SessionBinding{
+			Approver:     layered,
+			Provider:     b.dispatch.provider,
+			Model:        b.dispatch.model,
+			Frame:        b.activeFrm,
+			Mode:         b.frameMode,
+			BaseRegistry: b.baseReg,
+		})
+	}
 
 	// The thread's loop + heartbeat must outlive THIS call's ctx: in
 	// production ctx is the attach/create request's r.Context(), which
@@ -264,11 +259,16 @@ func (b *carlosBackend) attachWithTitle(ctx context.Context, id, title string) e
 		ToolSelect: newToolSelector(b.cfg.MCP, b.dispatch.name, nil),
 	}, b.log, b.src, id)
 	if err := loop.Start(threadCtx); err != nil {
+		if b.sup != nil {
+			b.sup.ClearSessionBinding(id)
+		}
 		cancel()
 		approver.Close()
 		return err
 	}
-	b.sup.StartHeartbeat(threadCtx, id)
+	if b.sup != nil {
+		b.sup.StartHeartbeat(threadCtx, id)
+	}
 
 	b.mu.Lock()
 	b.attached[id] = &webThread{loop: loop, approver: approver, cancel: cancel}
@@ -289,7 +289,10 @@ func (b *carlosBackend) Detach(id string) error {
 	wt.loop.Stop()
 	wt.approver.Close()
 	wt.cancel()
-	b.sup.StopHeartbeat(id)
+	if b.sup != nil {
+		b.sup.StopHeartbeat(id)
+		b.sup.ClearSessionBinding(id)
+	}
 	return nil
 }
 
@@ -418,8 +421,9 @@ func (b *carlosBackend) PendingApprovals(id string) []web.WireEvent {
 	return wt.approver.Pending()
 }
 
-// Shutdown detaches every thread (stops loops + heartbeats). Called on
-// server teardown.
+// Shutdown detaches every thread (stops loops + heartbeats), shuts down the
+// supervisor (stopping the orphan sweeper and joining in-flight children), and
+// closes any MCP sessions owned by the runtime. Called on server teardown.
 func (b *carlosBackend) Shutdown() {
 	b.mu.Lock()
 	ids := make([]string, 0, len(b.attached))
@@ -429,5 +433,11 @@ func (b *carlosBackend) Shutdown() {
 	b.mu.Unlock()
 	for _, id := range ids {
 		_ = b.Detach(id)
+	}
+	if b.sup != nil {
+		b.sup.Shutdown()
+	}
+	if b.rt != nil {
+		b.rt.Close()
 	}
 }
