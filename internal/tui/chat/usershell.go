@@ -78,7 +78,8 @@ func extractShellCommand(raw string) string {
 // flows through bubbletea's normal Msg dispatch without spawning
 // per-update goroutines.
 type userShellUpdateMsg struct {
-	u usershell.Update
+	u     usershell.Update
+	token uint64
 }
 
 // pumpUserShellCmd returns a Cmd that blocks on one Subscribe
@@ -86,12 +87,20 @@ type userShellUpdateMsg struct {
 // re-issues this Cmd after handling the message so the loop self-
 // sustains while the channel is open.
 func pumpUserShellCmd(ch <-chan usershell.Update) tea.Cmd {
+	return pumpUserShellCmdStop(ch, nil, 0)
+}
+
+func pumpUserShellCmdStop(ch <-chan usershell.Update, stop <-chan struct{}, token uint64) tea.Cmd {
 	return func() tea.Msg {
-		u, ok := <-ch
-		if !ok {
-			return userShellSubscriptionClosedMsg{}
+		select {
+		case u, ok := <-ch:
+			if !ok {
+				return userShellSubscriptionClosedMsg{token: token}
+			}
+			return userShellUpdateMsg{u: u, token: token}
+		case <-stop:
+			return userShellSubscriptionClosedMsg{token: token}
 		}
-		return userShellUpdateMsg{u: u}
 	}
 }
 
@@ -100,7 +109,9 @@ func pumpUserShellCmd(ch <-chan usershell.Update) tea.Cmd {
 // no further pumps are scheduled. Practically this only fires on
 // Manager.Close (chat exit) - at which point the model is also
 // about to quit, so the message is largely informational.
-type userShellSubscriptionClosedMsg struct{}
+type userShellSubscriptionClosedMsg struct {
+	token uint64
+}
 
 // submitUserShellCmd hands cmd to the Manager + clears the textarea.
 // The returned Cmd may emit an error message if Submit rejects the
@@ -135,6 +146,7 @@ func (m *Model) submitUserShellCmd(cmd string, mode usershell.Mode) tea.Cmd {
 		m.shellHistory.Reset()
 	}
 	mgr := m.usershell
+	token := m.token
 	return func() tea.Msg {
 		// 2s budget - Submit is non-blocking; the timeout only
 		// matters if the underlying DB write hangs.
@@ -143,8 +155,9 @@ func (m *Model) submitUserShellCmd(cmd string, mode usershell.Mode) tea.Cmd {
 		job, err := mgr.Submit(ctx, cmd, mode)
 		if err != nil {
 			return statusMsg{
-				text: fmt.Sprintf("shell: %v", err),
-				kind: statusWarn,
+				text:  fmt.Sprintf("shell: %v", err),
+				kind:  statusWarn,
+				token: token,
 			}
 		}
 		modeWord := "fg"
@@ -152,8 +165,9 @@ func (m *Model) submitUserShellCmd(cmd string, mode usershell.Mode) tea.Cmd {
 			modeWord = "bg"
 		}
 		return statusMsg{
-			text: fmt.Sprintf("shell: queued j%s (%s) - %s", shortID(job.ID), modeWord, cmd),
-			kind: statusInfo,
+			text:  fmt.Sprintf("shell: queued j%s (%s) - %s", shortID(job.ID), modeWord, cmd),
+			kind:  statusInfo,
+			token: token,
 		}
 	}
 }

@@ -80,6 +80,13 @@ type Model struct {
 	approvals approvalsPane
 	lister    approvalLister
 	resolver  approvalResolver
+
+	// Hosted-mode lifecycle (Debt 2b): when hosted inside tui.App, esc/q
+	// emit CloseManageMsg instead of terminating tea.Program, and Pause()
+	// halts background ticks + tears down focus subscriptions when inactive.
+	hosted  bool
+	paused  bool
+	tickGen uint64
 }
 
 // New constructs a manage Model bound to the given snapshot source,
@@ -129,13 +136,38 @@ func (m *Model) WithApprovals(lister approvalLister, resolver approvalResolver) 
 	return m
 }
 
+// WithHosted configures the manage Model for hosting inside tui.App. In hosted
+// mode, esc/q return to chat via CloseManageMsg rather than returning tea.Quit.
+func (m *Model) WithHosted() *Model {
+	m.hosted = true
+	return m
+}
+
+// SetHosted toggles hosted mode on an already-constructed Model.
+func (m *Model) SetHosted(hosted bool) { m.hosted = hosted }
+
+// Pause halts background refresh/sparkline ticks, tears down any active
+// focus subscription, and clears focus tracking while manage is hidden.
+func (m *Model) Pause() {
+	m.paused = true
+	m.tickGen++
+	m.teardownFocus()
+	if m.focus != nil {
+		m.focus.Bind("")
+	}
+}
+
 // Init kicks off the first snapshot fetch + schedules the refresh and
 // sparkline-advance tickers.
 func (m *Model) Init() tea.Cmd {
+	m.paused = false
+	m.quitting = false
+	m.tickGen++
+	gen := m.tickGen
 	return tea.Batch(
 		snapshotCmd(m.src),
-		scheduleRefreshTick(),
-		scheduleSparkAdvance(),
+		scheduleRefreshTickGen(gen),
+		scheduleSparkAdvanceGen(gen),
 	)
 }
 
@@ -163,7 +195,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, fetchApprovalsCmd(m.lister)
 
 	case refreshTickMsg:
-		return m, tea.Batch(snapshotCmd(m.src), scheduleRefreshTick())
+		if m.paused || m.quitting || (msg.gen != 0 && msg.gen != m.tickGen) {
+			return m, nil
+		}
+		return m, tea.Batch(snapshotCmd(m.src), scheduleRefreshTickGen(m.tickGen))
 
 	case snapshotReadyMsg:
 		if msg.err != nil {
@@ -176,10 +211,13 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case sparklineTickMsg:
+		if m.paused || m.quitting || (msg.gen != 0 && msg.gen != m.tickGen) {
+			return m, nil
+		}
 		if r := m.focus.Ring(); r != nil {
 			r.Advance()
 		}
-		return m, scheduleSparkAdvance()
+		return m, scheduleSparkAdvanceGen(m.tickGen)
 
 	case focusBackfillMsg:
 		if msg.agentID == m.focus.AgentID() {
@@ -188,9 +226,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case focusSubscribedMsg:
-		// Only adopt the subscription if it still matches the focused
-		// agent (the user may have moved on in the meantime).
-		if msg.agentID != m.focus.AgentID() {
+		// Only adopt the subscription if it is still active and matches the
+		// focused agent (the user may have moved on or returned to chat).
+		if m.paused || m.quitting || msg.agentID != m.focus.AgentID() {
 			if msg.cancel != nil {
 				msg.cancel()
 			}
@@ -207,6 +245,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case focusEventMsg:
+		if m.paused || m.quitting {
+			return m, nil
+		}
 		// Only apply events for the currently-focused agent; events
 		// from the previous focus get discarded if the user switched.
 		if msg.ev.AgentID == m.focus.AgentID() {
@@ -257,7 +298,14 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 
 	switch msg.String() {
-	case "ctrl+c", "q":
+	case "ctrl+c":
+		m.quitting = true
+		m.teardownFocus()
+		return m, tea.Quit
+	case "q":
+		if m.hosted {
+			return m, func() tea.Msg { return CloseManageMsg{} }
+		}
 		m.quitting = true
 		m.teardownFocus()
 		return m, tea.Quit
@@ -299,6 +347,18 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "enter":
 		return m, m.focusSelected()
 
+	case "o":
+		if m.hosted {
+			if row, ok := m.selectedRow(); ok {
+				target := row.RootID
+				if target == "" {
+					target = row.ID
+				}
+				return m, func() tea.Msg { return CloseManageMsg{SessionID: target} }
+			}
+		}
+		return m, nil
+
 	case "s":
 		if id := m.selectedID(); id != "" {
 			m.openOverlay(overlaySteer)
@@ -320,10 +380,15 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "esc":
-		// ESC outside an overlay clears the active filter.
+		// ESC outside an overlay clears the active filter; when no filter is
+		// active in hosted mode, return to chat.
 		if m.filter.Active() {
 			m.filter.Query = ""
 			m.rebuildRoster()
+			return m, nil
+		}
+		if m.hosted {
+			return m, func() tea.Msg { return CloseManageMsg{} }
 		}
 		return m, nil
 
@@ -392,7 +457,14 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // because it's a focused review surface.
 func (m *Model) handleApprovalsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
-	case "ctrl+c", "q":
+	case "ctrl+c":
+		m.quitting = true
+		m.teardownFocus()
+		return m, tea.Quit
+	case "q":
+		if m.hosted {
+			return m, func() tea.Msg { return CloseManageMsg{} }
+		}
 		m.quitting = true
 		m.teardownFocus()
 		return m, tea.Quit
@@ -619,13 +691,23 @@ func (m *Model) moveCursor(delta int) {
 	m.win = m.win.ScrollTo(m.cursor)
 }
 
+// selectedRow returns the AgentRow under the cursor, or false if the
+// roster is empty.
+func (m *Model) selectedRow() (agent.AgentRow, bool) {
+	if m.cursor < 0 || m.cursor >= len(m.rosterRows) {
+		return agent.AgentRow{}, false
+	}
+	return m.rosterRows[m.cursor].row, true
+}
+
 // selectedID returns the agent ID under the cursor, or "" if the
 // roster is empty.
 func (m *Model) selectedID() string {
-	if m.cursor < 0 || m.cursor >= len(m.rosterRows) {
+	row, ok := m.selectedRow()
+	if !ok {
 		return ""
 	}
-	return m.rosterRows[m.cursor].row.ID
+	return row.ID
 }
 
 // focusSelected binds the focus pane to the row under the cursor and

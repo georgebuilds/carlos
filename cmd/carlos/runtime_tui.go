@@ -25,6 +25,7 @@ import (
 	"github.com/georgebuilds/carlos/internal/research"
 	"github.com/georgebuilds/carlos/internal/runtime"
 	"github.com/georgebuilds/carlos/internal/tools"
+	"github.com/georgebuilds/carlos/internal/tui"
 	"github.com/georgebuilds/carlos/internal/tui/chat"
 	"github.com/georgebuilds/carlos/internal/tui/chatglue"
 	"github.com/georgebuilds/carlos/internal/tui/manage"
@@ -98,20 +99,11 @@ func runOnboard(force bool, only string) error {
 	return runDefault(cfg, "")
 }
 
-// runChatDevAid is a Slice-1e development aid - NOT a stable public
-// surface. It opens (or creates) a temp SQLite event log under
 // runDefault is the no-args TUI entrypoint: opens ~/.carlos/state.db,
 // reuses or seeds the persistent default agent, wires chatglue.Loop so
-// the configured provider drives the assistant turns, and drops into
-// the chat TUI. On `/agents` the chat exits with OpenManageRequested
-// and we relaunch into the manage TUI on the SAME state.db so the
-// chat agent appears in the roster. Closing manage drops back to a
-// fresh chat session (same agent id, same conversation).
-//
-// This replaces the "TUI not wired yet" placeholder. The full
-// composed-single-program TUI (chat + manage + plan in one bubbletea
-// Program) is a future polish slice; today's swap-on-/agents loop is
-// the functional bridge.
+// the configured provider drives the assistant turns, and runs the unified
+// root tui.App hosting chat, manage (/agents), and in-place /resume inside a
+// single Bubbletea program.
 func runDefault(cfg *config.Config, sessionID string) error {
 	// Slice 9f: opt-in boot trace (CARLOS_BOOT_TRACE=1). nil when the
 	// env var is unset; every method no-ops on nil. The zero point is
@@ -169,8 +161,8 @@ func runDefault(cfg *config.Config, sessionID string) error {
 	// signal-context cancel defer below is registered later still and
 	// therefore fires first, so a prune wedged on a sick DB gets its
 	// query cancelled instead of hanging process exit.
-	var janitorWG sync.WaitGroup
-	defer janitorWG.Wait()
+	var janitor janitorTracker
+	defer janitor.Wait()
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -208,7 +200,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 	}
 	trace.Mark("agent_ready")
 	if createdNew {
-		startJanitorPrune(ctx, log, diagWriter, &janitorWG)
+		janitor.Start(ctx, log, diagWriter)
 	}
 
 	if rt.MCPCount > 0 {
@@ -475,18 +467,28 @@ func runDefault(cfg *config.Config, sessionID string) error {
 
 	// Boot cap notice, computed once against parentReg (the registry the loop
 	// actually caps: baseReg + the agent tool + background-shell tools), so the
-	// exposed count matches what is advertised per turn. Placed before the
-	// chat/manage relaunch loop so it is not duplicated on a round-trip.
+	// exposed count matches what is advertised per turn.
 	if n := capNotice(rt.Dispatch.Name, rt.Dispatch.Model, exposedToolCount(parentReg, cfg.MCP)); n != "" {
 		notices = append(notices, n)
 	}
 
-	for {
+	buildChat := func(agentID string, initial bool) *chat.Model {
 		snap := cfgStore.Snapshot()
-		if frameUI.Active != "" {
-			frameUI.Available = snap.Frames.Names()
+		fui := frameUI
+		if fui.Active != "" {
+			fui.Available = snap.Frames.Names()
+			if liveName := ctrl.liveFrameName(); liveName != "" {
+				fui.Active = liveName
+				if f := snap.Frames.Find(liveName); f != nil {
+					fui.Glyph = f.Glyph
+					fui.Accent = f.Accent
+					fui.Mode = frame.EffectiveMode(*f)
+					fui.Capabilities = extractCapabilityBackends(*f)
+				}
+			}
 		}
 		opts := []chat.Option{
+			chat.WithHosted(),
 			chat.WithTUIApprover(approver),
 			chat.WithConfigStore(cfgStore),
 			chat.WithUserName(snap.UserName),
@@ -513,9 +515,11 @@ func runDefault(cfg *config.Config, sessionID string) error {
 				return rt.LiveCapabilities().Vision
 			}),
 			chat.WithVaultPath(snap.Vault.Path),
+			chat.WithDiagWriter(diagWriter),
+			chat.WithMCPStatus(mcpStatusFn),
 		}
-		if frameUI.Active != "" {
-			opts = append(opts, chat.WithFrame(frameUI))
+		if fui.Active != "" {
+			opts = append(opts, chat.WithFrame(fui))
 		}
 		if trustPolicy != nil {
 			opts = append(opts, chat.WithWorkspacePolicy(trustPolicy))
@@ -529,64 +533,69 @@ func runDefault(cfg *config.Config, sessionID string) error {
 			)))
 			opts = append(opts, chat.WithPreflightFunc(rt.LivePreflight))
 		}
-		opts = append(opts, chat.WithStartupNotices(notices))
-		opts = append(opts, chat.WithDiagWriter(diagWriter))
-		opts = append(opts, chat.WithMCPStatus(mcpStatusFn))
-		if trace != nil {
-			opts = append(opts, chat.WithFirstRenderHook(func() {
-				trace.Finish("first_frame")
-			}))
-		}
-		m := chat.New(log, ctrl.liveAgentID(), src, opts...)
-		if _, err := m.Run(); err != nil {
-			return fmt.Errorf("chat: %w", err)
-		}
-		if picked := m.ResumeRequested(); picked != "" {
-			old := ctrl.getLiveLoop()
-			curSystem := ctrl.liveSystemPrompt()
-			curProvName, curModel := rt.LiveIdentity()
-			curProv := rt.LiveProvider()
-			newLoop, createdNew, err := switchResumedSession(
-				ctx, log, sup, src, old, ctrl.liveAgentID(), picked,
-				curProvName, cfgStore.Snapshot().UserName,
-				chatglue.Config{
-					Provider:   curProv,
-					Model:      curModel,
-					Tools:      parentReg,
-					Approver:   layered,
-					System:     curSystem,
-					ToolSelect: toolSelector,
-				},
-			)
-			if err != nil {
-				return err
+		if initial {
+			opts = append(opts, chat.WithStartupNotices(notices))
+			if trace != nil {
+				opts = append(opts, chat.WithFirstRenderHook(func() {
+					trace.Finish("first_frame")
+				}))
 			}
-			if createdNew {
-				// Picking a zero-event session takes the brand-new
-				// branch, which fired the janitor pre-9f too. Keep
-				// the cadence identical, just async.
-				startJanitorPrune(ctx, log, diagWriter, &janitorWG)
-			}
-			defaultAgentID = picked
-			ctrl.setResumedSession(picked, newLoop)
-			continue
 		}
-		if !m.OpenManageRequested() {
-			return nil
-		}
-		// Swap to manage TUI on the same DB; on quit, loop back to
-		// chat. The user gets a single-binary chat ⇄ manage flow
-		// until the unified single-program TUI lands.
-		mng := manage.New(manage.NewSQLiteSnapshotSource(log), log, sup)
-		if _, err := mng.Run(); err != nil {
-			return fmt.Errorf("manage: %w", err)
-		}
+		return chat.New(log, agentID, src, opts...)
 	}
+
+	buildManage := func() *manage.Model {
+		return manage.New(manage.NewSQLiteSnapshotSource(log), log, sup).WithHosted()
+	}
+
+	switchSession := func(picked string) (*chat.Model, error) {
+		createdNew, err := ctrl.resumeSession(picked)
+		if err != nil {
+			return nil, err
+		}
+		if createdNew {
+			// Picking a zero-event session takes the brand-new
+			// branch, which fired the janitor pre-9f too. Keep
+			// the cadence identical, just async.
+			janitor.Start(ctx, log, diagWriter)
+		}
+		return buildChat(picked, false), nil
+	}
+
+	app := tui.New(
+		tui.WithChat(buildChat(ctrl.liveAgentID(), true)),
+		tui.WithManageFactory(buildManage),
+		tui.WithSessionSwitcher(switchSession),
+	)
+	if err := app.Run(); err != nil {
+		return fmt.Errorf("tui: %w", err)
+	}
+	return nil
+}
+
+// prepareResumedLoop seeds/refreshes the target session row and starts its
+// replacement chatglue.Loop using launch.
+func prepareResumedLoop(
+	ctx context.Context,
+	log *agent.SQLiteEventLog,
+	picked, providerName, userName string,
+	loopCfg chatglue.Config,
+	launch func(chatglue.Config, string) (*chatglue.Loop, error),
+) (*chatglue.Loop, bool, error) {
+	createdNew, err := ensureDefaultAgent(ctx, log, picked, providerName, loopCfg.Model, userName)
+	if err != nil {
+		return nil, false, fmt.Errorf("resume %s: %w", picked, err)
+	}
+	newLoop, err := launch(loopCfg, picked)
+	if err != nil {
+		return nil, createdNew, fmt.Errorf("resume %s: start loop: %w", picked, err)
+	}
+	return newLoop, createdNew, nil
 }
 
 // switchResumedSession transitions the interactive TUI from oldAgentID to
-// picked: refreshes/seeds the resumed agent row, stops the previous loop and
-// its heartbeat, starts a fresh chatglue.Loop with the active frame's config,
+// picked: refreshes/seeds the resumed agent row, starts a fresh chatglue.Loop
+// with the active frame's config, stops the previous loop and its heartbeat,
 // and begins heartbeating the resumed session.
 func switchResumedSession(
 	ctx context.Context,
@@ -598,19 +607,23 @@ func switchResumedSession(
 	providerName, userName string,
 	loopCfg chatglue.Config,
 ) (*chatglue.Loop, bool, error) {
-	createdNew, err := ensureDefaultAgent(ctx, log, picked, providerName, loopCfg.Model, userName)
+	newLoop, createdNew, err := prepareResumedLoop(ctx, log, picked, providerName, userName, loopCfg,
+		func(cfg chatglue.Config, id string) (*chatglue.Loop, error) {
+			nl := chatglue.NewLoop(cfg, log, src, id)
+			if err := nl.Start(ctx); err != nil {
+				return nil, err
+			}
+			return nl, nil
+		},
+	)
 	if err != nil {
-		return nil, false, fmt.Errorf("resume %s: %w", picked, err)
+		return nil, createdNew, err
 	}
 	if oldLoop != nil {
 		oldLoop.Stop()
 	}
 	if oldAgentID != "" && oldAgentID != picked {
 		sup.StopHeartbeat(oldAgentID)
-	}
-	newLoop := chatglue.NewLoop(loopCfg, log, src, picked)
-	if err := newLoop.Start(ctx); err != nil {
-		return nil, createdNew, fmt.Errorf("resume %s: start loop: %w", picked, err)
 	}
 	sup.StartHeartbeat(ctx, picked)
 	return newLoop, createdNew, nil
@@ -962,6 +975,10 @@ type tuiRuntimeController struct {
 	// bound agentID.
 	startLoop func(chatglue.Config, string) (*chatglue.Loop, error)
 
+	// switchMu serializes resumeSession, swapFrame, and swapModel so a
+	// concurrent swap cannot overwrite liveLoop with stale config or leak
+	// an intermediate loop.
+	switchMu        sync.Mutex
 	loopMu          sync.Mutex
 	liveLoop        *chatglue.Loop
 	liveSystem      string
@@ -1016,6 +1033,45 @@ func (c *tuiRuntimeController) launchLoop(cfg chatglue.Config, agentID string) (
 	return nl, nil
 }
 
+func (c *tuiRuntimeController) resumeSession(picked string) (bool, error) {
+	c.switchMu.Lock()
+	defer c.switchMu.Unlock()
+
+	oldAgentID := c.liveAgentID()
+	curSystem := c.liveSystemPrompt()
+	curProvName, curModel := c.rt.LiveIdentity()
+	curProv := c.rt.LiveProvider()
+	snap := c.cfgStore.Snapshot()
+	loopCfg := chatglue.Config{
+		Provider:   curProv,
+		Model:      curModel,
+		Tools:      c.parentReg,
+		Approver:   c.layered,
+		System:     curSystem,
+		ToolSelect: c.toolSelector,
+	}
+	newLoop, createdNew, err := prepareResumedLoop(
+		c.ctx, c.log, picked, curProvName, snap.UserName, loopCfg, c.launchLoop,
+	)
+	if err != nil {
+		return createdNew, err
+	}
+
+	c.loopMu.Lock()
+	old := c.liveLoop
+	c.defaultAgentID = picked
+	c.liveLoop = newLoop
+	c.loopMu.Unlock()
+	if old != nil {
+		old.Stop()
+	}
+	if oldAgentID != "" && oldAgentID != picked {
+		c.sup.StopHeartbeat(oldAgentID)
+	}
+	c.sup.StartHeartbeat(c.ctx, picked)
+	return createdNew, nil
+}
+
 func (c *tuiRuntimeController) switchActive(name string) error {
 	if err := c.swapFrame(name); err != nil {
 		return err
@@ -1027,6 +1083,9 @@ func (c *tuiRuntimeController) switchActive(name string) error {
 }
 
 func (c *tuiRuntimeController) swapFrame(newFrameName string) error {
+	c.switchMu.Lock()
+	defer c.switchMu.Unlock()
+
 	curCfg := c.cfgStore.Snapshot()
 	res, err := c.rt.SwitchFrame(curCfg, newFrameName)
 	if err != nil {
@@ -1080,6 +1139,9 @@ func (c *tuiRuntimeController) swapFrame(newFrameName string) error {
 }
 
 func (c *tuiRuntimeController) swapModel(reqProvider, reqModel string) (string, string, error) {
+	c.switchMu.Lock()
+	defer c.switchMu.Unlock()
+
 	curCfg := c.cfgStore.Snapshot()
 	curFrameName := c.liveFrameName()
 	var af *frame.Frame

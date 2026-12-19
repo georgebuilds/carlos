@@ -42,6 +42,35 @@ import (
 	"github.com/georgebuilds/carlos/internal/agent"
 )
 
+// janitorTracker serializes launching empty-orphan prune goroutines against
+// shutdown Wait() so wg.Add(1) can never race with wg.Wait().
+type janitorTracker struct {
+	mu     sync.Mutex
+	closed bool
+	wg     sync.WaitGroup
+}
+
+func (j *janitorTracker) Start(ctx context.Context, log *agent.SQLiteEventLog, diag io.Writer) {
+	j.mu.Lock()
+	if j.closed {
+		j.mu.Unlock()
+		return
+	}
+	j.wg.Add(1)
+	j.mu.Unlock()
+	go func() {
+		defer j.wg.Done()
+		pruneEmptyOrphans(ctx, log, diag)
+	}()
+}
+
+func (j *janitorTracker) Wait() {
+	j.mu.Lock()
+	j.closed = true
+	j.mu.Unlock()
+	j.wg.Wait()
+}
+
 // startJanitorPrune runs pruneEmptyOrphans on a background goroutine
 // tracked by wg, keeping the janitor pass off the boot critical path.
 func startJanitorPrune(ctx context.Context, log *agent.SQLiteEventLog, diag io.Writer, wg *sync.WaitGroup) {

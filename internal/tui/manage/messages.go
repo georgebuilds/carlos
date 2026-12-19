@@ -9,14 +9,25 @@ import (
 	"github.com/georgebuilds/carlos/internal/agent"
 )
 
+// CloseManageMsg requests the host root model (tui.App) to return to the
+// chat surface without exiting the running tea.Program. When SessionID is
+// non-empty, the host switches chat to that session in place.
+type CloseManageMsg struct {
+	SessionID string
+}
+
 // refreshTickMsg fires every refreshInterval to re-snapshot the
 // agents projection. Cheap query (≤ a few dozen rows) - see source.go
 // for the SQL.
-type refreshTickMsg struct{}
+type refreshTickMsg struct {
+	gen uint64
+}
 
 // sparklineTickMsg advances the focused agent's token ring by one
 // slot. Fires once per second so the 60-slot ring spans one minute.
-type sparklineTickMsg struct{}
+type sparklineTickMsg struct {
+	gen uint64
+}
 
 // snapshotReadyMsg carries a fresh roster snapshot. Emitted by the
 // snapshot loader after each refreshTick.
@@ -66,12 +77,20 @@ const sparkAdvanceInterval = 1 * time.Second
 // scheduleRefreshTick re-arms the projection refresh tick. Init
 // starts the first one; the handler self-reschedules.
 func scheduleRefreshTick() tea.Cmd {
-	return tea.Tick(refreshInterval, func(time.Time) tea.Msg { return refreshTickMsg{} })
+	return scheduleRefreshTickGen(0)
+}
+
+func scheduleRefreshTickGen(gen uint64) tea.Cmd {
+	return tea.Tick(refreshInterval, func(time.Time) tea.Msg { return refreshTickMsg{gen: gen} })
 }
 
 // scheduleSparkAdvance re-arms the per-second ring advance.
 func scheduleSparkAdvance() tea.Cmd {
-	return tea.Tick(sparkAdvanceInterval, func(time.Time) tea.Msg { return sparklineTickMsg{} })
+	return scheduleSparkAdvanceGen(0)
+}
+
+func scheduleSparkAdvanceGen(gen uint64) tea.Cmd {
+	return tea.Tick(sparkAdvanceInterval, func(time.Time) tea.Msg { return sparklineTickMsg{gen: gen} })
 }
 
 // scheduleClearStatus is a one-shot timer so the verb-result echo

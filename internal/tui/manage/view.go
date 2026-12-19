@@ -325,13 +325,17 @@ func (m *Model) renderFooter(w int) string {
 
 	var keybinds string
 
+	quitKey, quitLabel := "q", " quit"
+	if m.hosted {
+		quitKey, quitLabel = "esc/q", " back"
+	}
 	if m.view == viewApprovals {
 		left := keyStyle.Render("y") + hintStyle.Render(" accept  ") +
 			keyStyle.Render("r") + hintStyle.Render(" reject  ") +
 			keyStyle.Render("R") + hintStyle.Render(" refresh")
 		right := keyStyle.Render("↑/↓") + hintStyle.Render(" select  ") +
 			keyStyle.Render("A/esc") + hintStyle.Render(" back  ") +
-			keyStyle.Render("q") + hintStyle.Render(" quit")
+			keyStyle.Render(quitKey) + hintStyle.Render(quitLabel)
 		gap := w - lipgloss.Width(left) - lipgloss.Width(right)
 		if gap < 1 {
 			gap = 1
@@ -342,12 +346,17 @@ func (m *Model) renderFooter(w int) string {
 			keyStyle.Render("i") + hintStyle.Render(" interrupt  ") +
 			keyStyle.Render("x") + hintStyle.Render(" stop")
 
+		openHint := ""
+		if m.hosted {
+			openHint = keyStyle.Render("o") + hintStyle.Render(" open  ")
+		}
 		nav := keyStyle.Render("↑/↓") + hintStyle.Render(" select  ") +
 			keyStyle.Render("enter") + hintStyle.Render(" focus  ") +
+			openHint +
 			keyStyle.Render("/") + hintStyle.Render(" filter  ") +
 			keyStyle.Render("1-5") + hintStyle.Render(" sort  ") +
 			keyStyle.Render("A") + hintStyle.Render(" approvals  ") +
-			keyStyle.Render("q") + hintStyle.Render(" quit")
+			keyStyle.Render(quitKey) + hintStyle.Render(quitLabel)
 
 		left := verbs
 		right := nav

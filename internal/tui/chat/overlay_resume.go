@@ -172,11 +172,13 @@ func (m *Model) handleResumeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 			return m, nil, true
 		}
 		picked := m.resumeOv.sessions[m.resumeOv.cursor].ID
+		if m.hosted {
+			m.closeResumePicker()
+			return m, func() tea.Msg { return ResumeSessionMsg{SessionID: picked} }, true
+		}
 		m.resumeOv.selected = picked
 		m.quitting = true
-		if m.subCancel != nil {
-			m.subCancel()
-		}
+		m.Close()
 		return m, tea.Quit, true
 	}
 	return m, nil, true
