@@ -476,3 +476,133 @@ func TestTUIRuntimeController_ResumeFollowedBySwapFrameAndSwapModel(t *testing.T
 		t.Fatalf("resumed-agent model = %q, want gpt-4.1", resumedRow.Model)
 	}
 }
+
+func TestTUIRuntimeController_ResumeSessionErrorPreservesCurrentAndSuccessUpdatesLiveAgent(t *testing.T) {
+	home := t.TempDir()
+	cfgPath := filepath.Join(home, ".carlos", "config.yaml")
+	cfg := &config.Config{
+		UserName:        "George",
+		DefaultProvider: "anthropic",
+		Providers: map[string]config.ProviderConfig{
+			"anthropic": {APIKey: "sk-ant", DefaultModel: "claude-sonnet-4-6"},
+			"openai":    {APIKey: "sk-oai", DefaultModel: "gpt-4.1"},
+		},
+		Frames: frame.Config{
+			Active: "personal",
+			List: []frame.Frame{
+				{Name: "personal", Mode: frame.ModeSolo, Provider: "anthropic", Model: "claude-sonnet-4-6"},
+				{Name: "work", Mode: frame.ModeOrchestrator, Provider: "openai", Model: "gpt-4.1"},
+			},
+		},
+	}
+	if err := config.Save(cfgPath, cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	store := config.NewStore(cfgPath, cfg)
+
+	rt, err := runtime.Assemble(context.Background(), runtime.AssembleOptions{
+		Config:         cfg,
+		ConfigStore:    store,
+		Home:           home,
+		SkipMCP:        true,
+		SkipSkills:     true,
+		SkipProjectCtx: true,
+		SkipResearch:   true,
+	})
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	defer rt.Close()
+
+	log, err := agent.OpenStateDB(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatalf("OpenStateDB: %v", err)
+	}
+	defer log.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	if _, err := ensureDefaultAgent(ctx, log, "boot-agent", "anthropic", "claude-sonnet-4-6", "George"); err != nil {
+		t.Fatalf("seed boot-agent: %v", err)
+	}
+	if _, err := ensureDefaultAgent(ctx, log, "resumed-agent", "anthropic", "claude-sonnet-4-6", "George"); err != nil {
+		t.Fatalf("seed resumed-agent: %v", err)
+	}
+
+	sup := agent.NewSupervisor(log, rt.Dispatch.Provider, rt.BaseReg)
+	sup.Run(ctx)
+	defer sup.Shutdown()
+
+	parentReg := rt.BuildParentRegistry(sup, nil)
+	layered := agent.NewLayeredApprover(denyApprover{}, []string{"write"}, nil)
+	src := chat.NewMemTextSource()
+
+	bootLoop := chatglue.NewLoop(chatglue.Config{
+		Provider: rt.Dispatch.Provider,
+		Model:    rt.Dispatch.Model,
+		Tools:    parentReg,
+		Approver: layered,
+		System:   rt.SystemPrompt,
+	}, log, src, "boot-agent")
+	if err := bootLoop.Start(ctx); err != nil {
+		t.Fatalf("bootLoop.Start: %v", err)
+	}
+
+	failStart := true
+	var boundIDs []string
+	ctrl := &tuiRuntimeController{
+		ctx:             ctx,
+		cfgStore:        store,
+		rt:              rt,
+		sup:             sup,
+		parentReg:       parentReg,
+		layered:         layered,
+		mcpAvail:        newMCPAvailability(cfg.MCP),
+		log:             log,
+		src:             src,
+		defaultAgentID:  "boot-agent",
+		liveLoop:        bootLoop,
+		liveSystem:      rt.SystemPrompt,
+		activeFrameName: "personal",
+		startLoop: func(loopCfg chatglue.Config, agentID string) (*chatglue.Loop, error) {
+			if failStart {
+				return nil, errors.New("boom start")
+			}
+			boundIDs = append(boundIDs, agentID)
+			nl := chatglue.NewLoop(loopCfg, log, src, agentID)
+			if err := nl.Start(ctx); err != nil {
+				return nil, err
+			}
+			return nl, nil
+		},
+	}
+	defer func() {
+		if l := ctrl.getLiveLoop(); l != nil {
+			l.Stop()
+		}
+	}()
+
+	// Failure preserves liveAgentID and liveLoop.
+	if _, err := ctrl.resumeSession("resumed-agent"); err == nil || !strings.Contains(err.Error(), "boom start") {
+		t.Fatalf("resumeSession error = %v, want boom start", err)
+	}
+	if ctrl.liveAgentID() != "boot-agent" || ctrl.getLiveLoop() != bootLoop {
+		t.Fatalf("failed resumeSession mutated live session: id=%q loopSame=%v", ctrl.liveAgentID(), ctrl.getLiveLoop() == bootLoop)
+	}
+
+	// Success swaps liveAgentID and liveLoop; subsequent swapFrame binds resumed-agent.
+	failStart = false
+	if _, err := ctrl.resumeSession("resumed-agent"); err != nil {
+		t.Fatalf("resumeSession success path: %v", err)
+	}
+	if ctrl.liveAgentID() != "resumed-agent" || ctrl.getLiveLoop() == bootLoop {
+		t.Fatalf("resumeSession did not update live session: id=%q", ctrl.liveAgentID())
+	}
+	if err := ctrl.swapFrame("work"); err != nil {
+		t.Fatalf("swapFrame(work): %v", err)
+	}
+	if len(boundIDs) != 2 || boundIDs[0] != "resumed-agent" || boundIDs[1] != "resumed-agent" {
+		t.Fatalf("boundIDs = %v, want [resumed-agent resumed-agent]", boundIDs)
+	}
+}
