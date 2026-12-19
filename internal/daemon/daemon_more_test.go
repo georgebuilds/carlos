@@ -162,12 +162,149 @@ func TestStop_IsIdempotent(t *testing.T) {
 	d.Stop()
 	d.Stop() // must be a no-op
 	select {
-	case <-done:
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run returned error: %v", err)
+		}
 	case <-time.After(5 * time.Second):
-		// Ubuntu CI runners cold-start the goroutine drain measurably
-		// slower than a warm M3; 2s flakes there, 5s is comfortable
-		// both places without masking a real hang.
 		t.Fatal("daemon did not exit after Stop")
+	}
+}
+
+// TestStop_BeforeRunReturnsImmediately verifies that calling Stop before Run
+// is invoked causes Run to return nil immediately without binding the socket.
+func TestStop_BeforeRunReturnsImmediately(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	sock := shortSock(t)
+	writeTestConfig(t, cfgPath, nil)
+
+	d, err := New(Options{
+		ConfigPath:     cfgPath,
+		SocketPath:     sock,
+		Spawner:        &fakeSpawner{},
+		TickInterval:   500 * time.Millisecond,
+		DisableSignals: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	d.Stop()
+	d.Stop()
+
+	done := make(chan error, 1)
+	go func() { done <- d.Run(context.Background()) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("daemon did not exit immediately when Stop preceded Run")
+	}
+	if _, statErr := os.Stat(sock); !os.IsNotExist(statErr) {
+		t.Errorf("expected socket %s not to be created after early Stop; stat err = %v", sock, statErr)
+	}
+}
+
+// TestStop_ConcurrentWithRunStartup races Stop() calls directly against Run()
+// startup without waiting for the UDS socket, verifying that early Stop() calls
+// never get lost between Listen and Step 4.
+func TestStop_ConcurrentWithRunStartup(t *testing.T) {
+	for i := 0; i < 20; i++ {
+		dir := t.TempDir()
+		cfgPath := filepath.Join(dir, "config.yaml")
+		sock := shortSock(t)
+		writeTestConfig(t, cfgPath, nil)
+
+		d, err := New(Options{
+			ConfigPath:     cfgPath,
+			SocketPath:     sock,
+			Spawner:        &fakeSpawner{},
+			TickInterval:   500 * time.Millisecond,
+			DisableSignals: true,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		done := make(chan error, 1)
+		go func() { done <- d.Run(context.Background()) }()
+
+		var stopWG sync.WaitGroup
+		for j := 0; j < 2; j++ {
+			stopWG.Add(1)
+			go func() {
+				defer stopWG.Done()
+				d.Stop()
+			}()
+		}
+		stopWG.Wait()
+
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("iteration %d: Run returned error: %v", i, err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("iteration %d: daemon did not exit after concurrent Stop", i)
+		}
+	}
+}
+
+type cancellingSpawner struct {
+	fakeSpawner
+	onSpawn func()
+}
+
+func (s *cancellingSpawner) Spawn(ctx context.Context, parentID string, c agent.SpawnContract) (*agent.SubAgent, <-chan agent.SpawnResult, error) {
+	sub, ch, err := s.fakeSpawner.Spawn(ctx, parentID, c)
+	if s.onSpawn != nil {
+		s.onSpawn()
+	}
+	return sub, ch, err
+}
+
+// TestTick_StopsOnCancelledContext verifies that tick skips due schedules when
+// the context is already cancelled and aborts mid-tick if cancelled after a fire.
+func TestTick_StopsOnCancelledContext(t *testing.T) {
+	dir := t.TempDir()
+	cfgPath := filepath.Join(dir, "config.yaml")
+	clock := &fakeClock{now: time.Date(2026, 6, 5, 9, 0, 0, 0, time.Local)}
+	writeTestConfig(t, cfgPath, []schedule.Schedule{
+		{Name: "first", Spec: "0 9 * * *", Prompt: "one"},
+		{Name: "second", Spec: "0 9 * * *", Prompt: "two"},
+	})
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cs := &cancellingSpawner{onSpawn: cancel}
+	d, err := New(Options{
+		ConfigPath:     cfgPath,
+		SocketPath:     shortSock(t),
+		Spawner:        cs,
+		TickInterval:   500 * time.Millisecond,
+		DisableSignals: true,
+		Now:            clock,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := d.loadConfig(); err != nil {
+		t.Fatalf("loadConfig: %v", err)
+	}
+	d.spawner = cs
+
+	cancelled, stopNow := context.WithCancel(context.Background())
+	stopNow()
+	d.tick(cancelled)
+	if got := cs.Count(); got != 0 {
+		t.Fatalf("tick with cancelled context spawned %d times, want 0", got)
+	}
+
+	d.tick(ctx)
+	if got := cs.Count(); got != 1 {
+		t.Fatalf("tick cancelled after first spawn ran %d times, want 1", got)
 	}
 }
 

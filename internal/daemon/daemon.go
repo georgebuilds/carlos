@@ -215,10 +215,12 @@ type Daemon struct {
 	// response can surface "n schedules running right now".
 	activeCount int
 
-	// stopOnce + stopFn coordinate graceful shutdown across the signal
-	// handler, the IPC stop command, and ctx cancellation.
-	stopOnce sync.Once
-	stopFn   context.CancelFunc
+	// stopped + stopFn coordinate graceful shutdown across the signal
+	// handler, the IPC stop command, and ctx cancellation. Tracking
+	// stopped under mu ensures an early Stop() before Run initializes
+	// stopFn is honored immediately rather than dropped.
+	stopped bool
+	stopFn  context.CancelFunc
 
 	// wg tracks the long-lived background goroutines Run starts
 	// (acceptLoop, awayWatcher, reminderWatcher). Shutdown joins them
@@ -279,6 +281,20 @@ func New(opts Options) (*Daemon, error) {
 // Run is single-call - invoking it twice on the same Daemon is
 // undefined behavior.
 func (d *Daemon) Run(ctx context.Context) error {
+	// Derive the cancellable shutdown context before opening any resources
+	// or binding the UDS listener so an early Stop() (for example right
+	// after Listen) cancels Run immediately instead of racing Step 4.
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	d.mu.Lock()
+	if d.stopped {
+		d.mu.Unlock()
+		return nil
+	}
+	d.stopFn = cancel
+	d.mu.Unlock()
+
 	// 1. State.db (skipped if test mode supplied a Spawner).
 	if d.opts.Spawner == nil {
 		if d.opts.StateDBPath == "" {
@@ -300,7 +316,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		// older than the grace window. Failure is logged, never
 		// blocks startup - a janitor pass should never stop the
 		// daemon from coming up.
-		if pruned, err := d.log.DeleteEmptyOrphanedAgents(ctx, agent.DefaultOrphanPruneAge); err != nil {
+		if pruned, err := d.log.DeleteEmptyOrphanedAgents(runCtx, agent.DefaultOrphanPruneAge); err != nil {
 			d.slogger().Warn("prune empty orphans failed", "err", err)
 		} else if len(pruned) > 0 {
 			d.slogger().Info("pruned empty orphaned agents", "count", len(pruned))
@@ -345,14 +361,8 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}
 	}
 
-	// 4. Signal handlers - derive a cancellable ctx so SIGTERM and
-	//    the IPC stop verb both unwind through the same path.
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	d.mu.Lock()
-	d.stopFn = cancel
-	d.mu.Unlock()
-
+	// 4. Signal handlers - route SIGTERM/SIGINT through Stop (which
+	//    cancels runCtx) and SIGHUP through Reload.
 	var sigCh chan os.Signal
 	if !d.opts.DisableSignals {
 		sigCh = make(chan os.Signal, 4)
@@ -471,19 +481,19 @@ func (d *Daemon) Run(ctx context.Context) error {
 	// First tick immediate so a schedule that was due at startup fires
 	// without waiting a full TickInterval.
 	d.tick(runCtx)
-	for {
+	for runCtx.Err() == nil {
 		select {
 		case <-runCtx.Done():
-			// Close the listener first so acceptLoop's blocking Accept()
-			// returns, then join all long-lived goroutines before deferred
-			// gateway/supervisor shutdown and log closes unwind.
-			_ = d.listener.Close()
-			d.wg.Wait()
-			return nil
 		case <-ticker.C:
 			d.tick(runCtx)
 		}
 	}
+	// Close the listener first so acceptLoop's blocking Accept()
+	// returns, then join all long-lived goroutines before deferred
+	// gateway/supervisor shutdown and log closes unwind.
+	_ = d.listener.Close()
+	d.wg.Wait()
+	return nil
 }
 
 // supervisorAdapter narrows *agent.Supervisor to the Spawner interface
@@ -496,14 +506,14 @@ func (a supervisorAdapter) Spawn(ctx context.Context, parentID string, contract 
 
 // Stop initiates graceful shutdown. Idempotent.
 func (d *Daemon) Stop() {
-	d.stopOnce.Do(func() {
-		d.mu.Lock()
-		fn := d.stopFn
-		d.mu.Unlock()
-		if fn != nil {
-			fn()
-		}
-	})
+	d.mu.Lock()
+	alreadyStopped := d.stopped
+	d.stopped = true
+	fn := d.stopFn
+	d.mu.Unlock()
+	if !alreadyStopped && fn != nil {
+		fn()
+	}
 }
 
 // Reload re-reads the config from disk and replaces the schedule list.
@@ -607,6 +617,9 @@ func (d *Daemon) loadConfig() error {
 //  4. Update LastRunAt + LastRunOK in-memory; persist back to config
 //     so the next process restart honors the timestamps.
 func (d *Daemon) tick(ctx context.Context) {
+	if ctx.Err() != nil {
+		return
+	}
 	now := d.opts.Now.Now()
 	d.mu.Lock()
 	snapshot := make([]schedule.Schedule, len(d.schedules))
@@ -615,6 +628,9 @@ func (d *Daemon) tick(ctx context.Context) {
 	d.mu.Unlock()
 
 	for _, s := range snapshot {
+		if ctx.Err() != nil {
+			return
+		}
 		if !s.Due(now) {
 			continue
 		}
