@@ -455,7 +455,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 	// chat doesn't need to know either; if the chat ever runs
 	// against a non-default parent id the adapter can be rebuilt.
 	childrenView := chat.ChildrenViewFunc(func() []chat.ChildSnapshot {
-		snaps := sup.SnapshotChildrenOf(ctx, defaultAgentID)
+		snaps := sup.SnapshotChildrenOf(ctx, ctrl.liveAgentID())
 		if len(snaps) == 0 {
 			return nil
 		}
@@ -537,7 +537,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 				trace.Finish("first_frame")
 			}))
 		}
-		m := chat.New(log, defaultAgentID, src, opts...)
+		m := chat.New(log, ctrl.liveAgentID(), src, opts...)
 		if _, err := m.Run(); err != nil {
 			return fmt.Errorf("chat: %w", err)
 		}
@@ -547,7 +547,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 			curProvName, curModel := rt.LiveIdentity()
 			curProv := rt.LiveProvider()
 			newLoop, createdNew, err := switchResumedSession(
-				ctx, log, sup, src, old, defaultAgentID, picked,
+				ctx, log, sup, src, old, ctrl.liveAgentID(), picked,
 				curProvName, cfgStore.Snapshot().UserName,
 				chatglue.Config{
 					Provider:   curProv,
@@ -568,7 +568,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 				startJanitorPrune(ctx, log, diagWriter, &janitorWG)
 			}
 			defaultAgentID = picked
-			ctrl.setLiveLoop(newLoop)
+			ctrl.setResumedSession(picked, newLoop)
 			continue
 		}
 		if !m.OpenManageRequested() {
@@ -958,8 +958,9 @@ type tuiRuntimeController struct {
 	defaultAgentID string
 	cwd            string
 
-	// Optional hook in tests to observe or fail loop startup.
-	startLoop func(chatglue.Config) (*chatglue.Loop, error)
+	// Optional hook in tests to observe or fail loop startup with the
+	// bound agentID.
+	startLoop func(chatglue.Config, string) (*chatglue.Loop, error)
 
 	loopMu          sync.Mutex
 	liveLoop        *chatglue.Loop
@@ -979,6 +980,12 @@ func (c *tuiRuntimeController) liveSystemPrompt() string {
 	return c.liveSystem
 }
 
+func (c *tuiRuntimeController) liveAgentID() string {
+	c.loopMu.Lock()
+	defer c.loopMu.Unlock()
+	return c.defaultAgentID
+}
+
 func (c *tuiRuntimeController) getLiveLoop() *chatglue.Loop {
 	c.loopMu.Lock()
 	defer c.loopMu.Unlock()
@@ -991,11 +998,18 @@ func (c *tuiRuntimeController) setLiveLoop(l *chatglue.Loop) {
 	c.liveLoop = l
 }
 
-func (c *tuiRuntimeController) launchLoop(cfg chatglue.Config) (*chatglue.Loop, error) {
+func (c *tuiRuntimeController) setResumedSession(agentID string, l *chatglue.Loop) {
+	c.loopMu.Lock()
+	defer c.loopMu.Unlock()
+	c.defaultAgentID = agentID
+	c.liveLoop = l
+}
+
+func (c *tuiRuntimeController) launchLoop(cfg chatglue.Config, agentID string) (*chatglue.Loop, error) {
 	if c.startLoop != nil {
-		return c.startLoop(cfg)
+		return c.startLoop(cfg, agentID)
 	}
-	nl := chatglue.NewLoop(cfg, c.log, c.src, c.defaultAgentID)
+	nl := chatglue.NewLoop(cfg, c.log, c.src, agentID)
 	if err := nl.Start(c.ctx); err != nil {
 		return nil, err
 	}
@@ -1040,6 +1054,7 @@ func (c *tuiRuntimeController) swapFrame(newFrameName string) error {
 		c.sup.SetDefaultModel(res.Dispatch.Model)
 	}
 
+	agentID := c.liveAgentID()
 	newLoop, err := c.launchLoop(chatglue.Config{
 		Provider:   res.Dispatch.Provider,
 		Model:      res.Dispatch.Model,
@@ -1047,7 +1062,7 @@ func (c *tuiRuntimeController) swapFrame(newFrameName string) error {
 		Approver:   c.layered,
 		System:     res.SystemPrompt,
 		ToolSelect: c.toolSelector,
-	})
+	}, agentID)
 	if err != nil {
 		return fmt.Errorf("start new loop: %w", err)
 	}
@@ -1089,6 +1104,7 @@ func (c *tuiRuntimeController) swapModel(reqProvider, reqModel string) (string, 
 		c.sup.SetDefaultModel(res.Dispatch.Model)
 	}
 
+	agentID := c.liveAgentID()
 	newLoop, err := c.launchLoop(chatglue.Config{
 		Provider:   res.Dispatch.Provider,
 		Model:      res.Dispatch.Model,
@@ -1096,7 +1112,7 @@ func (c *tuiRuntimeController) swapModel(reqProvider, reqModel string) (string, 
 		Approver:   c.layered,
 		System:     res.SystemPrompt,
 		ToolSelect: c.toolSelector,
-	})
+	}, agentID)
 	if err != nil {
 		return "", "", fmt.Errorf("start new loop: %w", err)
 	}
@@ -1109,7 +1125,7 @@ func (c *tuiRuntimeController) swapModel(reqProvider, reqModel string) (string, 
 	if old != nil {
 		old.Stop()
 	}
-	_ = c.log.UpdateAgentModel(c.ctx, c.defaultAgentID, res.Dispatch.Model)
+	_ = c.log.UpdateAgentModel(c.ctx, agentID, res.Dispatch.Model)
 	_, _ = persistModelChoiceInStore(c.cfgStore, res.Dispatch.Name, res.Dispatch.Model)
 	return res.Dispatch.Name, res.Dispatch.Model, nil
 }

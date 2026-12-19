@@ -106,7 +106,7 @@ func TestTUIRuntimeController_SwitchActiveErrorLeavesStateUnchanged(t *testing.T
 		defaultAgentID:  "root-1",
 		liveSystem:      rt.SystemPrompt,
 		activeFrameName: "personal",
-		startLoop: func(chatglue.Config) (*chatglue.Loop, error) {
+		startLoop: func(chatglue.Config, string) (*chatglue.Loop, error) {
 			return nil, errors.New("boom start loop")
 		},
 	}
@@ -227,7 +227,7 @@ func TestTUIRuntimeController_SwapFrameUpdatesSubtreesAndMCPBeforeLoopStart(t *t
 		defaultAgentID:  "root-1",
 		liveSystem:      rt.SystemPrompt,
 		activeFrameName: "personal",
-		startLoop: func(loopCfg chatglue.Config) (*chatglue.Loop, error) {
+		startLoop: func(loopCfg chatglue.Config, agentID string) (*chatglue.Loop, error) {
 			checkedBeforeStart = true
 			// Writing inside work subtree must NOT trigger cross-frame gate when SetFrameSubtrees updated BEFORE startLoop.
 			workWriteAllowed = layered.ApproveToolCall("write", []byte(`{"path":"`+filepath.Join(workSubtree, "note.md")+`"}`))
@@ -330,5 +330,149 @@ func TestRunHeadless_AssembleErrorReturnsAndCleansWorktree(t *testing.T) {
 			break
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestTUIRuntimeController_ResumeFollowedBySwapFrameAndSwapModel(t *testing.T) {
+	home := t.TempDir()
+	cfgPath := filepath.Join(home, ".carlos", "config.yaml")
+	cfg := &config.Config{
+		UserName:        "George",
+		DefaultProvider: "anthropic",
+		Providers: map[string]config.ProviderConfig{
+			"anthropic": {APIKey: "sk-ant", DefaultModel: "claude-sonnet-4-6"},
+			"openai":    {APIKey: "sk-oai", DefaultModel: "gpt-4.1"},
+		},
+		Frames: frame.Config{
+			Active: "personal",
+			List: []frame.Frame{
+				{Name: "personal", Mode: frame.ModeSolo, Provider: "anthropic", Model: "claude-sonnet-4-6"},
+				{Name: "work", Mode: frame.ModeOrchestrator, Provider: "openai", Model: "gpt-4.1"},
+			},
+		},
+	}
+	if err := config.Save(cfgPath, cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	store := config.NewStore(cfgPath, cfg)
+
+	rt, err := runtime.Assemble(context.Background(), runtime.AssembleOptions{
+		Config:         cfg,
+		ConfigStore:    store,
+		Home:           home,
+		SkipMCP:        true,
+		SkipSkills:     true,
+		SkipProjectCtx: true,
+		SkipResearch:   true,
+	})
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	defer rt.Close()
+
+	log, err := agent.OpenStateDB(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatalf("OpenStateDB: %v", err)
+	}
+	defer log.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	if _, err := ensureDefaultAgent(ctx, log, "boot-agent", "anthropic", "claude-sonnet-4-6", "George"); err != nil {
+		t.Fatalf("seed boot-agent: %v", err)
+	}
+	if _, err := ensureDefaultAgent(ctx, log, "resumed-agent", "anthropic", "claude-sonnet-4-6", "George"); err != nil {
+		t.Fatalf("seed resumed-agent: %v", err)
+	}
+
+	sup := agent.NewSupervisor(log, rt.Dispatch.Provider, rt.BaseReg)
+	sup.Run(ctx)
+	defer sup.Shutdown()
+
+	parentReg := rt.BuildParentRegistry(sup, nil)
+	layered := agent.NewLayeredApprover(denyApprover{}, []string{"write"}, nil)
+	src := chat.NewMemTextSource()
+
+	bootLoop := chatglue.NewLoop(chatglue.Config{
+		Provider: rt.Dispatch.Provider,
+		Model:    rt.Dispatch.Model,
+		Tools:    parentReg,
+		Approver: layered,
+		System:   rt.SystemPrompt,
+	}, log, src, "boot-agent")
+	if err := bootLoop.Start(ctx); err != nil {
+		t.Fatalf("bootLoop.Start: %v", err)
+	}
+
+	var boundIDs []string
+	ctrl := &tuiRuntimeController{
+		ctx:             ctx,
+		cfgStore:        store,
+		rt:              rt,
+		sup:             sup,
+		parentReg:       parentReg,
+		layered:         layered,
+		mcpAvail:        newMCPAvailability(cfg.MCP),
+		log:             log,
+		src:             src,
+		defaultAgentID:  "boot-agent",
+		liveLoop:        bootLoop,
+		liveSystem:      rt.SystemPrompt,
+		activeFrameName: "personal",
+		startLoop: func(loopCfg chatglue.Config, agentID string) (*chatglue.Loop, error) {
+			boundIDs = append(boundIDs, agentID)
+			nl := chatglue.NewLoop(loopCfg, log, src, agentID)
+			if err := nl.Start(ctx); err != nil {
+				return nil, err
+			}
+			return nl, nil
+		},
+	}
+	defer func() {
+		if l := ctrl.getLiveLoop(); l != nil {
+			l.Stop()
+		}
+	}()
+
+	// Simulate /resume picking "resumed-agent".
+	resumedLoop, _, err := switchResumedSession(ctx, log, sup, src, ctrl.getLiveLoop(), ctrl.liveAgentID(), "resumed-agent", "anthropic", "George", chatglue.Config{
+		Provider: rt.Dispatch.Provider,
+		Model:    rt.Dispatch.Model,
+		Tools:    parentReg,
+		Approver: layered,
+		System:   ctrl.liveSystemPrompt(),
+	})
+	if err != nil {
+		t.Fatalf("switchResumedSession: %v", err)
+	}
+	ctrl.setResumedSession("resumed-agent", resumedLoop)
+
+	if err := ctrl.swapFrame("work"); err != nil {
+		t.Fatalf("swapFrame(work): %v", err)
+	}
+	if _, _, err := ctrl.swapModel("openai", "gpt-4.1"); err != nil {
+		t.Fatalf("swapModel: %v", err)
+	}
+
+	if len(boundIDs) != 2 || boundIDs[0] != "resumed-agent" || boundIDs[1] != "resumed-agent" {
+		t.Fatalf("bound loop agent IDs after /resume = %v, want [resumed-agent resumed-agent]", boundIDs)
+	}
+	if got := ctrl.liveAgentID(); got != "resumed-agent" {
+		t.Fatalf("ctrl.liveAgentID() = %q, want resumed-agent", got)
+	}
+	bootRow, ok, err := log.GetAgent(ctx, "boot-agent")
+	if err != nil || !ok {
+		t.Fatalf("GetAgent(boot-agent): ok=%v err=%v", ok, err)
+	}
+	if bootRow.Model != "claude-sonnet-4-6" {
+		t.Fatalf("boot-agent model = %q, want claude-sonnet-4-6 untouched", bootRow.Model)
+	}
+	resumedRow, ok, err := log.GetAgent(ctx, "resumed-agent")
+	if err != nil || !ok {
+		t.Fatalf("GetAgent(resumed-agent): ok=%v err=%v", ok, err)
+	}
+	if resumedRow.Model != "gpt-4.1" {
+		t.Fatalf("resumed-agent model = %q, want gpt-4.1", resumedRow.Model)
 	}
 }
