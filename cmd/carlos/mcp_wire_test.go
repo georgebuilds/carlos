@@ -14,7 +14,7 @@ import (
 // warnings, no tools, the close func is callable. Boot should not
 // emit anything when MCP isn't configured.
 func TestWireMCP_EmptyConfigIsCleanNoOp(t *testing.T) {
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	var buf bytes.Buffer
 	servers, closer, count := wireMCP(context.Background(), &buf, mcp.Config{}, "personal", reg)
 	if count != 0 {
@@ -33,7 +33,7 @@ func TestWireMCP_EmptyConfigIsCleanNoOp(t *testing.T) {
 // connect path: a nonexistent binary is best-effort skipped + a
 // "carlos: mcp:" warning lands in the writer. Boot continues.
 func TestWireMCP_BadCommandSurfacesWarnings(t *testing.T) {
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	var buf bytes.Buffer
 	cfg := mcp.Config{
 		Servers: []mcp.ServerConfig{

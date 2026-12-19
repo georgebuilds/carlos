@@ -114,6 +114,23 @@ func TestWithPreflight_SetsField(t *testing.T) {
 	if m2.preflight != nil {
 		t.Fatal("WithPreflight should ignore a nil provider")
 	}
+
+	model := "m1"
+	prov := &pfScriptedProvider{}
+	m3 := New(log, agentID, NewMemTextSource(),
+		WithResearchEngine(&fakeResearchEngine{}),
+		WithPreflightFunc(func() research.Preflight {
+			return research.Preflight{Provider: prov, Model: model}
+		}))
+	if got := m3.currentPreflight(); got == nil || got.Model != "m1" {
+		t.Fatalf("initial currentPreflight = %+v, want m1", got)
+	}
+	model = "m2"
+	if got := m3.currentPreflight(); got == nil || got.Model != "m2" {
+		t.Fatalf("updated currentPreflight = %+v, want m2", got)
+	}
+	_ = m3.clarifyCmd("q")()
+	_ = m3.briefCmd("q", nil)()
 }
 
 func TestParseResearchArgs(t *testing.T) {

@@ -13,7 +13,7 @@ import (
 )
 
 func mgrFixture() (*mcpManager, *config.Config) {
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	for _, n := range []string{"read", "digitalocean__droplet_list", "digitalocean__database_create", "home-tools__ping"} {
 		reg.Register(ftool{n})
 	}

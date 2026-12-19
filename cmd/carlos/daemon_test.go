@@ -316,6 +316,26 @@ func TestRunDaemonRun_EnsureCarlosDirFails(t *testing.T) {
 	}
 }
 
+func TestRunDaemonRun_AssemblesRuntimeAndWiresDaemon(t *testing.T) {
+	home := isolateHome(t)
+	saveCfgD(t, &config.Config{
+		UserName:        "tester",
+		DefaultProvider: "anthropic",
+		Providers: map[string]config.ProviderConfig{
+			"anthropic": {APIKey: "sk-test", DefaultModel: "claude-sonnet-4-6"},
+		},
+	})
+	// Block state.db with a directory so dmn.Run fails immediately after
+	// runtime.Assemble + daemon.New complete.
+	if err := os.MkdirAll(filepath.Join(home, ".carlos", "state.db"), 0o700); err != nil {
+		t.Fatalf("seed state.db blocker: %v", err)
+	}
+	err := runDaemonRun()
+	if err == nil || !strings.Contains(err.Error(), "state.db") {
+		t.Fatalf("runDaemonRun() = %v, want state.db open error", err)
+	}
+}
+
 // --- runDaemonEnable / runDaemonDisable -------------------------------
 
 // TODO: runDaemonEnable + runDaemonDisable shell out to launchctl

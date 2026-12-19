@@ -148,7 +148,7 @@ func TestCapNotice(t *testing.T) {
 }
 
 func TestExposedToolCount(t *testing.T) {
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	reg.Register(ftool{"read"})
 	reg.Register(ftool{"digitalocean__a"})
 	reg.Register(ftool{"digitalocean__b"})

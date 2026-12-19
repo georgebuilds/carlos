@@ -20,7 +20,7 @@ func TestBuildMCPStatusFn_ConnectedAndCounts(t *testing.T) {
 	gh := &mcp.Server{Name: "github"}
 	servers := []*mcp.Server{gh}
 
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	reg.Register(mcp.NewTool(gh, mcp.ToolDef{Name: "list_issues", Schema: []byte("{}")}))
 	reg.Register(mcp.NewTool(gh, mcp.ToolDef{Name: "create_pr", Schema: []byte("{}")}))
 
@@ -51,7 +51,7 @@ func TestBuildMCPStatusFn_ConnectedAndCounts(t *testing.T) {
 // the active frame has no configured servers, so the chat falls back to
 // the config-only /mcp listing (which renders the empty state).
 func TestBuildMCPStatusFn_NilWhenNoServers(t *testing.T) {
-	fn := buildMCPStatusFn(mcp.Config{}, "personal", nil, tools.NewRegistry())
+	fn := buildMCPStatusFn(mcp.Config{}, "personal", nil, tools.NewEmptyRegistry())
 	if fn != nil {
 		t.Errorf("expected nil status fn for an empty config, got non-nil")
 	}

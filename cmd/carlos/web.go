@@ -21,6 +21,7 @@ import (
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/config"
+	"github.com/georgebuilds/carlos/internal/runtime"
 	"github.com/georgebuilds/carlos/internal/web"
 )
 
@@ -159,14 +160,23 @@ func runWeb(args []string, cfg *config.Config) error {
 // resolved best-effort from the active frame's dispatch; failures leave
 // them blank (cosmetic in the read-only surface).
 func webMeta(cfg *config.Config) web.Meta {
+	cwd, _ := os.Getwd()
+	af, _, _ := runtime.ResolveFrame(cfg, runtime.FrameInput{
+		Env: os.Getenv("CARLOS_FRAME"),
+		Cwd: cwd,
+	})
+	activeName := cfg.Frames.Active
+	if af != nil {
+		activeName = af.Name
+	}
 	m := web.Meta{
 		Version:     versionString(),
 		Frames:      cfg.Frames.Names(),
-		ActiveFrame: cfg.Frames.Active,
+		ActiveFrame: activeName,
 	}
-	if d, err := buildDispatchForFrame(cfg, pleaseOptions{}, activeFrameForDispatch(cfg, "")); err == nil {
-		m.Provider = d.name
-		m.Model = d.model
+	if d, err := runtime.BuildDispatch(cfg, runtime.DispatchOptions{}, af); err == nil {
+		m.Provider = d.Name
+		m.Model = d.Model
 	}
 	return m
 }

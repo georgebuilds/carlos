@@ -676,6 +676,7 @@ type Model struct {
 	// All behavior lives in preflight.go; the fields live here because
 	// the Model owns the only authoritative state slot.
 	preflight           *research.Preflight
+	preflightFn         func() research.Preflight
 	preflightMode       preflightMode
 	preflightAwaiting   bool
 	preflightQuestion   string
@@ -2427,7 +2428,7 @@ func (m *Model) dispatchSlash(c slash.Command) tea.Cmd {
 				}
 			}
 		}
-		if m.preflight != nil && !noClarify {
+		if m.currentPreflight() != nil && !noClarify {
 			return m.startPreflight(q)
 		}
 		if m.spawner != nil {
