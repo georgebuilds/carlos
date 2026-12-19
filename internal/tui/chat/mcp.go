@@ -34,9 +34,9 @@ type MCPServerStatus struct {
 
 // mcpSlash routes the `/mcp` verb. With no args (or `list`) it prints the
 // configured servers and their live status; `add` / `remove` edit the
-// on-disk config; `help` prints usage. Config edits go through the same
-// atomic config.Save path /schedule uses and take effect on the next
-// carlos start (servers connect at boot).
+// on-disk config; `help` prints usage. Config edits go through the shared
+// ConfigStore when wired (falling back to config.Load/Save in unit tests)
+// and take effect on the next carlos start (servers connect at boot).
 func (m *Model) mcpSlash(args string) tea.Cmd {
 	verb, rest, _ := strings.Cut(strings.TrimSpace(args), " ")
 	switch strings.ToLower(strings.TrimSpace(verb)) {
@@ -62,7 +62,7 @@ func (m *Model) mcpSlash(args string) tea.Cmd {
 // deliberate teaching moment: it tells the user there are no servers and
 // exactly how to add one.
 func (m *Model) mcpList() tea.Cmd {
-	cfg, err := config.Load(config.DefaultPath())
+	cfg, err := m.loadConfig()
 	if err != nil {
 		// No config yet (e.g. CARLOS_CONFIG points at a path onboarding
 		// hasn't written) is not an error worth surfacing - it's the
@@ -212,22 +212,28 @@ func mcpHelpText() string {
 // disk so a malformed entry fails here rather than as a confusing boot-time
 // connect error. Input is whitespace-split, so values that contain spaces
 // must be added via the `carlos mcp add` CLI instead.
+var (
+	errMCPServerExists   = errors.New("mcp server already exists")
+	errMCPServerNotFound = errors.New("mcp server not found")
+)
+
 func (m *Model) mcpAdd(rest string) tea.Cmd {
 	sc, err := mcp.ParseAddSpec(strings.Fields(rest))
 	if err != nil {
 		return statusCmd(err.Error(), statusWarn)
 	}
 
-	cfgPath := config.DefaultPath()
-	cfg, err := config.Load(cfgPath)
+	_, err = updateConfigWithStore(m.configStore, func(cfg *config.Config) error {
+		if !cfg.MCP.AddServer(sc) {
+			return errMCPServerExists
+		}
+		return nil
+	})
 	if err != nil {
-		return statusCmd("mcp add: load config: "+err.Error(), statusWarn)
-	}
-	if !cfg.MCP.AddServer(sc) {
-		return statusCmd(fmt.Sprintf("mcp: server %q already exists", sc.Name), statusWarn)
-	}
-	if err := config.Save(cfgPath, cfg); err != nil {
-		return statusCmd("mcp add: save config: "+err.Error(), statusWarn)
+		if errors.Is(err, errMCPServerExists) {
+			return statusCmd(fmt.Sprintf("mcp: server %q already exists", sc.Name), statusWarn)
+		}
+		return statusCmd("mcp add: "+err.Error(), statusWarn)
 	}
 	return statusCmd(fmt.Sprintf("added MCP server %q (%s); restart carlos to connect", sc.Name, sc.TransportKind()), statusInfo)
 }
@@ -238,26 +244,27 @@ func (m *Model) mcpRemove(name string) tea.Cmd {
 	if name == "" {
 		return statusCmd("usage: /mcp remove <name>", statusWarn)
 	}
-	cfgPath := config.DefaultPath()
-	cfg, err := config.Load(cfgPath)
-	if err != nil {
-		return statusCmd("mcp remove: load config: "+err.Error(), statusWarn)
-	}
-	out := cfg.MCP.Servers[:0]
-	removed := false
-	for _, s := range cfg.MCP.Servers {
-		if s.Name == name {
-			removed = true
-			continue
+	_, err := updateConfigWithStore(m.configStore, func(cfg *config.Config) error {
+		out := make([]mcp.ServerConfig, 0, len(cfg.MCP.Servers))
+		removed := false
+		for _, s := range cfg.MCP.Servers {
+			if s.Name == name {
+				removed = true
+				continue
+			}
+			out = append(out, s)
 		}
-		out = append(out, s)
-	}
-	if !removed {
-		return statusCmd(fmt.Sprintf("mcp: no server named %q", name), statusWarn)
-	}
-	cfg.MCP.Servers = out
-	if err := config.Save(cfgPath, cfg); err != nil {
-		return statusCmd("mcp remove: save config: "+err.Error(), statusWarn)
+		if !removed {
+			return errMCPServerNotFound
+		}
+		cfg.MCP.Servers = out
+		return nil
+	})
+	if err != nil {
+		if errors.Is(err, errMCPServerNotFound) {
+			return statusCmd(fmt.Sprintf("mcp: no server named %q", name), statusWarn)
+		}
+		return statusCmd("mcp remove: "+err.Error(), statusWarn)
 	}
 	return statusCmd(fmt.Sprintf("removed MCP server %q; restart carlos to apply", name), statusInfo)
 }

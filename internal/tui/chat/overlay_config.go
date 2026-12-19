@@ -68,7 +68,7 @@ const inheritLabel = "(inherit)"
 // empty panel; in a running chat the config always exists, so this is an
 // edge path.
 func (m *Model) openConfig() tea.Cmd {
-	cfg, err := config.Load(config.DefaultPath())
+	cfg, err := m.loadConfig()
 	if err != nil {
 		return statusCmd("config: "+err.Error(), statusWarn)
 	}
@@ -103,9 +103,30 @@ func (m *Model) closeConfig() {
 	m.rerenderViewport()
 }
 
-// configSave persists the in-memory config; a write failure is shown in
-// the overlay's error line rather than silently lost.
-func (m *Model) configSave() bool {
+// commitConfigEdit applies fn to the live config and persists it atomically.
+// When ConfigStore is wired, the mutation runs under the store's mutex against
+// freshly reloaded on-disk state so concurrent edits elsewhere in the runtime
+// are never clobbered. Without a store (legacy unit tests), it falls back to
+// mutating m.configCfg and saving directly.
+func (m *Model) commitConfigEdit(fn func(*config.Config) error) bool {
+	if m.configStore != nil {
+		updated, err := m.configStore.Update(fn)
+		if err != nil {
+			m.configErr = err.Error()
+			return false
+		}
+		m.configCfg = updated
+		m.configErr = ""
+		return true
+	}
+	if m.configCfg == nil {
+		m.configErr = "no config loaded"
+		return false
+	}
+	if err := fn(m.configCfg); err != nil {
+		m.configErr = err.Error()
+		return false
+	}
 	if err := config.Save(config.DefaultPath(), m.configCfg); err != nil {
 		m.configErr = "save failed: " + err.Error()
 		return false
@@ -399,15 +420,24 @@ func (m *Model) configCommitEdit() tea.Cmd {
 // applyEnum applies an enum change by row id, persists, and returns a
 // status command.
 func (m *Model) applyEnum(id, val string) tea.Cmd {
-	c := m.configCfg
 	switch id {
 	case "skills":
-		c.Skills.Convention = val
+		if !m.commitConfigEdit(func(c *config.Config) error {
+			c.Skills.Convention = val
+			return nil
+		}) {
+			return nil
+		}
 	case "theme":
-		if val == "auto" {
-			c.Theme.Variant = ""
-		} else {
-			c.Theme.Variant = val
+		if !m.commitConfigEdit(func(c *config.Config) error {
+			if val == "auto" {
+				c.Theme.Variant = ""
+			} else {
+				c.Theme.Variant = val
+			}
+			return nil
+		}) {
+			return nil
 		}
 	case "frame_select":
 		m.configFrame = val
@@ -418,25 +448,25 @@ func (m *Model) applyEnum(id, val string) tea.Cmd {
 		if prov == inheritLabel {
 			prov = ""
 		}
-		if err := c.SetFrameProvider(m.configFrame, prov, frameModelRaw(c, m.configFrame)); err != nil {
-			m.configErr = err.Error()
-			return nil
-		}
-		if !m.configSave() {
+		if !m.commitConfigEdit(func(c *config.Config) error {
+			return c.SetFrameProvider(m.configFrame, prov, frameModelRaw(c, m.configFrame))
+		}) {
 			return nil
 		}
 		m.rerenderViewport()
 		return m.maybeLiveSwap()
 	case "default_provider":
-		if val == inheritLabel {
-			c.SetDefaultProvider("")
-		} else {
-			c.SetDefaultProvider(val)
+		if !m.commitConfigEdit(func(c *config.Config) error {
+			if val == inheritLabel {
+				c.SetDefaultProvider("")
+			} else {
+				c.SetDefaultProvider(val)
+			}
+			return nil
+		}) {
+			return nil
 		}
 	default:
-		return nil
-	}
-	if !m.configSave() {
 		return nil
 	}
 	m.configNotice = "saved"
@@ -447,40 +477,50 @@ func (m *Model) applyEnum(id, val string) tea.Cmd {
 // applyText applies a committed text edit by row id, persists, and returns
 // a status command. Provider/model edits on the active frame apply live.
 func (m *Model) applyText(id, val string) tea.Cmd {
-	c := m.configCfg
 	switch {
 	case id == "name":
-		c.UserName = val
+		if !m.commitConfigEdit(func(c *config.Config) error {
+			c.UserName = val
+			return nil
+		}) {
+			return nil
+		}
 		if val != "" {
 			m.userName = val // live: drives the empty-state greeting
 		}
 	case id == "accent":
-		c.Theme.Accent = val
-	case id == "vault":
-		c.Vault.Path = val
-	case id == "frame_model":
-		if err := c.SetFrameProvider(m.configFrame, frameProviderRaw(c, m.configFrame), val); err != nil {
-			m.configErr = err.Error()
+		if !m.commitConfigEdit(func(c *config.Config) error {
+			c.Theme.Accent = val
+			return nil
+		}) {
 			return nil
 		}
-		if !m.configSave() {
+	case id == "vault":
+		if !m.commitConfigEdit(func(c *config.Config) error {
+			c.Vault.Path = val
+			return nil
+		}) {
+			return nil
+		}
+	case id == "frame_model":
+		if !m.commitConfigEdit(func(c *config.Config) error {
+			return c.SetFrameProvider(m.configFrame, frameProviderRaw(c, m.configFrame), val)
+		}) {
 			return nil
 		}
 		m.rerenderViewport()
 		return m.maybeLiveSwap()
 	case id == "frame_override_key":
-		eff := resolveEffective(c, c.Frames.Find(m.configFrame))
-		fr := c.Frames.Find(m.configFrame)
-		ov := frame.ProviderOverride{}
-		if fr != nil {
-			ov = fr.ProviderOverride[eff.provider]
-		}
-		ov.APIKey = val
-		if err := c.SetFrameProviderOverride(m.configFrame, eff.provider, ov); err != nil {
-			m.configErr = err.Error()
-			return nil
-		}
-		if !m.configSave() {
+		if !m.commitConfigEdit(func(c *config.Config) error {
+			eff := resolveEffective(c, c.Frames.Find(m.configFrame))
+			fr := c.Frames.Find(m.configFrame)
+			ov := frame.ProviderOverride{}
+			if fr != nil {
+				ov = fr.ProviderOverride[eff.provider]
+			}
+			ov.APIKey = val
+			return c.SetFrameProviderOverride(m.configFrame, eff.provider, ov)
+		}) {
 			return nil
 		}
 		m.configNotice = "saved; new keys apply on next start"
@@ -493,11 +533,9 @@ func (m *Model) applyText(id, val string) tea.Cmd {
 			m.configErr = "provider name is required"
 			return nil
 		}
-		if err := c.SetProvider(val, config.ProviderConfig{}); err != nil {
-			m.configErr = err.Error()
-			return nil
-		}
-		if !m.configSave() {
+		if !m.commitConfigEdit(func(c *config.Config) error {
+			return c.SetProvider(val, config.ProviderConfig{})
+		}) {
 			return nil
 		}
 		m.configNotice = "added " + val + "; fill in its key + model"
@@ -505,9 +543,6 @@ func (m *Model) applyText(id, val string) tea.Cmd {
 		m.rerenderViewport()
 		return nil
 	default:
-		return nil
-	}
-	if !m.configSave() {
 		return nil
 	}
 	m.configNotice = "saved"
@@ -522,20 +557,18 @@ func (m *Model) applyPantryText(id, val string) tea.Cmd {
 		return nil
 	}
 	name, field := parts[1], parts[2]
-	pc, _ := m.configCfg.Provider(name)
-	switch field {
-	case "key":
-		pc.APIKey = val
-	case "model":
-		pc.DefaultModel = val
-	case "baseurl":
-		pc.BaseURL = val
-	}
-	if err := m.configCfg.SetProvider(name, pc); err != nil {
-		m.configErr = err.Error()
-		return nil
-	}
-	if !m.configSave() {
+	if !m.commitConfigEdit(func(c *config.Config) error {
+		pc, _ := c.Provider(name)
+		switch field {
+		case "key":
+			pc.APIKey = val
+		case "model":
+			pc.DefaultModel = val
+		case "baseurl":
+			pc.BaseURL = val
+		}
+		return c.SetProvider(name, pc)
+	}) {
 		return nil
 	}
 	if field == "key" {
