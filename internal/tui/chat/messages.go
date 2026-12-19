@@ -41,15 +41,17 @@ type backfillMsg struct {
 // entry. The model keeps running so a transient subscribe blip doesn't
 // kill the chat.
 type errMsg struct {
-	err error
+	err   error
+	token uint64
 }
 
 // statusMsg is a transient line shown in the footer above the keybind
 // row. Used by slash dispatch to echo a verb / error / pending-handler
 // notice. Cleared on the next keystroke.
 type statusMsg struct {
-	text string
-	kind statusKind
+	text  string
+	kind  statusKind
+	token uint64
 }
 
 // textTickMsg fires on a low-frequency timer so the chat view re-reads
@@ -112,7 +114,7 @@ func subscribeCmdToken(log agent.EventLog, agentID string, token uint64) tea.Cmd
 	return func() tea.Msg {
 		ch, cancel, err := log.Subscribe(agentID)
 		if err != nil {
-			return errMsg{err: err}
+			return errMsg{err: err, token: token}
 		}
 		return subscriptionReady{ch: ch, cancel: cancel, token: token}
 	}
@@ -139,24 +141,25 @@ func scheduleChildrenTickToken(token uint64) tea.Cmd {
 // Model parks the request on m.pendingApproval and renders an overlay
 // until the user resolves it.
 type approvalRequestMsg struct {
-	req *ApprovalRequest
+	req   *ApprovalRequest
+	token uint64
 }
 
 // approvalPumpCmd reads one ApprovalRequest off the channel and
 // returns it as an approvalRequestMsg. Re-scheduled by Update after
 // each request lands, so the pump keeps draining.
 func approvalPumpCmd(reqCh <-chan *ApprovalRequest) tea.Cmd {
-	return approvalPumpCmdStop(reqCh, nil)
+	return approvalPumpCmdStop(reqCh, nil, 0)
 }
 
-func approvalPumpCmdStop(reqCh <-chan *ApprovalRequest, stop <-chan struct{}) tea.Cmd {
+func approvalPumpCmdStop(reqCh <-chan *ApprovalRequest, stop <-chan struct{}, token uint64) tea.Cmd {
 	return func() tea.Msg {
 		select {
 		case req, ok := <-reqCh:
 			if !ok {
 				return nil
 			}
-			return approvalRequestMsg{req: req}
+			return approvalRequestMsg{req: req, token: token}
 		case <-stop:
 			return nil
 		}
@@ -176,7 +179,7 @@ func backfillCmdToken(log agent.EventLog, agentID string, token uint64) tea.Cmd 
 		defer cancel()
 		evs, err := log.Read(ctx, agentID, 0)
 		if err != nil {
-			return errMsg{err: err}
+			return errMsg{err: err, token: token}
 		}
 		return backfillMsg{events: evs, token: token}
 	}

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +10,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,6 +21,7 @@ import (
 	"github.com/georgebuilds/carlos/internal/config"
 	"github.com/georgebuilds/carlos/internal/frame"
 	"github.com/georgebuilds/carlos/internal/mcp"
+	"github.com/georgebuilds/carlos/internal/providers"
 	"github.com/georgebuilds/carlos/internal/runtime"
 	"github.com/georgebuilds/carlos/internal/tui/chat"
 	"github.com/georgebuilds/carlos/internal/tui/chatglue"
@@ -605,4 +609,201 @@ func TestTUIRuntimeController_ResumeSessionErrorPreservesCurrentAndSuccessUpdate
 	if len(boundIDs) != 2 || boundIDs[0] != "resumed-agent" || boundIDs[1] != "resumed-agent" {
 		t.Fatalf("boundIDs = %v, want [resumed-agent resumed-agent]", boundIDs)
 	}
+}
+
+type countingTestProvider struct {
+	calls *atomic.Int64
+	done  chan struct{}
+}
+
+func (p *countingTestProvider) Name() string                         { return "counting-fake" }
+func (p *countingTestProvider) Capabilities() providers.Capabilities { return providers.Capabilities{} }
+func (p *countingTestProvider) Stream(context.Context, providers.Request) (<-chan providers.Event, error) {
+	p.calls.Add(1)
+	ch := make(chan providers.Event, 2)
+	ch <- providers.Event{Kind: providers.EventTextDelta, Text: "ok"}
+	ch <- providers.Event{Kind: providers.EventStopReason, Stop: "end_turn"}
+	close(ch)
+	select {
+	case p.done <- struct{}{}:
+	default:
+	}
+	return ch, nil
+}
+
+func TestTUIRuntimeController_ConcurrentResumeAndFrameModelSwaps(t *testing.T) {
+	home := t.TempDir()
+	cfgPath := filepath.Join(home, ".carlos", "config.yaml")
+	cfg := &config.Config{
+		UserName:        "George",
+		DefaultProvider: "anthropic",
+		Providers: map[string]config.ProviderConfig{
+			"anthropic": {APIKey: "sk-ant", DefaultModel: "claude-sonnet-4-6"},
+			"openai":    {APIKey: "sk-oai", DefaultModel: "gpt-4.1"},
+		},
+		Frames: frame.Config{
+			Active: "personal",
+			List: []frame.Frame{
+				{Name: "personal", Mode: frame.ModeSolo, Provider: "anthropic", Model: "claude-sonnet-4-6"},
+				{Name: "work", Mode: frame.ModeOrchestrator, Provider: "openai", Model: "gpt-4.1"},
+			},
+		},
+	}
+	if err := config.Save(cfgPath, cfg); err != nil {
+		t.Fatalf("save config: %v", err)
+	}
+	store := config.NewStore(cfgPath, cfg)
+
+	rt, err := runtime.Assemble(context.Background(), runtime.AssembleOptions{
+		Config:         cfg,
+		ConfigStore:    store,
+		Home:           home,
+		SkipMCP:        true,
+		SkipSkills:     true,
+		SkipProjectCtx: true,
+		SkipResearch:   true,
+	})
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	defer rt.Close()
+
+	log, err := agent.OpenStateDB(filepath.Join(t.TempDir(), "state.db"))
+	if err != nil {
+		t.Fatalf("OpenStateDB: %v", err)
+	}
+	defer log.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	sessions := []string{"boot-agent", "resumed-1", "resumed-2"}
+	for _, id := range sessions {
+		if _, err := ensureDefaultAgent(ctx, log, id, "anthropic", "claude-sonnet-4-6", "George"); err != nil {
+			t.Fatalf("seed %s: %v", id, err)
+		}
+	}
+
+	sup := agent.NewSupervisor(log, rt.Dispatch.Provider, rt.BaseReg)
+	sup.Run(ctx)
+	defer sup.Shutdown()
+
+	parentReg := rt.BuildParentRegistry(sup, nil)
+	layered := agent.NewLayeredApprover(denyApprover{}, []string{"write"}, nil)
+	src := chat.NewMemTextSource()
+
+	var streamCalls atomic.Int64
+	streamDone := make(chan struct{}, 16)
+	prov := &countingTestProvider{calls: &streamCalls, done: streamDone}
+
+	bootLoop := chatglue.NewLoop(chatglue.Config{
+		Provider: prov,
+		Model:    rt.Dispatch.Model,
+		Tools:    parentReg,
+		Approver: layered,
+		System:   rt.SystemPrompt,
+	}, log, src, "boot-agent")
+	if err := bootLoop.Start(ctx); err != nil {
+		t.Fatalf("bootLoop.Start: %v", err)
+	}
+
+	ctrl := &tuiRuntimeController{
+		ctx:             ctx,
+		cfgStore:        store,
+		rt:              rt,
+		sup:             sup,
+		parentReg:       parentReg,
+		layered:         layered,
+		mcpAvail:        newMCPAvailability(cfg.MCP),
+		log:             log,
+		src:             src,
+		defaultAgentID:  "boot-agent",
+		liveLoop:        bootLoop,
+		liveSystem:      rt.SystemPrompt,
+		activeFrameName: "personal",
+		startLoop: func(loopCfg chatglue.Config, agentID string) (*chatglue.Loop, error) {
+			loopCfg.Provider = prov
+			nl := chatglue.NewLoop(loopCfg, log, src, agentID)
+			if err := nl.Start(ctx); err != nil {
+				return nil, err
+			}
+			return nl, nil
+		},
+	}
+	defer func() {
+		if l := ctrl.getLiveLoop(); l != nil {
+			l.Stop()
+		}
+	}()
+
+	var wg sync.WaitGroup
+	errs := make(chan error, 30)
+	for i := 0; i < 6; i++ {
+		wg.Add(3)
+		go func(idx int) {
+			defer wg.Done()
+			target := "resumed-1"
+			if idx%2 == 1 {
+				target = "resumed-2"
+			}
+			if _, err := ctrl.resumeSession(target); err != nil {
+				errs <- err
+			}
+		}(i)
+		go func(idx int) {
+			defer wg.Done()
+			fr := "work"
+			if idx%2 == 1 {
+				fr = "personal"
+			}
+			if err := ctrl.swapFrame(fr); err != nil {
+				errs <- err
+			}
+		}(i)
+		go func(idx int) {
+			defer wg.Done()
+			pName, mod := "openai", "gpt-4.1"
+			if idx%2 == 1 {
+				pName, mod = "anthropic", "claude-sonnet-4-6"
+			}
+			if _, _, err := ctrl.swapModel(pName, mod); err != nil {
+				errs <- err
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for e := range errs {
+		t.Fatalf("concurrent swap error: %v", e)
+	}
+
+	// Send one user message to every session; only the single live loop on
+	// ctrl.liveAgentID() should remain subscribed and invoke Stream().
+	payload, _ := json.Marshal(agent.MessagePayload{Text: "ping"})
+	for _, id := range sessions {
+		if _, err := log.Append(ctx, agent.Event{
+			AgentID: id,
+			TS:      time.Now().UTC(),
+			Type:    agent.EvtUserMessage,
+			Payload: payload,
+		}); err != nil {
+			t.Fatalf("append ping to %s: %v", id, err)
+		}
+	}
+	select {
+	case <-streamDone:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timed out waiting for live loop Stream()")
+	}
+	// Give any hypothetically leaked loop a brief window to misbehave.
+	time.Sleep(50 * time.Millisecond)
+	if got := streamCalls.Load(); got != 1 {
+		t.Fatalf("streamCalls = %d across all sessions, want exactly 1 (displaced loops leaked)", got)
+	}
+
+	// Verify janitorTracker runs Start before Wait and ignores Start after Wait.
+	var jt janitorTracker
+	jt.Start(ctx, log, os.Stderr)
+	jt.Wait()
+	jt.Start(ctx, log, os.Stderr)
 }

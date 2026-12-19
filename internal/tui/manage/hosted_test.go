@@ -135,14 +135,24 @@ func (s staticSnapshotRows) Snapshot(context.Context) ([]agent.AgentRow, error) 
 
 func TestHosted_PauseStopsTicksAndCancelsLateFocusSub(t *testing.T) {
 	log := openTempLog(t)
-	seedAgent(t, log, "01HVHOSTEDPAUSE00000000001", "", "paused", "fake", agent.StateRunning)
+	const agentID = "01HVHOSTEDPAUSE00000000001"
+	seedAgent(t, log, agentID, "", "paused", "fake", agent.StateRunning)
 	m := New(NewSQLiteSnapshotSource(log), log, nil).WithHosted()
 	m = driveModel(t, m, 120, 30)
+
+	// Focus the agent before Pause().
+	_, focusCmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if focusCmd == nil || m.focus.AgentID() != agentID {
+		t.Fatalf("expected focus on %q, got %q", agentID, m.focus.AgentID())
+	}
 
 	oldGen := m.tickGen
 	m.Pause()
 	if !m.paused {
 		t.Fatal("Pause() did not set paused=true")
+	}
+	if m.focus.AgentID() != "" {
+		t.Fatalf("Pause() should clear focus AgentID so re-focusing resubscribes, got %q", m.focus.AgentID())
 	}
 
 	if _, cmd := m.Update(refreshTickMsg{gen: oldGen}); cmd != nil {
@@ -163,4 +173,14 @@ func TestHosted_PauseStopsTicksAndCancelsLateFocusSub(t *testing.T) {
 	if !cancelled || cmd != nil {
 		t.Fatalf("paused model must cancel late focusSubscribedMsg (cancelled=%v cmd=%v)", cancelled, cmd)
 	}
+
+	// Re-entering (Init) and pressing Enter on the same agent cleanly re-subscribes.
+	if initCmd := m.Init(); initCmd == nil {
+		t.Fatal("re-Init() should return commands")
+	}
+	_, refocusCmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if refocusCmd == nil || m.focus.AgentID() != agentID {
+		t.Fatalf("re-focusing %q after Pause() did not re-subscribe (cmd=%v focus=%q)", agentID, refocusCmd != nil, m.focus.AgentID())
+	}
+	m.Pause()
 }

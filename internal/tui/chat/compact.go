@@ -88,6 +88,7 @@ func (m *Model) runCompactCmd() tea.Cmd {
 	log := m.log
 	agentID := m.agentID
 	turnCount := len(history)
+	token := m.token
 
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), compactSummaryTimeout)
@@ -95,15 +96,17 @@ func (m *Model) runCompactCmd() tea.Cmd {
 		summary, _, err := summarizer.Summarize(ctx, history)
 		if err != nil {
 			return statusMsg{
-				text: "compact failed: " + err.Error(),
-				kind: statusWarn,
+				text:  "compact failed: " + err.Error(),
+				kind:  statusWarn,
+				token: token,
 			}
 		}
 		summary = trimTrailingWhitespace(summary)
 		if summary == "" {
 			return statusMsg{
-				text: "compact failed: empty summary",
-				kind: statusWarn,
+				text:  "compact failed: empty summary",
+				kind:  statusWarn,
+				token: token,
 			}
 		}
 
@@ -120,8 +123,9 @@ func (m *Model) runCompactCmd() tea.Cmd {
 			Payload: []byte("{}"),
 		}); err != nil {
 			return statusMsg{
-				text: "compact: append reset failed: " + err.Error(),
-				kind: statusWarn,
+				text:  "compact: append reset failed: " + err.Error(),
+				kind:  statusWarn,
+				token: token,
 			}
 		}
 
@@ -132,8 +136,9 @@ func (m *Model) runCompactCmd() tea.Cmd {
 		})
 		if err != nil {
 			return statusMsg{
-				text: "compact: marshal summary: " + err.Error(),
-				kind: statusWarn,
+				text:  "compact: marshal summary: " + err.Error(),
+				kind:  statusWarn,
+				token: token,
 			}
 		}
 		if _, err := log.Append(appendCtx, agent.Event{
@@ -143,14 +148,16 @@ func (m *Model) runCompactCmd() tea.Cmd {
 			Payload: seed,
 		}); err != nil {
 			return statusMsg{
-				text: "compact: append summary: " + err.Error(),
-				kind: statusWarn,
+				text:  "compact: append summary: " + err.Error(),
+				kind:  statusWarn,
+				token: token,
 			}
 		}
 
 		return statusMsg{
-			text: fmt.Sprintf("conversation compacted (%d messages → 1 summary)", turnCount),
-			kind: statusInfo,
+			text:  fmt.Sprintf("conversation compacted (%d messages → 1 summary)", turnCount),
+			kind:  statusInfo,
+			token: token,
 		}
 	}
 }

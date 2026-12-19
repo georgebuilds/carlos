@@ -161,8 +161,8 @@ func runDefault(cfg *config.Config, sessionID string) error {
 	// signal-context cancel defer below is registered later still and
 	// therefore fires first, so a prune wedged on a sick DB gets its
 	// query cancelled instead of hanging process exit.
-	var janitorWG sync.WaitGroup
-	defer janitorWG.Wait()
+	var janitor janitorTracker
+	defer janitor.Wait()
 
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
@@ -200,7 +200,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 	}
 	trace.Mark("agent_ready")
 	if createdNew {
-		startJanitorPrune(ctx, log, diagWriter, &janitorWG)
+		janitor.Start(ctx, log, diagWriter)
 	}
 
 	if rt.MCPCount > 0 {
@@ -557,7 +557,7 @@ func runDefault(cfg *config.Config, sessionID string) error {
 			// Picking a zero-event session takes the brand-new
 			// branch, which fired the janitor pre-9f too. Keep
 			// the cadence identical, just async.
-			startJanitorPrune(ctx, log, diagWriter, &janitorWG)
+			janitor.Start(ctx, log, diagWriter)
 		}
 		return buildChat(picked, false), nil
 	}
@@ -571,6 +571,26 @@ func runDefault(cfg *config.Config, sessionID string) error {
 		return fmt.Errorf("tui: %w", err)
 	}
 	return nil
+}
+
+// prepareResumedLoop seeds/refreshes the target session row and starts its
+// replacement chatglue.Loop using launch.
+func prepareResumedLoop(
+	ctx context.Context,
+	log *agent.SQLiteEventLog,
+	picked, providerName, userName string,
+	loopCfg chatglue.Config,
+	launch func(chatglue.Config, string) (*chatglue.Loop, error),
+) (*chatglue.Loop, bool, error) {
+	createdNew, err := ensureDefaultAgent(ctx, log, picked, providerName, loopCfg.Model, userName)
+	if err != nil {
+		return nil, false, fmt.Errorf("resume %s: %w", picked, err)
+	}
+	newLoop, err := launch(loopCfg, picked)
+	if err != nil {
+		return nil, createdNew, fmt.Errorf("resume %s: start loop: %w", picked, err)
+	}
+	return newLoop, createdNew, nil
 }
 
 // switchResumedSession transitions the interactive TUI from oldAgentID to
@@ -587,13 +607,17 @@ func switchResumedSession(
 	providerName, userName string,
 	loopCfg chatglue.Config,
 ) (*chatglue.Loop, bool, error) {
-	createdNew, err := ensureDefaultAgent(ctx, log, picked, providerName, loopCfg.Model, userName)
+	newLoop, createdNew, err := prepareResumedLoop(ctx, log, picked, providerName, userName, loopCfg,
+		func(cfg chatglue.Config, id string) (*chatglue.Loop, error) {
+			nl := chatglue.NewLoop(cfg, log, src, id)
+			if err := nl.Start(ctx); err != nil {
+				return nil, err
+			}
+			return nl, nil
+		},
+	)
 	if err != nil {
-		return nil, false, fmt.Errorf("resume %s: %w", picked, err)
-	}
-	newLoop := chatglue.NewLoop(loopCfg, log, src, picked)
-	if err := newLoop.Start(ctx); err != nil {
-		return nil, createdNew, fmt.Errorf("resume %s: start loop: %w", picked, err)
+		return nil, createdNew, err
 	}
 	if oldLoop != nil {
 		oldLoop.Stop()
@@ -951,6 +975,10 @@ type tuiRuntimeController struct {
 	// bound agentID.
 	startLoop func(chatglue.Config, string) (*chatglue.Loop, error)
 
+	// switchMu serializes resumeSession, swapFrame, and swapModel so a
+	// concurrent swap cannot overwrite liveLoop with stale config or leak
+	// an intermediate loop.
+	switchMu        sync.Mutex
 	loopMu          sync.Mutex
 	liveLoop        *chatglue.Loop
 	liveSystem      string
@@ -1006,7 +1034,9 @@ func (c *tuiRuntimeController) launchLoop(cfg chatglue.Config, agentID string) (
 }
 
 func (c *tuiRuntimeController) resumeSession(picked string) (bool, error) {
-	old := c.getLiveLoop()
+	c.switchMu.Lock()
+	defer c.switchMu.Unlock()
+
 	oldAgentID := c.liveAgentID()
 	curSystem := c.liveSystemPrompt()
 	curProvName, curModel := c.rt.LiveIdentity()
@@ -1020,14 +1050,18 @@ func (c *tuiRuntimeController) resumeSession(picked string) (bool, error) {
 		System:     curSystem,
 		ToolSelect: c.toolSelector,
 	}
-	createdNew, err := ensureDefaultAgent(c.ctx, c.log, picked, curProvName, loopCfg.Model, snap.UserName)
+	newLoop, createdNew, err := prepareResumedLoop(
+		c.ctx, c.log, picked, curProvName, snap.UserName, loopCfg, c.launchLoop,
+	)
 	if err != nil {
-		return false, fmt.Errorf("resume %s: %w", picked, err)
+		return createdNew, err
 	}
-	newLoop, err := c.launchLoop(loopCfg, picked)
-	if err != nil {
-		return createdNew, fmt.Errorf("resume %s: start loop: %w", picked, err)
-	}
+
+	c.loopMu.Lock()
+	old := c.liveLoop
+	c.defaultAgentID = picked
+	c.liveLoop = newLoop
+	c.loopMu.Unlock()
 	if old != nil {
 		old.Stop()
 	}
@@ -1035,7 +1069,6 @@ func (c *tuiRuntimeController) resumeSession(picked string) (bool, error) {
 		c.sup.StopHeartbeat(oldAgentID)
 	}
 	c.sup.StartHeartbeat(c.ctx, picked)
-	c.setResumedSession(picked, newLoop)
 	return createdNew, nil
 }
 
@@ -1050,6 +1083,9 @@ func (c *tuiRuntimeController) switchActive(name string) error {
 }
 
 func (c *tuiRuntimeController) swapFrame(newFrameName string) error {
+	c.switchMu.Lock()
+	defer c.switchMu.Unlock()
+
 	curCfg := c.cfgStore.Snapshot()
 	res, err := c.rt.SwitchFrame(curCfg, newFrameName)
 	if err != nil {
@@ -1103,6 +1139,9 @@ func (c *tuiRuntimeController) swapFrame(newFrameName string) error {
 }
 
 func (c *tuiRuntimeController) swapModel(reqProvider, reqModel string) (string, string, error) {
+	c.switchMu.Lock()
+	defer c.switchMu.Unlock()
+
 	curCfg := c.cfgStore.Snapshot()
 	curFrameName := c.liveFrameName()
 	var af *frame.Frame

@@ -146,6 +146,7 @@ func (m *Model) submitUserShellCmd(cmd string, mode usershell.Mode) tea.Cmd {
 		m.shellHistory.Reset()
 	}
 	mgr := m.usershell
+	token := m.token
 	return func() tea.Msg {
 		// 2s budget - Submit is non-blocking; the timeout only
 		// matters if the underlying DB write hangs.
@@ -154,8 +155,9 @@ func (m *Model) submitUserShellCmd(cmd string, mode usershell.Mode) tea.Cmd {
 		job, err := mgr.Submit(ctx, cmd, mode)
 		if err != nil {
 			return statusMsg{
-				text: fmt.Sprintf("shell: %v", err),
-				kind: statusWarn,
+				text:  fmt.Sprintf("shell: %v", err),
+				kind:  statusWarn,
+				token: token,
 			}
 		}
 		modeWord := "fg"
@@ -163,8 +165,9 @@ func (m *Model) submitUserShellCmd(cmd string, mode usershell.Mode) tea.Cmd {
 			modeWord = "bg"
 		}
 		return statusMsg{
-			text: fmt.Sprintf("shell: queued j%s (%s) - %s", shortID(job.ID), modeWord, cmd),
-			kind: statusInfo,
+			text:  fmt.Sprintf("shell: queued j%s (%s) - %s", shortID(job.ID), modeWord, cmd),
+			kind:  statusInfo,
+			token: token,
 		}
 	}
 }

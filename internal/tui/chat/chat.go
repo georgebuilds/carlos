@@ -878,6 +878,7 @@ func (m *Model) SetWarnStatus(text string) {
 // this Model without altering m.quitting. Safe to call multiple times.
 func (m *Model) Close() {
 	m.closed = true
+	_ = m.resolveApproval(ApprovalDeny)
 	m.closeOnce.Do(func() {
 		if m.pumpStopCh != nil {
 			close(m.pumpStopCh)
@@ -989,7 +990,7 @@ func (m *Model) Init() tea.Cmd {
 		cmds = append(cmds, textarea.Blink)
 	}
 	if m.approver != nil {
-		cmds = append(cmds, approvalPumpCmdStop(m.approver.Requests(), m.pumpStopCh))
+		cmds = append(cmds, approvalPumpCmdStop(m.approver.Requests(), m.pumpStopCh, m.token))
 	}
 	if m.usershell != nil {
 		ch, unsub := m.usershell.Subscribe()
@@ -1374,7 +1375,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, tea.Batch(flush, m.repumpCmd())
 
 	case approvalRequestMsg:
-		if m.closed {
+		if m.closed || (msg.token != 0 && msg.token != m.token) {
+			if m.approver != nil && msg.req != nil {
+				m.approver.Reply(msg.req, ApprovalDeny)
+			}
 			return m, nil
 		}
 		// Stash the request; overlay renders on next View. Force
@@ -1387,7 +1391,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.rerenderViewport()
 		m.vp.GotoBottom()
 		if m.approver != nil {
-			return m, approvalPumpCmdStop(m.approver.Requests(), m.pumpStopCh)
+			return m, approvalPumpCmdStop(m.approver.Requests(), m.pumpStopCh, m.token)
 		}
 		return m, nil
 
@@ -1430,6 +1434,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, scheduleTextTickToken(m.token)
 
 	case errMsg:
+		if m.closed || (msg.token != 0 && msg.token != m.token) {
+			return m, nil
+		}
 		m.transcript = append(m.transcript, transcriptEntry{
 			kind: entrySystemNote,
 			ts:   time.Now().UTC(),
@@ -1439,6 +1446,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case statusMsg:
+		if m.closed || (msg.token != 0 && msg.token != m.token) {
+			return m, nil
+		}
 		m.status = msg.text
 		m.statusKind = msg.kind
 		return m, nil
@@ -2104,6 +2114,7 @@ func (m *Model) awaySlash(args string) tea.Cmd {
 	}
 	m.away = want
 	log, ok := m.log.(*agent.SQLiteEventLog)
+	token := m.token
 	return func() tea.Msg {
 		if ok {
 			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -2115,13 +2126,13 @@ func (m *Model) awaySlash(args string) tea.Cmd {
 				Type:    agent.EvtPresence,
 				Payload: payload,
 			}); err != nil {
-				return statusMsg{text: "away: append failed: " + err.Error(), kind: statusWarn}
+				return statusMsg{text: "away: append failed: " + err.Error(), kind: statusWarn, token: token}
 			}
 		}
 		if want {
-			return statusMsg{text: "away mode on: background job completions will ping your gateway", kind: statusInfo}
+			return statusMsg{text: "away mode on: background job completions will ping your gateway", kind: statusInfo, token: token}
 		}
-		return statusMsg{text: "away mode off: back at the terminal", kind: statusInfo}
+		return statusMsg{text: "away mode off: back at the terminal", kind: statusInfo, token: token}
 	}
 }
 
@@ -2155,6 +2166,7 @@ func (m *Model) dispatchSlash(c slash.Command) tea.Cmd {
 		m.rerenderViewport()
 		log, ok := m.log.(*agent.SQLiteEventLog)
 		agentID := m.agentID
+		token := m.token
 		return func() tea.Msg {
 			if ok {
 				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
@@ -2166,10 +2178,10 @@ func (m *Model) dispatchSlash(c slash.Command) tea.Cmd {
 					Payload: []byte("{}"), // schema: payload NOT NULL
 				})
 				if err != nil {
-					return statusMsg{text: "clear: append reset failed: " + err.Error(), kind: statusWarn}
+					return statusMsg{text: "clear: append reset failed: " + err.Error(), kind: statusWarn, token: token}
 				}
 			}
-			return statusMsg{text: "conversation cleared (history reset for model too)", kind: statusInfo}
+			return statusMsg{text: "conversation cleared (history reset for model too)", kind: statusInfo, token: token}
 		}
 	case "away":
 		return m.awaySlash(c.Args)
@@ -2732,10 +2744,11 @@ func (m *Model) appendUserMessage(text string, atts []agent.Attachment) tea.Cmd 
 
 	agentID := m.agentID
 	log := m.log
+	token := m.token
 	return func() tea.Msg {
 		payload, err := json.Marshal(agent.MessagePayload{Text: text, Attachments: atts})
 		if err != nil {
-			return errMsg{err: fmt.Errorf("marshal user_message: %w", err)}
+			return errMsg{err: fmt.Errorf("marshal user_message: %w", err), token: token}
 		}
 		ev := agent.Event{
 			AgentID: agentID,
@@ -2746,7 +2759,7 @@ func (m *Model) appendUserMessage(text string, atts []agent.Attachment) tea.Cmd 
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		if _, err := log.Append(ctx, ev); err != nil {
-			return errMsg{err: fmt.Errorf("append user_message: %w", err)}
+			return errMsg{err: fmt.Errorf("append user_message: %w", err), token: token}
 		}
 		// The subscription pump will deliver the event back to us;
 		// returning nil means "no follow-up message".

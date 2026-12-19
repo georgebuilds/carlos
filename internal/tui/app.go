@@ -346,6 +346,9 @@ func (a *App) finishSessionSwitch(msg sessionSwitchedMsg) (tea.Model, tea.Cmd) {
 	if a.chat != nil {
 		a.chat.Close()
 	}
+	if a.mode == ModeManage && a.manage != nil {
+		a.manage.Pause()
+	}
 	msg.chat.SetHosted(true)
 	a.chat = msg.chat
 	a.mode = ModeChat

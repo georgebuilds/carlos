@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"context"
 	"testing"
 	"time"
 
@@ -104,7 +105,7 @@ func TestHosted_SettersAndCloseStopPumps(t *testing.T) {
 	stopCh := make(chan struct{})
 	appDone := make(chan tea.Msg, 1)
 	go func() {
-		appDone <- approvalPumpCmdStop(approver.Requests(), stopCh)()
+		appDone <- approvalPumpCmdStop(approver.Requests(), stopCh, m.token)()
 	}()
 	shellDone := make(chan tea.Msg, 1)
 	go func() {
@@ -178,11 +179,93 @@ func TestHosted_StaleTokenMessagesAreDroppedAndSubscriptionsCancelled(t *testing
 		}
 	}
 
-	// Approval request on closed model is dropped cleanly.
-	m.Close()
-	_, c := m.Update(approvalRequestMsg{req: &ApprovalRequest{Tool: "bash"}})
+	// Stale token errMsg and statusMsg must be dropped without mutating transcript or status.
+	beforeTranscript := len(m.transcript)
+	m.status = "keep-status"
+	_, c := m.Update(errMsg{err: context.DeadlineExceeded, token: stale})
+	if c != nil || len(m.transcript) != beforeTranscript {
+		t.Fatal("stale errMsg should be dropped without mutating transcript")
+	}
+	_, c = m.Update(statusMsg{text: "stale-status", kind: statusWarn, token: stale})
+	if c != nil || m.status != "keep-status" {
+		t.Fatal("stale statusMsg should be dropped without overwriting status")
+	}
+
+	// Stale-token approvalRequestMsg must deny the request and NOT re-arm a duplicate pump.
+	approver := NewTUIApprover()
+	defer approver.Close()
+	m.approver = approver
+	doneStale := make(chan bool, 1)
+	go func() {
+		doneStale <- approver.ApproveToolCall("write", []byte(`{"path":"x"}`))
+	}()
+	reqStale := <-approver.Requests()
+	_, c = m.Update(approvalRequestMsg{req: reqStale, token: stale})
 	if c != nil {
-		t.Fatal("closed model should drop approvalRequestMsg")
+		t.Fatal("stale approvalRequestMsg must not re-arm pump")
+	}
+	if m.approvalOv.pending != nil {
+		t.Fatal("stale approvalRequestMsg must not open approval overlay")
+	}
+	select {
+	case allowed := <-doneStale:
+		if allowed {
+			t.Fatal("stale approvalRequestMsg should reply ApprovalDeny")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("stale approvalRequestMsg deadlocked caller")
+	}
+
+	// openApproval replacing a pending request denies the displaced request first.
+	doneFirst := make(chan bool, 1)
+	go func() {
+		doneFirst <- approver.ApproveToolCall("bash", []byte(`{"command":"echo 1"}`))
+	}()
+	reqFirst := <-approver.Requests()
+	m.openApproval(reqFirst)
+	doneSecond := make(chan bool, 1)
+	go func() {
+		doneSecond <- approver.ApproveToolCall("bash", []byte(`{"command":"echo 2"}`))
+	}()
+	reqSecond := <-approver.Requests()
+	m.openApproval(reqSecond)
+	select {
+	case allowed := <-doneFirst:
+		if allowed {
+			t.Fatal("displaced approval request should be denied")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("openApproval deadlocked displaced approval request")
+	}
+
+	// Close() denies any active pending approval request and unblocks ApproveToolCall.
+	m.Close()
+	select {
+	case allowed := <-doneSecond:
+		if allowed {
+			t.Fatal("Close() should deny pending approval request")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("Close() deadlocked pending approval request")
+	}
+
+	// Arriving approvalRequestMsg after Close() denies the request and returns nil cmd.
+	doneAfterClose := make(chan bool, 1)
+	go func() {
+		doneAfterClose <- approver.ApproveToolCall("bash", []byte(`{"command":"echo 3"}`))
+	}()
+	reqAfterClose := <-approver.Requests()
+	_, c = m.Update(approvalRequestMsg{req: reqAfterClose, token: m.token})
+	if c != nil {
+		t.Fatal("closed model should drop approvalRequestMsg without re-arming")
+	}
+	select {
+	case allowed := <-doneAfterClose:
+		if allowed {
+			t.Fatal("closed model should reply ApprovalDeny to arriving approvalRequestMsg")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("closed model deadlocked arriving approvalRequestMsg")
 	}
 }
 

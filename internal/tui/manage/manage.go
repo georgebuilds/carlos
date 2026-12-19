@@ -146,12 +146,15 @@ func (m *Model) WithHosted() *Model {
 // SetHosted toggles hosted mode on an already-constructed Model.
 func (m *Model) SetHosted(hosted bool) { m.hosted = hosted }
 
-// Pause halts background refresh/sparkline ticks and tears down any active
-// focus subscription while the manage view is hidden behind chat.
+// Pause halts background refresh/sparkline ticks, tears down any active
+// focus subscription, and clears focus tracking while manage is hidden.
 func (m *Model) Pause() {
 	m.paused = true
 	m.tickGen++
 	m.teardownFocus()
+	if m.focus != nil {
+		m.focus.Bind("")
+	}
 }
 
 // Init kicks off the first snapshot fetch + schedules the refresh and

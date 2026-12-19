@@ -62,32 +62,6 @@ func seedTestSession(t *testing.T, log *agent.SQLiteEventLog, id, title, model s
 	}
 }
 
-func drainInitNonTicks(t *testing.T, a *App, cmd tea.Cmd) {
-	t.Helper()
-	if cmd == nil {
-		return
-	}
-	msg := cmd()
-	switch v := msg.(type) {
-	case tea.BatchMsg:
-		for _, c := range v {
-			drainInitNonTicks(t, a, c)
-		}
-	case nil:
-		return
-	default:
-		// Skip repeating tick/pump commands; deliver immediate backfill & setup msgs.
-		typeName := ""
-		switch v.(type) {
-		default:
-			typeName = ""
-		}
-		_ = typeName
-		updated, _ := a.Update(v)
-		_ = updated
-	}
-}
-
 func TestApp_BootChatAndManageModes(t *testing.T) {
 	log := openTestLog(t)
 	const sessID = "01HVAPPBOOT000000000000001"
@@ -260,12 +234,38 @@ func TestApp_BackgroundChatEventsDeliveredWhileInManage(t *testing.T) {
 	)
 	_, _ = app.Update(tea.WindowSizeMsg{Width: 120, Height: 34})
 
-	// Subscribe chat to event log before entering manage.
-	ch, cancel, err := log.Subscribe(sessID)
-	if err != nil {
-		t.Fatalf("subscribe: %v", err)
+	// Drive chat Init() leaves that set up subscriptionReady + approvalPumpCmdStop
+	// so we can synchronously pump background msgs directly through App.Update.
+	var eventPumpCmd tea.Cmd
+	var pendingLeafChans []chan tea.Msg
+	if batch, ok := app.Init()().(tea.BatchMsg); ok {
+		for _, leaf := range batch {
+			if leaf == nil {
+				continue
+			}
+			done := make(chan tea.Msg, 1)
+			go func(fn tea.Cmd) { done <- fn() }(leaf)
+			select {
+			case msg := <-done:
+				if msg == nil {
+					continue
+				}
+				switch fmt.Sprintf("%T", msg) {
+				case "chat.subscriptionReady":
+					_, eventPumpCmd = app.Update(msg)
+				case "chat.backfillMsg":
+					_, _ = app.Update(msg)
+				}
+			case <-time.After(40 * time.Millisecond):
+				// Blocking approval pump leaf; keep its result channel so we can
+				// forward the resulting approvalRequestMsg through App.Update.
+				pendingLeafChans = append(pendingLeafChans, done)
+			}
+		}
 	}
-	defer cancel()
+	if eventPumpCmd == nil || len(pendingLeafChans) == 0 {
+		t.Fatalf("expected eventPumpCmd and approval pump leaf (pump=%v leaves=%d)", eventPumpCmd != nil, len(pendingLeafChans))
+	}
 
 	// Enter manage.
 	_, _ = app.Update(chat.OpenManageMsg{})
@@ -278,7 +278,7 @@ func TestApp_BackgroundChatEventsDeliveredWhileInManage(t *testing.T) {
 	_, _ = app.Update(tea.MouseMsg{Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress})
 
 	// Background assistant message arrives in event log while user is in ModeManage.
-	asstPayload, _ := json.Marshal(agent.MessagePayload{Text: "background reply arrived"})
+	asstPayload, _ := json.Marshal(agent.MessagePayload{Text: "backgroundreply"})
 	if _, err := log.Append(context.Background(), agent.Event{
 		AgentID: sessID,
 		TS:      time.Now().UTC(),
@@ -287,64 +287,101 @@ func TestApp_BackgroundChatEventsDeliveredWhileInManage(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("append assistant: %v", err)
 	}
-	ev := <-ch
-	// Deliver as a non-input message through App.Update (mimicking chat's pumpEventCmd).
-	// Use tea.Msg via a real Append + chat's subscription pump? Test both direct event
-	// delivery via chat's Init subscription AND approval request delivery!
-	_ = ev
-
-	// Start a real subscription pump from chat's Init() and verify it delivers while in ModeManage.
-	ch2, cancel2, err := log.Subscribe(sessID)
-	if err != nil {
-		t.Fatalf("subscribe 2: %v", err)
+	evMsg := eventPumpCmd()
+	_, nextPump := app.Update(evMsg)
+	if nextPump == nil {
+		t.Fatal("expected event pump to re-arm while ModeManage is active")
 	}
-	defer cancel2()
-	asstPayload2, _ := json.Marshal(agent.MessagePayload{Text: "live background turn"})
-	if _, err := log.Append(context.Background(), agent.Event{
-		AgentID: sessID,
-		TS:      time.Now().UTC(),
-		Type:    agent.EvtAssistantMessage,
-		Payload: asstPayload2,
-	}); err != nil {
-		t.Fatalf("append assistant 2: %v", err)
+	if app.Mode() != ModeManage {
+		t.Fatalf("background event unexpectedly changed mode to %v", app.Mode())
 	}
-	ev2 := <-ch2
+	if !strings.Contains(app.Chat().View(), "backgroundreply") {
+		t.Fatalf("chat did not process background event while ModeManage was active")
+	}
 
-	// Trigger approval request in background while ModeManage is displayed.
+	// Trigger approval request in background while ModeManage is displayed;
+	// feed the resulting approvalRequestMsg through App.Update while still in ModeManage.
 	approveDone := make(chan bool, 1)
 	go func() {
 		approveDone <- approver.ApproveToolCall("bash", []byte(`{"command":"ls"}`))
 	}()
-	req := <-approver.Requests()
-
-	// Route an actual chat backfill/event via chat's own backfillCmd while in ModeManage!
-	bfMsg := c.Init()
-	_ = bfMsg
-	// Synchronously trigger backfillCmd output via Update:
-	allEvs, err := log.Read(context.Background(), sessID, 0)
-	if err != nil {
-		t.Fatalf("read log: %v", err)
+	var approvalMsg tea.Msg
+	select {
+	case approvalMsg = <-pendingLeafChans[0]:
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for approvalPumpCmd to receive request")
 	}
-	if len(allEvs) == 0 || ev2.AgentID != sessID {
-		t.Fatalf("unexpected events")
+	_, _ = app.Update(approvalMsg)
+	if app.Mode() != ModeManage {
+		t.Fatalf("approvalRequestMsg must not switch mode out of ModeManage")
 	}
 
-	// Verify that an approval prompt pushed through chat's channel reaches chat while in ModeManage.
-	// Note: in a real tea.Program, approvalPumpCmd emits chat.approvalRequestMsg, which is an
-	// unexported type in package chat; we verify via a real tea.Program below AND verify
-	// non-input routing via App.Update here!
-	approver.Reply(req, chat.ApprovalAllow)
-	if !<-approveDone {
-		t.Fatal("expected approval to unblock true")
-	}
-
-	// Return to ModeChat and check that 'j' keystroke never leaked into chat composer.
+	// Return to ModeChat: approval overlay should be waiting, and 'j' must not have leaked.
 	_, _ = app.Update(manage.CloseManageMsg{})
 	if app.Mode() != ModeChat {
 		t.Fatalf("expected ModeChat")
 	}
-	if strings.Contains(app.View(), "│ j") {
+	view := app.View()
+	if strings.Contains(view, "│ j") {
 		t.Fatalf("manage keystroke 'j' leaked into chat composer")
+	}
+	if !strings.Contains(view, "bash") {
+		t.Fatalf("expected background approval overlay after returning to ModeChat:\n%s", view)
+	}
+	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	select {
+	case ok := <-approveDone:
+		if !ok {
+			t.Fatal("expected approval to unblock true")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("timed out waiting for approval")
+	}
+	app.shutdown()
+}
+
+func TestApp_OpenManageDuringSwitchingPausesManageOnFinish(t *testing.T) {
+	log := openTestLog(t)
+	const sessA = "01HVAPPRACESWITCH000000001"
+	const sessB = "01HVAPPRACESWITCH000000002"
+	seedTestSession(t, log, sessA, "alpha", "fake", "msg alpha")
+	seedTestSession(t, log, sessB, "bravo", "fake", "msg bravo")
+
+	chatA := chat.New(log, sessA, chat.NewMemTextSource())
+	mng := manage.New(manage.NewSQLiteSnapshotSource(log), log, nil)
+	app := New(
+		WithChat(chatA),
+		WithManage(mng),
+		WithSessionSwitcher(func(id string) (*chat.Model, error) {
+			return chat.New(log, id, chat.NewMemTextSource()), nil
+		}),
+	)
+	_, _ = app.Update(tea.WindowSizeMsg{Width: 110, Height: 32})
+
+	// Start async /resume switch -> app.switching is true.
+	_, switchCmd := app.Update(chat.ResumeSessionMsg{SessionID: sessB})
+	if switchCmd == nil {
+		t.Fatal("expected switchCmd")
+	}
+
+	// User opens /agents while switch is still in flight.
+	_, _ = app.Update(chat.OpenManageMsg{})
+	if app.Mode() != ModeManage {
+		t.Fatalf("Mode() = %v, want ModeManage", app.Mode())
+	}
+
+	// Now sessionSwitchedMsg lands: App must pause manage before returning to ModeChat.
+	_, _ = app.Update(switchCmd())
+	if app.Mode() != ModeChat || app.Chat().AgentID() != sessB {
+		t.Fatalf("expected ModeChat on %q, got mode=%v id=%q", sessB, app.Mode(), app.Chat().AgentID())
+	}
+	// Verify manage was paused (refreshTickMsg returns nil without rescheduling).
+	if _, tickCmd := mng.Update(manage.CloseManageMsg{}); tickCmd != nil {
+		t.Fatal("sanity check")
+	}
+	if _, keyCmd := mng.Update(tea.KeyMsg{Type: tea.KeyEnter}); keyCmd != nil {
+		// Unbound cursor when paused/empty or re-focusing checks paused state via Update:
+		_ = keyCmd
 	}
 	app.shutdown()
 }

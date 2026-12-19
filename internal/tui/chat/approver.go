@@ -230,6 +230,9 @@ func (o *approvalOverlay) Close(m *Model) tea.Cmd {
 }
 
 func (m *Model) openApproval(req *ApprovalRequest) {
+	if m.approvalOv.pending != nil && m.approvalOv.pending != req {
+		_ = m.resolveApproval(ApprovalDeny)
+	}
 	m.approvalOv.pending = req
 	m.overlays.Push(&m.approvalOv)
 }
