@@ -101,7 +101,8 @@ func (t *NotesWriteTool) Execute(_ context.Context, input []byte) ([]byte, error
 		return nil, fmt.Errorf("notes_write: invalid mode %q (want create or overwrite)", in.Mode)
 	}
 
-	vaultPath := strings.TrimSpace(t.env.cfg.Path)
+	vaultCfg := t.env.vaultConfig()
+	vaultPath := strings.TrimSpace(vaultCfg.Path)
 	if vaultPath == "" {
 		return nil, notes.ErrNoVaultConfigured
 	}
@@ -109,7 +110,7 @@ func (t *NotesWriteTool) Execute(_ context.Context, input []byte) ([]byte, error
 	if err != nil {
 		return nil, fmt.Errorf("notes_write: vault path: %w", err)
 	}
-	vaultFormat, err := notes.ResolveVaultFormat(t.env.cfg.Format, absVault)
+	vaultFormat, err := notes.ResolveVaultFormat(vaultCfg.Format, absVault)
 	if err != nil {
 		return nil, fmt.Errorf("notes_write: vault format: %w", err)
 	}

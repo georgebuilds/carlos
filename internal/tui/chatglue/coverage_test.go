@@ -131,7 +131,7 @@ func TestBuildToolSpecs(t *testing.T) {
 		t.Errorf("buildToolSpecs(nil) = %v, want nil (text-only run)", specs)
 	}
 
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	reg.Register(echoTool{name: "alpha"})
 	reg.Register(echoTool{name: "beta"})
 	specs := buildToolSpecs(reg)
@@ -168,7 +168,7 @@ func TestLoop_NoFollowUpText_AfterTools(t *testing.T) {
 	seedAgent(t, log, id)
 	src := newMemSource()
 
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	reg.Register(echoTool{name: "noop"})
 
 	// Phase-flipping provider: first Stream → tool_use; second Stream →

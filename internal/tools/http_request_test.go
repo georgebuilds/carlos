@@ -270,9 +270,9 @@ func TestHTTPRequest_MultiValueHeadersFlattened(t *testing.T) {
 }
 
 func TestHTTPRequest_RegisteredInDefaultRegistry(t *testing.T) {
-	reg := NewDefaultRegistry()
+	reg := NewRegistry(RegistryConfig{})
 	if _, ok := reg.Get("http_request"); !ok {
-		t.Error("http_request not registered in NewDefaultRegistry")
+		t.Error("http_request not registered in NewRegistry")
 	}
 }
 

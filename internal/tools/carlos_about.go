@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/georgebuilds/carlos/internal/config"
 	"github.com/georgebuilds/carlos/internal/frame"
@@ -21,6 +22,7 @@ import (
 // state only (no network egress, no file mutation). The user already
 // set everything it reports; nothing here is a secret.
 type CarlosAboutTool struct {
+	mu     sync.RWMutex
 	cfg    config.VaultConfig
 	frames frame.Config
 	active string
@@ -82,6 +84,8 @@ func NewCarlosAboutTool(
 // Pass nil to disable the override - the tool falls back to the frame
 // config's Provider/Model fields, matching pre-swap behavior.
 func (t *CarlosAboutTool) SetLiveDispatch(fn func() (provider, model string)) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
 	t.liveDispatch = fn
 }
 
@@ -163,32 +167,41 @@ func (t *CarlosAboutTool) Execute(_ context.Context, input []byte) ([]byte, erro
 		return nil, fmt.Errorf("carlos_about: unknown section %q (want one of: frames, active, capabilities, providers, vault, user)", in.Section)
 	}
 
+	t.mu.RLock()
+	cfg := t.cfg
+	frames := t.frames
+	active := t.active
+	provs := t.providers
+	userName := t.userName
+	liveFn := t.liveDispatch
+	t.mu.RUnlock()
+
 	resp := carlosAboutResponse{}
 	all := section == ""
 
 	if all || section == "user" {
-		resp.User = t.userName
+		resp.User = userName
 	}
 	if all || section == "vault" {
-		format := t.cfg.Format
-		if strings.TrimSpace(t.cfg.Path) != "" {
-			if abs, err := notes.ResolveVaultPath(t.cfg.Path, ""); err == nil {
-				if resolved, ferr := notes.ResolveVaultFormat(t.cfg.Format, abs); ferr == nil {
+		format := cfg.Format
+		if strings.TrimSpace(cfg.Path) != "" {
+			if abs, err := notes.ResolveVaultPath(cfg.Path, ""); err == nil {
+				if resolved, ferr := notes.ResolveVaultFormat(cfg.Format, abs); ferr == nil {
 					format = resolved
 				}
 			}
 		}
 		resp.Vault = &vaultSummary{
-			Path:    t.cfg.Path,
+			Path:    cfg.Path,
 			Format:  format,
-			Exclude: append([]string(nil), t.cfg.Exclude...),
+			Exclude: append([]string(nil), cfg.Exclude...),
 		}
 	}
 	if all || section == "active" || section == "capabilities" {
-		if af := t.activeFrame(); af != nil {
+		if af := activeFrameInConfig(frames, active); af != nil {
 			caps := flattenCapabilities(*af)
 			if all || section == "active" {
-				prov, mdl := t.effectiveActiveIdentity(af)
+				prov, mdl := effectiveIdentity(af, liveFn)
 				resp.Active = &activeFrameSummary{
 					Name:         af.Name,
 					Mode:         frame.EffectiveMode(*af),
@@ -206,24 +219,13 @@ func (t *CarlosAboutTool) Execute(_ context.Context, input []byte) ([]byte, erro
 	}
 	if all || section == "frames" {
 		activeName := ""
-		if af := t.activeFrame(); af != nil {
+		if af := activeFrameInConfig(frames, active); af != nil {
 			activeName = af.Name
 		}
-		for _, f := range t.frames.List {
+		for _, f := range frames.List {
 			prov, mdl := f.Provider, f.Model
-			// For the ACTIVE frame in the list, surface the effective
-			// runtime identity (override if wired). Non-active frames
-			// keep their stored config because the override is
-			// session-specific to the currently-active frame: a /model
-			// swap in the personal session doesn't reconfigure the
-			// work frame. Without this override the response would
-			// self-contradict on a mid-session /model swap - active
-			// would report the new model but the frames-list entry
-			// for the same frame name would still report the stored
-			// one, giving the assistant a third place to read the
-			// stale slug from.
 			if activeName != "" && f.Name == activeName {
-				prov, mdl = t.effectiveActiveIdentity(&f)
+				prov, mdl = effectiveIdentity(&f, liveFn)
 			}
 			resp.Frames = append(resp.Frames, frameSummary{
 				Name:         f.Name,
@@ -238,21 +240,9 @@ func (t *CarlosAboutTool) Execute(_ context.Context, input []byte) ([]byte, erro
 		}
 	}
 	if all || section == "providers" {
-		resp.Providers = sortedProviders(t.providers)
-		// When a runtime liveDispatch is wired, override the matching
-		// provider's default_model with the live model. Without this the
-		// response would self-contradict on a mid-session /model swap:
-		// active.model would report the freshly-chosen model while
-		// providers.<active>.default_model would still report the
-		// session-start default, and the model has empirically been
-		// observed picking the providers-section value when answering
-		// "what model are you" - producing the v0.7.7 bug report where
-		// /model openrouter:anthropic/claude-opus-4.8 visibly swapped the
-		// dispatch but the assistant kept saying "running on
-		// google/gemini-3.5-flash via OpenRouter". Mutating the response
-		// copy (not t.providers) keeps the override scoped to this call.
-		if t.liveDispatch != nil {
-			livP, livM := t.liveDispatch()
+		resp.Providers = sortedProviders(provs)
+		if liveFn != nil {
+			livP, livM := liveFn()
 			livP = strings.TrimSpace(livP)
 			livM = strings.TrimSpace(livM)
 			if livP != "" && livM != "" {
@@ -267,21 +257,12 @@ func (t *CarlosAboutTool) Execute(_ context.Context, input []byte) ([]byte, erro
 	return json.Marshal(resp)
 }
 
-// effectiveActiveIdentity returns the (provider, model) pair the
-// model should see for the active frame: the runtime liveDispatch
-// override when wired and returning non-empty values, falling back to
-// the frame's stored config otherwise.
-//
-// The override is field-by-field, not all-or-nothing - a closure that
-// returns a fresh provider but an empty model (defensive guard) won't
-// blank out the frame's model. In practice cmd/carlos always returns
-// both together, but the per-field fallback is the safer contract.
-func (t *CarlosAboutTool) effectiveActiveIdentity(af *frame.Frame) (provider, model string) {
+func effectiveIdentity(af *frame.Frame, liveFn func() (string, string)) (provider, model string) {
 	provider, model = af.Provider, af.Model
-	if t.liveDispatch == nil {
+	if liveFn == nil {
 		return
 	}
-	livP, livM := t.liveDispatch()
+	livP, livM := liveFn()
 	if strings.TrimSpace(livP) != "" {
 		provider = livP
 	}
@@ -291,20 +272,18 @@ func (t *CarlosAboutTool) effectiveActiveIdentity(af *frame.Frame) (provider, mo
 	return
 }
 
-// activeFrame is the same resolution rule the notes_* family uses:
-// session-active wins, then on-disk active, then default, then nil.
-func (t *CarlosAboutTool) activeFrame() *frame.Frame {
-	name := t.active
+func activeFrameInConfig(frames frame.Config, active string) *frame.Frame {
+	name := active
 	if name == "" {
-		name = t.frames.Active
+		name = frames.Active
 	}
 	if name == "" {
-		name = t.frames.Default
+		name = frames.Default
 	}
 	if name == "" {
 		return nil
 	}
-	return t.frames.Find(name)
+	return frames.Find(name)
 }
 
 // flattenCapabilities collapses a Frame.Capabilities map (capability ->

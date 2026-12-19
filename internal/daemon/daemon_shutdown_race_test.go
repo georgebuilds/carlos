@@ -132,7 +132,7 @@ func TestRun_ShutdownKeepsLogOpenDuringSupervisorShutdown(t *testing.T) {
 		started: make(chan struct{}, 1),
 		delay:   60 * time.Millisecond,
 	}
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	reg.Register(waitTool)
 
 	d, err := New(Options{

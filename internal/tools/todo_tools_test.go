@@ -197,7 +197,11 @@ func TestTodo_BadBackendConfig(t *testing.T) {
 }
 
 func TestTodoTools_RegisteredAndAllowlisted(t *testing.T) {
-	reg := NewDefaultRegistryWithIdentity("", config.VaultConfig{Path: t.TempDir()}, todoFrames(), "personal", nil, "", config.TodosConfig{})
+	reg := NewRegistry(RegistryConfig{
+		Vault:       config.VaultConfig{Path: t.TempDir()},
+		Frames:      todoFrames(),
+		ActiveFrame: "personal",
+	})
 	for _, name := range []string{"todo_list", "todo_add", "todo_done", "todo_update"} {
 		if _, ok := reg.Get(name); !ok {
 			t.Errorf("%s not registered", name)

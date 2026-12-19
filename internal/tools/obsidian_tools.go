@@ -84,7 +84,7 @@ func (e *notesEnv) resolveObsidianVault(vaultArg, frameArg string) (vault, subtr
 	if ferr != nil {
 		return "", "", "", ferr
 	}
-	return e.cfg.Path, sub, n, nil
+	return e.vaultConfig().Path, sub, n, nil
 }
 
 // --- obsidian_get -------------------------------------------------

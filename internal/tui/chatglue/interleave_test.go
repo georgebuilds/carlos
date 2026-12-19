@@ -150,7 +150,7 @@ func TestLoop_InterleavesTextAndTools(t *testing.T) {
 	log := openTestLog(t)
 	const id = "agent-cg-interleave"
 	seedAgent(t, log, id)
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	reg.Register(okProbe{})
 	prov := &callScripted{perCall: [][]providers.Event{
 		{

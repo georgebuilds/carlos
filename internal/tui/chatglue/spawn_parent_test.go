@@ -50,7 +50,7 @@ func TestLoop_HandleUserMessage_InjectsSpawnParent(t *testing.T) {
 	seedAgent(t, log, id)
 
 	probe := &spawnParentProbe{}
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	reg.Register(probe)
 
 	// The loop only executes tools on stop=tool_use, and the fake

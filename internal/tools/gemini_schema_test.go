@@ -26,7 +26,7 @@ import (
 // inputs at execute time OR pick a Gemini-supported substitute (an
 // array of {name,value} objects in lieu of a free-form map, etc.).
 func TestAllToolSchemas_GeminiCompatible(t *testing.T) {
-	r := NewDefaultRegistry()
+	r := NewRegistry(RegistryConfig{})
 	for _, tool := range r.All() {
 		tool := tool
 		t.Run(tool.Name(), func(t *testing.T) {
