@@ -598,6 +598,7 @@ type stubMsgOverlay struct {
 	active   bool
 	handled  bool
 	calls    int
+	onMsg    func(m *Model, s *stubMsgOverlay)
 }
 
 func (s *stubMsgOverlay) ID() OverlayID             { return s.id }
@@ -608,8 +609,11 @@ func (s *stubMsgOverlay) HandleKey(_ *Model, _ tea.KeyMsg) (tea.Cmd, bool) {
 }
 func (s *stubMsgOverlay) View(_ *Model, _, _ int) string { return "" }
 func (s *stubMsgOverlay) Close(_ *Model) tea.Cmd         { s.active = false; return nil }
-func (s *stubMsgOverlay) HandleMsg(_ *Model, _ tea.Msg) (tea.Cmd, bool) {
+func (s *stubMsgOverlay) HandleMsg(m *Model, _ tea.Msg) (tea.Cmd, bool) {
 	s.calls++
+	if s.onMsg != nil {
+		s.onMsg(m, s)
+	}
 	return nil, s.handled
 }
 
@@ -635,6 +639,114 @@ func TestOverlayStack_HandleMsgPriorityOrdering(t *testing.T) {
 	// Non-matching message passes through preflightOverlay.HandleMsg unconsumed.
 	if _, consumed := m.preflightOv.HandleMsg(m, struct{}{}); consumed {
 		t.Error("preflightOv.HandleMsg should not consume unrelated msg types")
+	}
+}
+
+func TestOverlayStack_HandleMsgSelfRemovalNoPanic(t *testing.T) {
+	m := newTestModel(t)
+	low := &stubMsgOverlay{id: "low", priority: PriorityLow, active: true, handled: true}
+	deactivated := &stubMsgOverlay{id: "deactivated", priority: PriorityModal, active: true, handled: true}
+	high := &stubMsgOverlay{
+		id:       "high",
+		priority: PriorityApproval,
+		active:   true,
+		handled:  false,
+		onMsg: func(m *Model, s *stubMsgOverlay) {
+			s.active = false
+			m.overlays.Remove(s.id)
+			deactivated.active = false
+		},
+	}
+
+	m.overlays.Push(low)
+	m.overlays.Push(deactivated)
+	m.overlays.Push(high)
+
+	_, handled := m.overlays.HandleMsg(m, struct{}{})
+	if !handled {
+		t.Fatal("expected remaining low-priority MsgOverlay to handle message cleanly")
+	}
+	if high.calls != 1 {
+		t.Errorf("expected high.calls=1, got %d", high.calls)
+	}
+	if deactivated.calls != 0 {
+		t.Errorf("expected deactivated MsgOverlay to be skipped after becoming inactive, got calls=%d", deactivated.calls)
+	}
+	if low.calls != 1 {
+		t.Errorf("expected low.calls=1 after high removed itself without panicking, got %d", low.calls)
+	}
+	if m.overlays.Has(m, high.ID()) {
+		t.Error("high overlay should have been removed from stack")
+	}
+}
+
+func TestOverlayStack_NilApproverApprovalDismissesCleanly(t *testing.T) {
+	dismissers := []struct {
+		name string
+		act  func(t *testing.T, m *Model) *Model
+	}{
+		{
+			name: "key_y",
+			act: func(t *testing.T, m *Model) *Model {
+				updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+				return updated.(*Model)
+			},
+		},
+		{
+			name: "key_n",
+			act: func(t *testing.T, m *Model) *Model {
+				updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+				return updated.(*Model)
+			},
+		},
+		{
+			name: "key_esc",
+			act: func(t *testing.T, m *Model) *Model {
+				updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+				return updated.(*Model)
+			},
+		},
+		{
+			name: "close_method",
+			act: func(t *testing.T, m *Model) *Model {
+				_ = m.approvalOv.Close(m)
+				return m
+			},
+		},
+	}
+
+	for _, tc := range dismissers {
+		t.Run(tc.name, func(t *testing.T) {
+			m := newTestModel(t)
+			m.width = 100
+			m.height = 32
+			m.approver = nil
+			m.openHelp()
+
+			req := &ApprovalRequest{
+				Tool:  "bash",
+				Input: []byte(`{"command":"echo hi"}`),
+				reply: make(chan ApprovalDecision, 1),
+			}
+			updated, _ := m.Update(approvalRequestMsg{req: req})
+			m = updated.(*Model)
+
+			if top := m.overlays.Top(m); top == nil || top.ID() != OverlayApproval {
+				t.Fatalf("expected OverlayApproval on top even with nil approver, got %v", top)
+			}
+
+			m = tc.act(t, m)
+
+			if m.approvalOv.pending != nil {
+				t.Fatal("expected approvalOv.pending to be cleared when approver is nil")
+			}
+			if m.overlays.Has(m, OverlayApproval) {
+				t.Fatal("expected OverlayApproval to be removed from stack")
+			}
+			if top := m.overlays.Top(m); top == nil || top.ID() != OverlayHelp {
+				t.Fatalf("expected underlying OverlayHelp to be restored on top, got %v", top)
+			}
+		})
 	}
 }
 

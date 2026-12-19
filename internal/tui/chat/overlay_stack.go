@@ -84,6 +84,7 @@ func (s *overlayStack) Remove(id OverlayID) {
 			out = append(out, ov)
 		}
 	}
+	clear(s.entries[len(out):])
 	s.entries = out
 }
 
@@ -128,23 +129,25 @@ func (s *overlayStack) Len(m *Model) int {
 // order (priority descending, most-recently-pushed first). Returns on the
 // first overlay that consumes the message.
 func (s *overlayStack) HandleMsg(m *Model, msg tea.Msg) (tea.Cmd, bool) {
-	var order []int
+	var targets []MsgOverlay
 	for i := len(s.entries) - 1; i >= 0; i-- {
 		ov := s.entries[i]
 		if !ov.Active(m) {
 			continue
 		}
-		if _, ok := ov.(MsgOverlay); ok {
-			order = append(order, i)
+		if mo, ok := ov.(MsgOverlay); ok {
+			targets = append(targets, mo)
 		}
 	}
-	if len(order) > 1 {
-		sort.SliceStable(order, func(a, b int) bool {
-			return s.entries[order[a]].Priority() > s.entries[order[b]].Priority()
+	if len(targets) > 1 {
+		sort.SliceStable(targets, func(a, b int) bool {
+			return targets[a].Priority() > targets[b].Priority()
 		})
 	}
-	for _, idx := range order {
-		mo := s.entries[idx].(MsgOverlay)
+	for _, mo := range targets {
+		if !mo.Active(m) {
+			continue
+		}
 		if cmd, handled := mo.HandleMsg(m, msg); handled {
 			return cmd, true
 		}

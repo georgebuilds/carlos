@@ -1462,15 +1462,17 @@ func (m *Model) repumpCmd() tea.Cmd {
 	return pumpEventCmd(m.subCh)
 }
 
-// resolveApproval pushes the user's decision back to the TUIApprover,
-// clears the overlay state, and returns nil (the next render will
-// drop the overlay panel). Safe to call with no pending approval
-// (no-op) so the ctrl-c-during-overlay path can call it defensively.
+// resolveApproval pushes the user's decision back to the TUIApprover (when
+// configured), clears the overlay state, and returns nil (the next render will
+// drop the overlay panel). Safe to call with no pending approval (no-op) so the
+// ctrl-c-during-overlay path can call it defensively.
 func (m *Model) resolveApproval(d ApprovalDecision) tea.Cmd {
-	if m.approvalOv.pending == nil || m.approver == nil {
+	if m.approvalOv.pending == nil {
 		return nil
 	}
-	m.approver.Reply(m.approvalOv.pending, d)
+	if m.approver != nil {
+		m.approver.Reply(m.approvalOv.pending, d)
+	}
 	m.approvalOv.pending = nil
 	m.overlays.Remove(OverlayApproval)
 	return nil
