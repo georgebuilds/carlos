@@ -21,7 +21,7 @@ func TestRenderInner_JobsOverlayInView(t *testing.T) {
 	m := innerModel(t)
 	m.usershell = minimalManager(t)
 	defer m.usershell.Close()
-	m.showJobs = true
+	m.openJobsOverlay()
 	out := m.View()
 	if !strings.Contains(out, "Shell jobs") {
 		t.Errorf("View with showJobs should render the jobs overlay; got:\n%s", out)
@@ -30,7 +30,7 @@ func TestRenderInner_JobsOverlayInView(t *testing.T) {
 
 func TestRenderInner_PermissionsOverlayInView(t *testing.T) {
 	m := innerModel(t)
-	m.showPerms = true
+	m.openPermsOverlay()
 	out := m.View()
 	if !strings.Contains(out, "Permissions") {
 		t.Errorf("View with showPerms should render the permissions overlay; got:\n%s", out)
@@ -39,7 +39,7 @@ func TestRenderInner_PermissionsOverlayInView(t *testing.T) {
 
 func TestRenderInner_HelpOverlayInView(t *testing.T) {
 	m := innerModel(t)
-	m.showHelp = true
+	m.openHelp()
 	out := m.View()
 	// The help box lists slash verbs; /help should be present.
 	if !strings.Contains(out, "/help") && !strings.Contains(out, "help") {
@@ -58,7 +58,7 @@ func TestRenderInner_FirstTrustPromptInView(t *testing.T) {
 	seedAgent(t, log, agentID, "inner1", "claude-4.7-sonnet")
 	m := New(log, agentID, NewMemTextSource(), WithWorkspacePolicy(policy))
 	m = drive(t, m, 120, 36)
-	m.showFirstTrust = true
+	m.openFirstTrustPrompt()
 	out := m.View()
 	// The first-trust prompt mentions the cwd leaf.
 	if !strings.Contains(out, filepath.Base(cwd)) {

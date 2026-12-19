@@ -206,7 +206,7 @@ func TestSwitcher_EnterFiresSwitchAndCloses(t *testing.T) {
 	if captured != "work" {
 		t.Errorf("SwitchActive captured %q, want %q", captured, "work")
 	}
-	if m.showFrameSwitcher {
+	if m.frameSwitcherOv.active {
 		t.Errorf("overlay should be closed after enter")
 	}
 	if m.frame.Active != "work" {
@@ -229,7 +229,7 @@ func TestSwitcher_EscClosesWithoutFiring(t *testing.T) {
 	if called {
 		t.Errorf("esc should not fire SwitchActive")
 	}
-	if m.showFrameSwitcher {
+	if m.frameSwitcherOv.active {
 		t.Errorf("esc should close overlay")
 	}
 	if m.frame.Active != "personal" {
@@ -242,7 +242,7 @@ func TestSwitcher_CtrlFTogglesClosed(t *testing.T) {
 	if _, _, ok := m.handleFrameSwitcherKey(key("ctrl+f")); !ok {
 		t.Fatal("ctrl+f not handled")
 	}
-	if m.showFrameSwitcher {
+	if m.frameSwitcherOv.active {
 		t.Errorf("ctrl+f should close overlay")
 	}
 }
@@ -252,65 +252,65 @@ func TestSwitcher_NumberJumpSelectsNth(t *testing.T) {
 	if _, _, ok := m.handleFrameSwitcherKey(key("3")); !ok {
 		t.Fatal("3 not handled")
 	}
-	if m.switcherCursor != 2 {
-		t.Errorf("cursor = %d, want 2", m.switcherCursor)
+	if m.frameSwitcherOv.cursor != 2 {
+		t.Errorf("cursor = %d, want 2", m.frameSwitcherOv.cursor)
 	}
 }
 
 func TestSwitcher_NumberJumpClampsBeyondAvailable(t *testing.T) {
 	m := openSwitcher(t, "personal", []string{"personal", "work"}, nil)
-	prev := m.switcherCursor
+	prev := m.frameSwitcherOv.cursor
 	if _, _, ok := m.handleFrameSwitcherKey(key("5")); !ok {
 		t.Fatal("5 not handled")
 	}
-	if m.switcherCursor != prev {
-		t.Errorf("cursor should not move when target is out of range; got %d", m.switcherCursor)
+	if m.frameSwitcherOv.cursor != prev {
+		t.Errorf("cursor should not move when target is out of range; got %d", m.frameSwitcherOv.cursor)
 	}
 }
 
 func TestSwitcher_NavigationClampsAtBounds(t *testing.T) {
 	// 4 frames @ width 120 -> 3 cols => cursor in {0..3}.
 	m := openSwitcher(t, "personal", []string{"personal", "work", "research", "writing"}, nil)
-	m.switcherCursor = 0
+	m.frameSwitcherOv.cursor = 0
 	// up at top row should not move.
 	if _, _, ok := m.handleFrameSwitcherKey(key("up")); !ok {
 		t.Fatal("up not handled")
 	}
-	if m.switcherCursor != 0 {
-		t.Errorf("up at top should clamp; got %d", m.switcherCursor)
+	if m.frameSwitcherOv.cursor != 0 {
+		t.Errorf("up at top should clamp; got %d", m.frameSwitcherOv.cursor)
 	}
 	// left at col 0 should not move.
 	if _, _, ok := m.handleFrameSwitcherKey(key("left")); !ok {
 		t.Fatal("left not handled")
 	}
-	if m.switcherCursor != 0 {
-		t.Errorf("left at col 0 should clamp; got %d", m.switcherCursor)
+	if m.frameSwitcherOv.cursor != 0 {
+		t.Errorf("left at col 0 should clamp; got %d", m.frameSwitcherOv.cursor)
 	}
 	// right twice should land at 2 (col 2, row 0).
 	m.handleFrameSwitcherKey(key("right"))
 	m.handleFrameSwitcherKey(key("right"))
-	if m.switcherCursor != 2 {
-		t.Errorf("expected cursor 2; got %d", m.switcherCursor)
+	if m.frameSwitcherOv.cursor != 2 {
+		t.Errorf("expected cursor 2; got %d", m.frameSwitcherOv.cursor)
 	}
 	// down should move to row 1 -> index 5 if available, else clamp.
 	m.handleFrameSwitcherKey(key("down"))
 	// frame at index 5 doesn't exist (only 4 frames), so cursor stays.
-	if m.switcherCursor != 2 {
-		t.Errorf("down past available should clamp; got %d", m.switcherCursor)
+	if m.frameSwitcherOv.cursor != 2 {
+		t.Errorf("down past available should clamp; got %d", m.frameSwitcherOv.cursor)
 	}
 }
 
 func TestSwitcher_HelpToggle(t *testing.T) {
 	m := openSwitcher(t, "personal", []string{"personal", "work"}, nil)
-	if m.switcherHelp {
+	if m.frameSwitcherOv.showHelp {
 		t.Errorf("help should start hidden")
 	}
 	m.handleFrameSwitcherKey(key("?"))
-	if !m.switcherHelp {
+	if !m.frameSwitcherOv.showHelp {
 		t.Errorf("? should toggle help on")
 	}
 	m.handleFrameSwitcherKey(key("?"))
-	if m.switcherHelp {
+	if m.frameSwitcherOv.showHelp {
 		t.Errorf("? should toggle help off")
 	}
 }
@@ -319,20 +319,20 @@ func TestSwitcher_Pagination(t *testing.T) {
 	// 8 frames @ width 120 -> 6 per page -> 2 pages.
 	names := []string{"a", "b", "c", "d", "e", "f", "g", "h"}
 	m := openSwitcher(t, "a", names, nil)
-	if m.switcherPage != 0 {
-		t.Errorf("initial page = %d, want 0", m.switcherPage)
+	if m.frameSwitcherOv.page != 0 {
+		t.Errorf("initial page = %d, want 0", m.frameSwitcherOv.page)
 	}
 	m.handleFrameSwitcherKey(key("ctrl+right"))
-	if m.switcherPage != 1 {
-		t.Errorf("ctrl+right page = %d, want 1", m.switcherPage)
+	if m.frameSwitcherOv.page != 1 {
+		t.Errorf("ctrl+right page = %d, want 1", m.frameSwitcherOv.page)
 	}
 	m.handleFrameSwitcherKey(key("ctrl+right"))
-	if m.switcherPage != 1 {
-		t.Errorf("ctrl+right past last should clamp; got %d", m.switcherPage)
+	if m.frameSwitcherOv.page != 1 {
+		t.Errorf("ctrl+right past last should clamp; got %d", m.frameSwitcherOv.page)
 	}
 	m.handleFrameSwitcherKey(key("ctrl+left"))
-	if m.switcherPage != 0 {
-		t.Errorf("ctrl+left page = %d, want 0", m.switcherPage)
+	if m.frameSwitcherOv.page != 0 {
+		t.Errorf("ctrl+left page = %d, want 0", m.frameSwitcherOv.page)
 	}
 }
 
@@ -376,8 +376,8 @@ func TestSwitcher_OpensAtActiveCursor(t *testing.T) {
 		Available: []string{"personal", "work", "research"},
 	})
 	m.openFrameSwitcher()
-	if m.switcherCursor != 2 {
-		t.Errorf("cursor should snap to active frame; got %d", m.switcherCursor)
+	if m.frameSwitcherOv.cursor != 2 {
+		t.Errorf("cursor should snap to active frame; got %d", m.frameSwitcherOv.cursor)
 	}
 }
 

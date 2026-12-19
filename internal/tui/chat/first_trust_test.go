@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"github.com/georgebuilds/carlos/internal/workspace"
 )
 
@@ -75,20 +77,21 @@ func TestHandleFirstTrustKey_YTrustsAndDismisses(t *testing.T) {
 	}
 	m := newTrustModelInDir(t, dir)
 	m.initFirstTrustPrompt()
-	if !m.showFirstTrust {
+	if !m.firstTrustOv.active {
 		t.Fatal("prompt should be open before key")
 	}
-	if !m.handleFirstTrustKey("y") {
+	cmd, consumed := m.firstTrustOv.HandleKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	if !consumed {
 		t.Error("y should be consumed")
 	}
-	if m.showFirstTrust {
+	if m.firstTrustOv.active {
 		t.Error("y should close the prompt")
 	}
-	if !m.firstTrustDismissed {
+	if !m.firstTrustOv.dismissed {
 		t.Error("y should mark dismissed for the session")
 	}
-	if len(m.queuedCmds) == 0 {
-		t.Error("y should queue the trustSlashEnable command")
+	if cmd == nil {
+		t.Error("y should return the trustSlashEnable command")
 	}
 }
 
@@ -99,13 +102,13 @@ func TestHandleFirstTrustKey_NDismissesWithoutTrusting(t *testing.T) {
 	}
 	m := newTrustModelInDir(t, dir)
 	m.initFirstTrustPrompt()
-	if !m.handleFirstTrustKey("n") {
+	if _, consumed := m.firstTrustOv.HandleKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}}); !consumed {
 		t.Error("n should be consumed")
 	}
 	if m.workspace.IsTrusted() {
 		t.Error("n should not flip the trust flag")
 	}
-	if !m.firstTrustDismissed {
+	if !m.firstTrustOv.dismissed {
 		t.Error("n should mark dismissed")
 	}
 }
@@ -117,10 +120,10 @@ func TestHandleFirstTrustKey_EscDismisses(t *testing.T) {
 	}
 	m := newTrustModelInDir(t, dir)
 	m.initFirstTrustPrompt()
-	if !m.handleFirstTrustKey("esc") {
+	if _, consumed := m.firstTrustOv.HandleKey(m, tea.KeyMsg{Type: tea.KeyEsc}); !consumed {
 		t.Error("esc should be consumed")
 	}
-	if !m.firstTrustDismissed {
+	if !m.firstTrustOv.dismissed {
 		t.Error("esc should mark dismissed")
 	}
 }
@@ -132,10 +135,10 @@ func TestHandleFirstTrustKey_UnrelatedKeyPassesThrough(t *testing.T) {
 	}
 	m := newTrustModelInDir(t, dir)
 	m.initFirstTrustPrompt()
-	if m.handleFirstTrustKey("a") {
+	if _, consumed := m.firstTrustOv.HandleKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}}); consumed {
 		t.Error("unrelated key should not be consumed")
 	}
-	if !m.showFirstTrust {
+	if !m.firstTrustOv.active {
 		t.Error("unrelated key should leave the prompt open")
 	}
 }

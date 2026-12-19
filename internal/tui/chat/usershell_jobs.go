@@ -275,39 +275,93 @@ func renderJobsFooter(haveRows bool) string {
 	return body.Render("  ") + strings.Join(parts, body.Render("  ·  "))
 }
 
+// jobsOverlay implements Overlay for the Ctrl+J / /jobs shell jobs panel.
+type jobsOverlay struct {
+	active     bool
+	cursor     int
+	filter     string
+	filterMode bool
+}
+
+func (o *jobsOverlay) ID() OverlayID             { return OverlayJobs }
+func (o *jobsOverlay) Priority() OverlayPriority { return PriorityModal }
+func (o *jobsOverlay) Active(m *Model) bool      { return o.active && m.usershell != nil }
+
+func (o *jobsOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+	_, cmd, handled := m.handleJobsOverlayKey(msg)
+	return cmd, handled
+}
+
+func (o *jobsOverlay) View(m *Model, width, _ int) string {
+	if m.usershell == nil {
+		return ""
+	}
+	return renderJobsOverlay(m.usershell.Jobs(), o.filter, o.filterMode, o.cursor, width)
+}
+
+func (o *jobsOverlay) Close(m *Model) tea.Cmd {
+	m.closeJobsOverlay()
+	return nil
+}
+
+func (m *Model) openJobsOverlay() {
+	m.jobsOv.active = true
+	m.jobsOv.cursor = 0
+	m.jobsOv.filter = ""
+	m.jobsOv.filterMode = false
+	m.overlays.Push(&m.jobsOv)
+	m.rerenderViewport()
+}
+
+func (m *Model) closeJobsOverlay() {
+	m.jobsOv.active = false
+	m.jobsOv.filter = ""
+	m.jobsOv.filterMode = false
+	m.overlays.Remove(OverlayJobs)
+	m.rerenderViewport()
+}
+
+func (m *Model) toggleJobsOverlay() {
+	if m.jobsOv.active {
+		m.closeJobsOverlay()
+		return
+	}
+	m.openJobsOverlay()
+}
+
 // handleJobsOverlayKey processes one key while the jobs overlay is
 // open. Returns (newModel, cmd, handled). When handled=false the
 // caller falls through to the normal Update routing.
 //
 // Filter-mode is a tiny sub-REPL: typing accumulates into
-// m.jobsFilter, esc exits filter without closing the overlay, enter
+// m.jobsOv.filter, esc exits filter without closing the overlay, enter
 // commits the highlighted match (same as enter outside filter mode),
 // backspace edits the filter buffer.
 func (m *Model) handleJobsOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
-	if m.jobsFilterMode {
+	if m.jobsOv.filterMode {
 		switch msg.Type {
 		case tea.KeyEsc:
-			m.jobsFilterMode = false
+			m.jobsOv.filterMode = false
 			m.rerenderViewport()
 			return m, nil, true
 		case tea.KeyEnter:
-			m.jobsFilterMode = false
+			m.jobsOv.filterMode = false
 			return m.commitJobsOverlay()
 		case tea.KeyBackspace:
-			if len(m.jobsFilter) > 0 {
-				m.jobsFilter = m.jobsFilter[:len(m.jobsFilter)-1]
-				m.jobsCursor = 0
+			if len(m.jobsOv.filter) > 0 {
+				m.jobsOv.filter = m.jobsOv.filter[:len(m.jobsOv.filter)-1]
+				m.jobsOv.cursor = 0
 				m.rerenderViewport()
 			}
 			return m, nil, true
 		case tea.KeyRunes:
-			m.jobsFilter += string(msg.Runes)
-			m.jobsCursor = 0
+			m.jobsOv.filter += string(msg.Runes)
+			m.jobsOv.cursor = 0
 			m.rerenderViewport()
 			return m, nil, true
 		case tea.KeySpace:
-			m.jobsFilter += " "
-			m.jobsCursor = 0
+			m.jobsOv.filter += " "
+			m.jobsOv.cursor = 0
 			m.rerenderViewport()
 			return m, nil, true
 		}
@@ -320,37 +374,34 @@ func (m *Model) handleJobsOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) 
 		// the overlay open. Fall through.
 		return m, nil, false
 	case "esc", "ctrl+j":
-		m.showJobs = false
-		m.jobsFilter = ""
-		m.jobsFilterMode = false
-		m.rerenderViewport()
+		m.closeJobsOverlay()
 		return m, nil, true
 	case "up", "k":
-		if m.jobsCursor > 0 {
-			m.jobsCursor--
+		if m.jobsOv.cursor > 0 {
+			m.jobsOv.cursor--
 			m.rerenderViewport()
 		}
 		return m, nil, true
 	case "down", "j":
-		rows := buildJobsRows(m.usershell.Jobs(), m.jobsFilter)
-		if m.jobsCursor < len(rows)-1 {
-			m.jobsCursor++
+		rows := buildJobsRows(m.usershell.Jobs(), m.jobsOv.filter)
+		if m.jobsOv.cursor < len(rows)-1 {
+			m.jobsOv.cursor++
 			m.rerenderViewport()
 		}
 		return m, nil, true
 	case "g":
-		m.jobsCursor = 0
+		m.jobsOv.cursor = 0
 		m.rerenderViewport()
 		return m, nil, true
 	case "G":
-		rows := buildJobsRows(m.usershell.Jobs(), m.jobsFilter)
+		rows := buildJobsRows(m.usershell.Jobs(), m.jobsOv.filter)
 		if len(rows) > 0 {
-			m.jobsCursor = len(rows) - 1
+			m.jobsOv.cursor = len(rows) - 1
 			m.rerenderViewport()
 		}
 		return m, nil, true
 	case "/":
-		m.jobsFilterMode = true
+		m.jobsOv.filterMode = true
 		return m, nil, true
 	case "enter":
 		return m.commitJobsOverlay()
@@ -364,11 +415,11 @@ func (m *Model) handleJobsOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) 
 // highlighted job is already in the fg slot or is in a terminal
 // state, this is a no-op + status echo.
 func (m *Model) commitJobsOverlay() (tea.Model, tea.Cmd, bool) {
-	rows := buildJobsRows(m.usershell.Jobs(), m.jobsFilter)
-	if len(rows) == 0 || m.jobsCursor >= len(rows) {
+	rows := buildJobsRows(m.usershell.Jobs(), m.jobsOv.filter)
+	if len(rows) == 0 || m.jobsOv.cursor >= len(rows) {
 		return m, nil, true
 	}
-	row := rows[m.jobsCursor]
+	row := rows[m.jobsOv.cursor]
 	mgr := m.usershell
 	id := row.snap.ID
 	switch row.section {
@@ -413,11 +464,11 @@ func (m *Model) commitJobsOverlay() (tea.Model, tea.Cmd, bool) {
 // cancelHighlightedJob asks the Manager to cancel the highlighted
 // row's job. No-op for terminal-state rows.
 func (m *Model) cancelHighlightedJob() (tea.Model, tea.Cmd, bool) {
-	rows := buildJobsRows(m.usershell.Jobs(), m.jobsFilter)
-	if len(rows) == 0 || m.jobsCursor >= len(rows) {
+	rows := buildJobsRows(m.usershell.Jobs(), m.jobsOv.filter)
+	if len(rows) == 0 || m.jobsOv.cursor >= len(rows) {
 		return m, nil, true
 	}
-	row := rows[m.jobsCursor]
+	row := rows[m.jobsOv.cursor]
 	if row.snap.State.IsTerminal() {
 		return m, func() tea.Msg {
 			return statusMsg{

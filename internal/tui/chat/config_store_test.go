@@ -34,7 +34,7 @@ func TestWithConfigStore_ConfigOverlayEdits(t *testing.T) {
 	if cmd := m.openConfig(); cmd != nil {
 		t.Fatalf("openConfig returned unexpected cmd: %v", cmd())
 	}
-	if !m.showConfig || m.configCfg == nil {
+	if !m.configOv.active || m.configOv.cfg == nil {
 		t.Fatal("openConfig did not open overlay")
 	}
 
@@ -71,8 +71,8 @@ func TestWithConfigStore_ConfigOverlayEdits(t *testing.T) {
 	if snap := store.Snapshot(); snap.UserName != "George" || snap.Vault.Path != "/tmp/myvault" {
 		t.Errorf("store snapshot out of sync: %+v", snap)
 	}
-	if m.configCfg.UserName != "George" {
-		t.Errorf("m.configCfg not refreshed from store: %q", m.configCfg.UserName)
+	if m.configOv.cfg.UserName != "George" {
+		t.Errorf("m.configOv.cfg not refreshed from store: %q", m.configOv.cfg.UserName)
 	}
 }
 
@@ -87,19 +87,19 @@ func TestWithConfigStore_ConfigOverlayErrorPaths(t *testing.T) {
 
 	// commitConfigEdit error with store: unknown frame returns error in configErr.
 	m2, _, _ := newTestChatWithStore(t, cfgWithFrames())
-	m2.configFrame = "ghost"
+	m2.configOv.frame = "ghost"
 	_ = m2.applyText("frame_model", "x")
-	if m2.configErr == "" {
-		t.Error("expected configErr when updating missing frame via store")
+	if m2.configOv.err == "" {
+		t.Error("expected configOv.err when updating missing frame via store")
 	}
 
-	// commitConfigEdit with nil configCfg in fallback (store==nil) mode.
+	// commitConfigEdit with nil configOv.cfg in fallback (store==nil) mode.
 	m3 := &Model{}
 	if m3.commitConfigEdit(func(*config.Config) error { return nil }) {
-		t.Error("expected commitConfigEdit to fail when both store and configCfg are nil")
+		t.Error("expected commitConfigEdit to fail when both store and configOv.cfg are nil")
 	}
-	if m3.configErr == "" {
-		t.Error("expected configErr when configCfg is nil")
+	if m3.configOv.err == "" {
+		t.Error("expected configOv.err when configOv.cfg is nil")
 	}
 
 	// Store save failure surfaces across enum and text edits.
@@ -111,8 +111,8 @@ func TestWithConfigStore_ConfigOverlayErrorPaths(t *testing.T) {
 	_ = m4.applyEnum("theme", "dark")
 	_ = m4.applyEnum("default_provider", "openrouter")
 	_ = m4.applyText("accent", "#000000")
-	if m4.configErr == "" {
-		t.Error("expected configErr on save failure")
+	if m4.configOv.err == "" {
+		t.Error("expected configOv.err on save failure")
 	}
 
 	// Fallback updateConfigWithStore(nil, ...) load failure when CARLOS_CONFIG is absent.

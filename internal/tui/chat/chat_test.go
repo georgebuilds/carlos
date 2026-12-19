@@ -306,9 +306,9 @@ func TestSubmit_SlashCommandNeverHitsLog(t *testing.T) {
 	// /help also doesn't append a user_message — separate assertion
 	// since it's the overlay-toggle verb, not a status-echo verb.
 	m.ta.SetValue("/help")
-	_ = m.submit() // nil cmd is fine; it just sets m.showHelp
-	if !m.showHelp {
-		t.Error("/help didn't set showHelp")
+	_ = m.submit() // nil cmd is fine; it just opens helpOv
+	if !m.helpOv.active {
+		t.Error("/help didn't open help overlay")
 	}
 
 	if got := countUserMessages(t, log, agentID); got != preCount {
@@ -358,19 +358,19 @@ func TestDispatchSlash_HelpOpensOverlay(t *testing.T) {
 	seedAgent(t, log, agentID, "help overlay", "fake")
 	m := New(log, agentID, NewMemTextSource())
 	m = drive(t, m, 120, 30)
-	if m.showHelp {
-		t.Fatal("showHelp true before /help fired")
+	if m.helpOv.active {
+		t.Fatal("help overlay active before /help fired")
 	}
 	c, _ := slash.Parse("/help")
 	_ = m.dispatchSlash(c)
-	if !m.showHelp {
-		t.Error("showHelp false after /help")
+	if !m.helpOv.active {
+		t.Error("help overlay inactive after /help")
 	}
 	// A non-ctrl-c keypress should dismiss.
 	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
 	mm := next.(*Model)
-	if mm.showHelp {
-		t.Error("showHelp still true after a keystroke")
+	if mm.helpOv.active {
+		t.Error("help overlay still active after a keystroke")
 	}
 }
 

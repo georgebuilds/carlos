@@ -11,7 +11,7 @@ import (
 // Style matches the palette overlay: dashed rules, dim corner tags, ▸ cursor
 // marker, [*]/[ ] checkboxes, accent/muted/subtle tiers. No solid box.
 func renderMCPOverlay(m *Model, innerW, innerH int) string {
-	if m.mcpLevel == 1 {
+	if m.mcpOv.level == 1 {
 		return renderMCPTools(m, innerW, innerH)
 	}
 	return renderMCPServers(m, innerW, innerH)
@@ -29,11 +29,11 @@ func renderMCPServers(m *Model, innerW, innerH int) string {
 	}
 	b.WriteString("\n")
 
-	rows := make([]string, 0, len(m.mcpServers))
-	for i, s := range m.mcpServers {
-		rows = append(rows, renderMCPServerRow(s, i == m.mcpSrvCursor, innerW))
+	rows := make([]string, 0, len(m.mcpOv.servers))
+	for i, s := range m.mcpOv.servers {
+		rows = append(rows, renderMCPServerRow(s, i == m.mcpOv.srvCursor, innerW))
 	}
-	body, _ := scrollWindow(rows, m.mcpSrvCursor, innerH-6)
+	body, _ := scrollWindow(rows, m.mcpOv.srvCursor, innerH-6)
 	b.WriteString(strings.Join(body, "\n"))
 	b.WriteString("\n\n")
 	b.WriteString(mcpFooter(
@@ -71,13 +71,13 @@ func renderMCPTools(m *Model, innerW, innerH int) string {
 	accent := lipgloss.NewStyle().Foreground(colorAccent)
 	ruleW := clampInt(innerW, 1, 80)
 
-	srv := m.mcpServerByName(m.mcpWorkingSrv)
+	srv := m.mcpServerByName(m.mcpOv.workingSrv)
 	enabled := 0
 	total := 0
 	if srv != nil {
 		total = len(srv.Tools)
 		for _, t := range srv.Tools {
-			if m.mcpWorking[t.Raw] {
+			if m.mcpOv.working[t.Raw] {
 				enabled++
 			}
 		}
@@ -86,9 +86,9 @@ func renderMCPTools(m *Model, innerW, innerH int) string {
 	// If the server vanished from the snapshot (e.g. config edited by another
 	// process while the overlay is open), say so plainly instead of rendering a
 	// bare "name · 0/0 enabled" for a server that no longer exists.
-	header := fmt.Sprintf("%s · %d/%d enabled", m.mcpWorkingSrv, enabled, total)
+	header := fmt.Sprintf("%s · %d/%d enabled", m.mcpOv.workingSrv, enabled, total)
 	if srv == nil {
-		header = fmt.Sprintf("%s · no longer configured (esc to go back)", m.mcpWorkingSrv)
+		header = fmt.Sprintf("%s · no longer configured (esc to go back)", m.mcpOv.workingSrv)
 	}
 
 	var b strings.Builder
@@ -96,10 +96,10 @@ func renderMCPTools(m *Model, innerW, innerH int) string {
 		tag.Render(header) + "\n")
 
 	// Query row (always shown so the affordance is discoverable).
-	query := accent.Render("⌕ ") + m.mcpFilter
-	if m.mcpFilterMode {
+	query := accent.Render("⌕ ") + m.mcpOv.filter
+	if m.mcpOv.filterMode {
 		query += accent.Render("▌")
-	} else if m.mcpFilter == "" {
+	} else if m.mcpOv.filter == "" {
 		query += tag.Render("/ to filter")
 	}
 	b.WriteString(query + "\n")
@@ -108,12 +108,12 @@ func renderMCPTools(m *Model, innerW, innerH int) string {
 	tools := m.filteredMCPTools()
 	rows := make([]string, 0, len(tools))
 	for i, t := range tools {
-		rows = append(rows, renderMCPToolRow(t, m.mcpWorking[t.Raw], i == m.mcpToolCursor, innerW))
+		rows = append(rows, renderMCPToolRow(t, m.mcpOv.working[t.Raw], i == m.mcpOv.toolCursor, innerW))
 	}
 	if len(rows) == 0 {
 		rows = append(rows, dim.Render("  no tools match"))
 	}
-	body, more := scrollWindow(rows, m.mcpToolCursor, innerH-7)
+	body, more := scrollWindow(rows, m.mcpOv.toolCursor, innerH-7)
 	b.WriteString(strings.Join(body, "\n"))
 	if more > 0 {
 		b.WriteString("\n" + dim.Render(fmt.Sprintf("  %d more ↓", more)))

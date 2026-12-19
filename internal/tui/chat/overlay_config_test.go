@@ -51,8 +51,10 @@ func cfgWithFrames() *config.Config {
 
 func configModel(cfg *config.Config, activeFrame string) *Model {
 	return &Model{
-		configCfg:   cfg,
-		configFrame: activeFrame,
+		configOv: configOverlay{
+			cfg:   cfg,
+			frame: activeFrame,
+		},
 		frame: FrameUI{
 			Active:    activeFrame,
 			Available: frameNamesFromCfg(cfg),
@@ -232,7 +234,7 @@ func TestFrameModel_NonActiveNoLiveSwap(t *testing.T) {
 	seedConfigFile(t, cfg)
 	called := false
 	m := configModel(cfg, "work")
-	m.configFrame = "personal" // editing a non-active frame
+	m.configOv.frame = "personal" // editing a non-active frame
 	m.frame.SwitchModel = func(p, model string) (string, string, error) {
 		called = true
 		return p, model, nil
@@ -250,20 +252,20 @@ func TestConfigNavSkipsNonFocusable(t *testing.T) {
 	m := configModel(cfgWithFrames(), "work")
 	rows := m.buildConfigRows()
 	// start at first focusable
-	m.configCursor = 0
+	m.configOv.cursor = 0
 	for i, r := range rows {
 		if r.focusable() {
-			m.configCursor = i
+			m.configOv.cursor = i
 			break
 		}
 	}
-	start := m.configCursor
+	start := m.configOv.cursor
 	m.configMove(rows, 1)
-	if m.configCursor == start {
+	if m.configOv.cursor == start {
 		t.Fatal("cursor did not move")
 	}
-	if !rows[m.configCursor].focusable() {
-		t.Errorf("cursor landed on a non-focusable row (kind %d)", rows[m.configCursor].kind)
+	if !rows[m.configOv.cursor].focusable() {
+		t.Errorf("cursor landed on a non-focusable row (kind %d)", rows[m.configOv.cursor].kind)
 	}
 }
 
@@ -274,37 +276,37 @@ func TestOpenConfig_LoadFailure(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("expected a status cmd on load failure")
 	}
-	if m.showConfig {
+	if m.configOv.active {
 		t.Error("overlay should not open when the config fails to load")
 	}
 }
 
 func TestOpenCloseConfig(t *testing.T) {
 	m := openedConfigModel(t, cfgWithFrames())
-	if !m.showConfig || m.configCfg == nil {
+	if !m.configOv.active || m.configOv.cfg == nil {
 		t.Fatal("openConfig did not open")
 	}
 	rows := m.buildConfigRows()
-	if !rows[m.configCursor].focusable() {
+	if !rows[m.configOv.cursor].focusable() {
 		t.Error("cursor should land on a focusable row")
 	}
 	m.closeConfig()
-	if m.showConfig || m.configCfg != nil {
+	if m.configOv.active || m.configOv.cfg != nil {
 		t.Error("closeConfig did not reset state")
 	}
 }
 
 func TestHandleConfigKey_NavAndClose(t *testing.T) {
 	m := openedConfigModel(t, cfgWithFrames())
-	start := m.configCursor
+	start := m.configOv.cursor
 	if _, _, handled := m.handleConfigKey(keyRune('j')); !handled {
 		t.Fatal("j should be handled")
 	}
-	if m.configCursor == start {
+	if m.configOv.cursor == start {
 		t.Error("j did not move the cursor")
 	}
 	m.handleConfigKey(keyRune('k'))
-	if m.configCursor != start {
+	if m.configOv.cursor != start {
 		t.Error("k did not move the cursor back")
 	}
 	// ctrl+c must fall through (handled=false)
@@ -313,7 +315,7 @@ func TestHandleConfigKey_NavAndClose(t *testing.T) {
 	}
 	// esc closes
 	m.handleConfigKey(keyType(tea.KeyEsc))
-	if m.showConfig {
+	if m.configOv.active {
 		t.Error("esc should close the overlay")
 	}
 }
@@ -322,7 +324,7 @@ func focusID(m *Model, id string) {
 	rows := m.buildConfigRows()
 	for i, r := range rows {
 		if r.id == id {
-			m.configCursor = i
+			m.configOv.cursor = i
 			return
 		}
 	}
@@ -350,7 +352,7 @@ func TestHandleConfigKey_TextEditFlow(t *testing.T) {
 	focusID(m, "name")
 	// enter -> edit mode, buffer seeded with current value
 	m.handleConfigKey(keyType(tea.KeyEnter))
-	if !m.configEditing {
+	if !m.configOv.editing {
 		t.Fatal("enter on a text row should start editing")
 	}
 	// clear with backspaces then type a new name
@@ -361,7 +363,7 @@ func TestHandleConfigKey_TextEditFlow(t *testing.T) {
 		m.handleConfigKey(keyRune(r))
 	}
 	m.handleConfigKey(keyType(tea.KeyEnter)) // commit
-	if m.configEditing {
+	if m.configOv.editing {
 		t.Error("enter should commit + leave edit mode")
 	}
 	got, _ := config.Load(path)
@@ -386,7 +388,7 @@ func TestHandleConfigKey_AddProviderFlow(t *testing.T) {
 	_ = m.openConfig()
 	focusID(m, "add_provider")
 	m.handleConfigKey(keyType(tea.KeyEnter)) // start adding
-	if !m.configEditing || !m.configAddingProvider {
+	if !m.configOv.editing || !m.configOv.addingProvider {
 		t.Fatal("add provider should enter the naming edit")
 	}
 	for _, r := range "ollama" {
@@ -396,11 +398,11 @@ func TestHandleConfigKey_AddProviderFlow(t *testing.T) {
 	// In memory the new provider exists immediately and focus jumps to its
 	// key row; a bare empty entry is not yet persisted (nothing to write),
 	// so fill the key to make it durable - the realistic flow.
-	if _, ok := m.configCfg.Provider("ollama"); !ok {
+	if _, ok := m.configOv.cfg.Provider("ollama"); !ok {
 		t.Fatal("new provider should exist in memory right after add")
 	}
-	if rows := m.buildConfigRows(); rows[m.configCursor].id != "pantry:ollama:key" {
-		t.Errorf("focus should jump to the new provider's key row, got %q", rows[m.configCursor].id)
+	if rows := m.buildConfigRows(); rows[m.configOv.cursor].id != "pantry:ollama:key" {
+		t.Errorf("focus should jump to the new provider's key row, got %q", rows[m.configOv.cursor].id)
 	}
 	m.handleConfigKey(keyType(tea.KeyEnter)) // edit the key
 	for _, r := range "sk-ollamakey" {
@@ -546,17 +548,17 @@ func TestMaybeLiveSwap_NoConcreteModelSkips(t *testing.T) {
 	if called {
 		t.Error("with no concrete model the live swap must be skipped, not sent a placeholder")
 	}
-	if !strings.Contains(m.configNotice, "set a model") {
-		t.Errorf("expected a 'set a model' notice, got %q", m.configNotice)
+	if !strings.Contains(m.configOv.notice, "set a model") {
+		t.Errorf("expected a 'set a model' notice, got %q", m.configOv.notice)
 	}
 }
 
 func TestRenderConfigFooter_Editing(t *testing.T) {
-	m := &Model{configEditing: true}
+	m := &Model{configOv: configOverlay{editing: true}}
 	if !strings.Contains(renderConfigFooter(m), "save") {
 		t.Error("editing footer should offer save")
 	}
-	m.configEditing = false
+	m.configOv.editing = false
 	if !strings.Contains(renderConfigFooter(m), "move") {
 		t.Error("nav footer should offer move")
 	}
@@ -576,11 +578,11 @@ func TestConfigApply_ErrorPaths(t *testing.T) {
 	seedConfigFile(t, cfgWithFrames())
 	m2 := configModel(cfgWithFrames(), "work")
 	_ = m2.applyText("new_provider_name", "")
-	if m2.configErr == "" {
-		t.Error("empty provider name should set configErr")
+	if m2.configOv.err == "" {
+		t.Error("empty provider name should set configOv.err")
 	}
 
-	// a save failure surfaces in configErr rather than panicking: point
+	// a save failure surfaces in configOv.err rather than panicking: point
 	// CARLOS_CONFIG under a regular file so MkdirAll of the parent fails.
 	dir := t.TempDir()
 	blocker := filepath.Join(dir, "blocker")
@@ -590,18 +592,18 @@ func TestConfigApply_ErrorPaths(t *testing.T) {
 	t.Setenv("CARLOS_CONFIG", filepath.Join(blocker, "config.yaml"))
 	m3 := configModel(cfgWithFrames(), "work")
 	_ = m3.applyText("name", "X")
-	if m3.configErr == "" {
-		t.Error("a save failure should surface in configErr")
+	if m3.configOv.err == "" {
+		t.Error("a save failure should surface in configOv.err")
 	}
 }
 
 func TestApplyEnum_FrameProviderErrors(t *testing.T) {
-	// unknown frame -> SetFrameProvider errors into configErr
+	// unknown frame -> SetFrameProvider errors into configOv.err
 	m := configModel(cfgWithFrames(), "work")
-	m.configFrame = "ghost"
+	m.configOv.frame = "ghost"
 	_ = m.applyEnum("frame_provider", "anthropic")
-	if m.configErr == "" {
-		t.Error("frame_provider on an unknown frame should set configErr")
+	if m.configOv.err == "" {
+		t.Error("frame_provider on an unknown frame should set configOv.err")
 	}
 	// save failure path
 	dir := t.TempDir()
@@ -610,7 +612,7 @@ func TestApplyEnum_FrameProviderErrors(t *testing.T) {
 	t.Setenv("CARLOS_CONFIG", filepath.Join(blocker, "config.yaml"))
 	m2 := configModel(cfgWithFrames(), "work")
 	_ = m2.applyEnum("frame_provider", "anthropic")
-	if m2.configErr == "" {
-		t.Error("a save failure on frame_provider should surface in configErr")
+	if m2.configOv.err == "" {
+		t.Error("a save failure on frame_provider should surface in configOv.err")
 	}
 }

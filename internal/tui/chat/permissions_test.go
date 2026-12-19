@@ -20,20 +20,20 @@ func TestPermsSlash_RegisteredInBuiltins(t *testing.T) {
 
 func TestPermsSlash_TogglesOverlay(t *testing.T) {
 	m := newTestModel(t)
-	if m.showPerms {
-		t.Fatal("precondition: showPerms should start false")
+	if m.permsOv.active {
+		t.Fatal("precondition: permsOv.active should start false")
 	}
 	c, _ := slash.Parse("/permissions")
 	_ = m.dispatchSlash(c)
-	if !m.showPerms {
-		t.Error("first /permissions: showPerms should be true")
+	if !m.permsOv.active {
+		t.Error("first /permissions: permsOv.active should be true")
 	}
-	if m.permsTab != permsTabBuiltin {
-		t.Errorf("first open: permsTab = %v, want permsTabBuiltin", m.permsTab)
+	if m.permsOv.tab != permsTabBuiltin {
+		t.Errorf("first open: permsOv.tab = %v, want permsTabBuiltin", m.permsOv.tab)
 	}
 	_ = m.dispatchSlash(c)
-	if m.showPerms {
-		t.Error("second /permissions: showPerms should toggle back off")
+	if m.permsOv.active {
+		t.Error("second /permissions: permsOv.active should toggle back off")
 	}
 }
 
@@ -178,78 +178,75 @@ func TestPermsRender_WorkspaceFooterHasRowActions(t *testing.T) {
 
 func TestPermsKey_TabCycles(t *testing.T) {
 	m := newTestModel(t)
-	m.showPerms = true
-	m.permsTab = permsTabBuiltin
+	m.openPermsOverlay()
 	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyTab})
-	if m.permsTab != permsTabWorkspace {
-		t.Errorf("tab from Built-in: want Workspace got %v", m.permsTab)
+	if m.permsOv.tab != permsTabWorkspace {
+		t.Errorf("tab from Built-in: want Workspace got %v", m.permsOv.tab)
 	}
 	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyTab})
-	if m.permsTab != permsTabBuiltin {
-		t.Errorf("tab wraparound: want Built-in got %v", m.permsTab)
+	if m.permsOv.tab != permsTabBuiltin {
+		t.Errorf("tab wraparound: want Built-in got %v", m.permsOv.tab)
 	}
 }
 
 func TestPermsKey_ShiftTabCycles(t *testing.T) {
 	m := newTestModel(t)
-	m.showPerms = true
-	m.permsTab = permsTabBuiltin
+	m.openPermsOverlay()
 	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyShiftTab})
-	if m.permsTab != permsTabWorkspace {
-		t.Errorf("shift+tab from Built-in: want Workspace got %v", m.permsTab)
+	if m.permsOv.tab != permsTabWorkspace {
+		t.Errorf("shift+tab from Built-in: want Workspace got %v", m.permsOv.tab)
 	}
 }
 
 func TestPermsKey_EscClosesAndResets(t *testing.T) {
 	m := newTestModel(t)
-	m.showPerms = true
-	m.permsCursor = 5
-	m.permsFilter = "foo"
+	m.openPermsOverlay()
+	m.permsOv.cursor = 5
+	m.permsOv.filter = "foo"
 	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyEsc})
-	if m.showPerms {
+	if m.permsOv.active {
 		t.Error("esc should close overlay")
 	}
-	if m.permsCursor != 0 || m.permsFilter != "" {
+	if m.permsOv.cursor != 0 || m.permsOv.filter != "" {
 		t.Errorf("esc should reset cursor + filter; got cursor=%d filter=%q",
-			m.permsCursor, m.permsFilter)
+			m.permsOv.cursor, m.permsOv.filter)
 	}
 }
 
 func TestPermsKey_FilterModeAccumulates(t *testing.T) {
 	m := newTestModel(t)
-	m.showPerms = true
+	m.openPermsOverlay()
 	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
-	if !m.permsFilterMode {
+	if !m.permsOv.filterMode {
 		t.Fatal("'/' should enter filter mode")
 	}
 	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
 	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
-	if m.permsFilter != "no" {
-		t.Errorf("filter buffer: want \"no\" got %q", m.permsFilter)
+	if m.permsOv.filter != "no" {
+		t.Errorf("filter buffer: want \"no\" got %q", m.permsOv.filter)
 	}
 }
 
 func TestPermsKey_DownClampsToLastRow(t *testing.T) {
 	m := newTestModel(t)
-	m.showPerms = true
-	m.permsTab = permsTabBuiltin
+	m.openPermsOverlay()
 	// Try to walk past the end.
 	for i := 0; i < len(builtinRows)+10; i++ {
 		_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
 	}
-	if m.permsCursor != len(builtinRows)-1 {
+	if m.permsOv.cursor != len(builtinRows)-1 {
 		t.Errorf("cursor should clamp at last row; got %d want %d",
-			m.permsCursor, len(builtinRows)-1)
+			m.permsOv.cursor, len(builtinRows)-1)
 	}
 }
 
 func TestPermsKey_UpClampsAtZero(t *testing.T) {
 	m := newTestModel(t)
-	m.showPerms = true
+	m.openPermsOverlay()
 	for i := 0; i < 5; i++ {
 		_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
 	}
-	if m.permsCursor != 0 {
-		t.Errorf("cursor should clamp at 0; got %d", m.permsCursor)
+	if m.permsOv.cursor != 0 {
+		t.Errorf("cursor should clamp at 0; got %d", m.permsOv.cursor)
 	}
 }

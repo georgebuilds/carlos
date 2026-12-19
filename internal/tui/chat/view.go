@@ -86,131 +86,21 @@ func (m *Model) renderInner(innerW, innerH int) string {
 		inputH = lipgloss.Height(input)
 	}
 
-	// Approval prompt OR frame switcher OR jobs overlay OR help
-	// overlay is a bordered panel above the input. Compute height
-	// first so we can reserve it from the transcript area. They're
-	// mutually exclusive - approval is modal (model is waiting),
-	// jobs / perms / help / switcher are dismiss-on-keypress;
-	// precedence: approval > switcher > jobs > perms > help.
-	var approval string
-	approvalH := 0
-	if m.pendingApproval != nil {
-		approval = renderApprovalBox(m.pendingApproval, innerW)
-		approvalH = lipgloss.Height(approval)
-	} else if m.showConfig {
-		// /config settings panel: full takeover slot (minus chrome).
-		cfgH := innerH - headerH - footerH - inputH - 1
-		if cfgH < 12 {
-			cfgH = 12
+	// Single-source-of-truth overlay rendering: whichever overlay is on top
+	// of Model.overlays (matching Model.Update's key target) occupies the
+	// slot above the input, and its height is subtracted from the transcript.
+	var overlayView string
+	overlayH := 0
+	if top := m.overlays.Top(m); top != nil {
+		availH := innerH - headerH - footerH - inputH - 1
+		overlayView = top.View(m, innerW, availH)
+		if overlayView != "" {
+			overlayH = lipgloss.Height(overlayView)
 		}
-		approval = renderConfigOverlay(m, innerW, cfgH)
-		approvalH = lipgloss.Height(approval)
-	} else if m.showNewFrame {
-		// Phase F-10: new-frame wizard renders in the same slot as
-		// the switcher; precedence handled in chat.Update.
-		wizH := innerH - headerH - footerH - inputH - 1
-		if wizH < 10 {
-			wizH = 10
-		}
-		approval = renderNewFrameOverlay(m, innerW, wizH)
-		approvalH = lipgloss.Height(approval)
-	} else if m.showFrameSwitcher {
-		// Phase F-5: the switcher is full-screen takeover so it gets
-		// the whole inner area (minus header/footer/input). We hand
-		// it the inner height so it can vertically center the grid.
-		switcherH := innerH - headerH - footerH - inputH - 1
-		if switcherH < 10 {
-			switcherH = 10
-		}
-		approval = renderFrameSwitcher(
-			m.frame,
-			m.switcherCursor,
-			m.switcherPage,
-			innerW,
-			switcherH,
-			m.switcherHelp,
-		)
-		approvalH = lipgloss.Height(approval)
-	} else if m.showModeSwitcher {
-		// Mode picker: same takeover slot as the frame switcher,
-		// mutually exclusive with it (chat.Update gates each open).
-		switcherH := innerH - headerH - footerH - inputH - 1
-		if switcherH < 10 {
-			switcherH = 10
-		}
-		approval = renderModeSwitcher(
-			m.frame,
-			m.modeSwitcherCursor,
-			innerW,
-			switcherH,
-			m.modeSwitcherHelp,
-		)
-		approvalH = lipgloss.Height(approval)
-	} else if m.showResume {
-		// /resume picker shares the takeover slot.
-		resumeH := innerH - headerH - footerH - inputH - 1
-		if resumeH < 10 {
-			resumeH = 10
-		}
-		approval = renderResumeOverlay(m, innerW, resumeH)
-		approvalH = lipgloss.Height(approval)
-	} else if m.showPalette {
-		// Slice 9k: Ctrl+P command palette shares the takeover slot.
-		// Sits below the pickers (they can't be open simultaneously -
-		// each open closes through the same key router) and above
-		// jobs/perms/help so a palette opened over them wins the slot.
-		palH := innerH - headerH - footerH - inputH - 1
-		if palH < 8 {
-			palH = 8
-		}
-		approval = renderPaletteOverlay(m, innerW, palH)
-		approvalH = lipgloss.Height(approval)
-	} else if m.preflightActive() {
-		// Slice 11k: research pre-flight (Clarify -> Brief) shares the
-		// takeover slot. Same precedence band as the palette - the two
-		// can't be open at once (each opens through its own gated path).
-		pfH := innerH - headerH - footerH - inputH - 1
-		if pfH < 8 {
-			pfH = 8
-		}
-		approval = renderPreflightOverlay(m, innerW, pfH)
-		approvalH = lipgloss.Height(approval)
-	} else if m.showJobs && m.usershell != nil {
-		approval = renderJobsOverlay(
-			m.usershell.Jobs(),
-			m.jobsFilter,
-			m.jobsFilterMode,
-			m.jobsCursor,
-			innerW,
-		)
-		approvalH = lipgloss.Height(approval)
-	} else if m.showPerms {
-		approval = renderPermissionsOverlay(
-			m.permsTab,
-			m.workspace,
-			m.permsFilter,
-			m.permsFilterMode,
-			m.permsCursor,
-			innerW,
-		)
-		approvalH = lipgloss.Height(approval)
-	} else if m.showMCP {
-		mcpH := innerH - headerH - footerH - inputH - 1
-		if mcpH < 10 {
-			mcpH = 10
-		}
-		approval = renderMCPOverlay(m, innerW, mcpH)
-		approvalH = lipgloss.Height(approval)
-	} else if m.showHelp {
-		approval = renderHelpBox(innerW)
-		approvalH = lipgloss.Height(approval)
-	} else if m.showFirstTrust && m.workspace != nil {
-		approval = renderFirstTrustPrompt(m.workspace.Cwd(), innerW)
-		approvalH = lipgloss.Height(approval)
 	}
 
 	// Transcript area gets whatever's left.
-	transcriptH := innerH - headerH - footerH - inputH - approvalH - 1 // 1 row of breathing room
+	transcriptH := innerH - headerH - footerH - inputH - overlayH - 1 // 1 row of breathing room
 	if transcriptH < 3 {
 		transcriptH = 3
 	}
@@ -262,8 +152,8 @@ func (m *Model) renderInner(innerW, innerH int) string {
 	}
 
 	parts := []string{header, transcriptBody}
-	if approval != "" {
-		parts = append(parts, approval)
+	if overlayView != "" {
+		parts = append(parts, overlayView)
 	}
 	if !m.readOnly {
 		parts = append(parts, input)
@@ -320,7 +210,7 @@ func (m *Model) renderInput(w int) string {
 	// the early return above. Suppressed while the Ctrl+P palette is
 	// up - two dashed-rule cards on screen at once read as clutter,
 	// and the palette owns the keyboard anyway.
-	if att, ok := m.peekAttachment(); ok && !m.showPalette {
+	if att, ok := m.peekAttachment(); ok && !m.overlays.Has(m, OverlayPalette) {
 		return strings.Join([]string{m.renderPeek(att, w), sep, m.renderComposerInput(w)}, "\n")
 	}
 	// Chip-aware render (slice I-1): pixel-identical to ta.View()

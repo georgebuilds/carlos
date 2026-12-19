@@ -14,7 +14,7 @@ import (
 // TestHandleResumeKey_CtrlCFallsThrough covers the ctrl+c branch that
 // returns handled=false so the global quit path can fire.
 func TestHandleResumeKey_CtrlCFallsThrough(t *testing.T) {
-	m := &Model{showResume: true, resumeSessions: []resumeSession{{ID: "a"}}}
+	m := &Model{resumeOv: resumeOverlay{active: true, sessions: []resumeSession{{ID: "a"}}}}
 	_, _, handled := m.handleResumeKey(tea.KeyMsg{Type: tea.KeyCtrlC})
 	if handled {
 		t.Error("ctrl+c should fall through (handled=false) so the quit path runs")
@@ -24,30 +24,30 @@ func TestHandleResumeKey_CtrlCFallsThrough(t *testing.T) {
 // TestHandleResumeKey_EmptyListNavIsNoOp covers the empty-list up/down
 // guards.
 func TestHandleResumeKey_EmptyListNavIsNoOp(t *testing.T) {
-	m := &Model{showResume: true}
+	m := &Model{resumeOv: resumeOverlay{active: true}}
 	if _, _, handled := m.handleResumeKey(tea.KeyMsg{Type: tea.KeyUp}); !handled {
 		t.Error("up on an empty list should still be handled")
 	}
 	if _, _, handled := m.handleResumeKey(tea.KeyMsg{Type: tea.KeyDown}); !handled {
 		t.Error("down on an empty list should still be handled")
 	}
-	if m.resumeCursor != 0 {
-		t.Errorf("empty-list nav should leave the cursor at 0; got %d", m.resumeCursor)
+	if m.resumeOv.cursor != 0 {
+		t.Errorf("empty-list nav should leave the cursor at 0; got %d", m.resumeOv.cursor)
 	}
 }
 
 // TestHandleResumeKey_EnterEmptyClosesPicker covers the enter branch
 // that closes the picker when there's nothing to pick.
 func TestHandleResumeKey_EnterEmptyClosesPicker(t *testing.T) {
-	m := &Model{showResume: true}
+	m := &Model{resumeOv: resumeOverlay{active: true}}
 	_, _, handled := m.handleResumeKey(tea.KeyMsg{Type: tea.KeyEnter})
 	if !handled {
 		t.Error("enter on an empty picker should be handled")
 	}
-	if m.showResume {
+	if m.resumeOv.active {
 		t.Error("enter on an empty picker should close it")
 	}
-	if m.resumeSelected != "" {
+	if m.resumeOv.selected != "" {
 		t.Error("enter on an empty picker must not commit a pick")
 	}
 }
@@ -58,13 +58,13 @@ func TestCommitJobsOverlay_RunningFgIsAlreadyForeground(t *testing.T) {
 	m := newTestModel(t)
 	m.usershell = minimalManager(t)
 	defer m.usershell.Close()
-	m.showJobs = true
+	m.openJobsOverlay()
 	job, err := m.usershell.Submit(context.Background(), "sleep 30", usershell.Foreground)
 	if err != nil {
 		t.Fatalf("submit: %v", err)
 	}
 	waitForRunning(t, m.usershell, job.ID)
-	m.jobsCursor = 0
+	m.jobsOv.cursor = 0
 	_, cmd, handled := m.commitJobsOverlay()
 	if !handled || cmd == nil {
 		t.Fatal("commit on a running fg job should echo a status")
@@ -136,12 +136,12 @@ func TestPermsTab_StringExhaustive(t *testing.T) {
 func TestNewFrame_BackspaceEmptyNameNoOp(t *testing.T) {
 	m := newWizardModel(t, []string{"personal"}, func(frame.Frame) error { return nil }, nil)
 	m.openNewFrameWizard("")
-	if m.newFrame.Name != "" {
+	if m.newFrameOv.draft.Name != "" {
 		t.Fatal("expected empty name on a no-prefill open")
 	}
 	m.newFrameBackspace()
-	if m.newFrame.Name != "" {
-		t.Errorf("backspace on empty name should stay empty; got %q", m.newFrame.Name)
+	if m.newFrameOv.draft.Name != "" {
+		t.Errorf("backspace on empty name should stay empty; got %q", m.newFrameOv.draft.Name)
 	}
 }
 
@@ -153,14 +153,14 @@ func TestNewFrame_BackspaceGlyphClearsAndPinsEdit(t *testing.T) {
 	m.openNewFrameWizard("work")
 	// Move focus to the glyph field.
 	m.handleNewFrameKey(namedKey(tea.KeyTab))
-	if m.newFrameField != newFrameFieldGlyph {
-		t.Fatalf("expected glyph field after one tab; got %d", m.newFrameField)
+	if m.newFrameOv.field != newFrameFieldGlyph {
+		t.Fatalf("expected glyph field after one tab; got %d", m.newFrameOv.field)
 	}
 	m.newFrameBackspace()
-	if m.newFrame.Glyph != "" {
-		t.Errorf("glyph backspace should clear the glyph; got %q", m.newFrame.Glyph)
+	if m.newFrameOv.draft.Glyph != "" {
+		t.Errorf("glyph backspace should clear the glyph; got %q", m.newFrameOv.draft.Glyph)
 	}
-	if !m.newFrameGlyphEd {
+	if !m.newFrameOv.glyphEdited {
 		t.Error("glyph backspace should pin the glyph-edited flag")
 	}
 }

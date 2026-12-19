@@ -19,7 +19,7 @@ func jobsModel(t *testing.T, bgJobs int) *Model {
 	m := newTestModel(t)
 	m.usershell = minimalManager(t)
 	t.Cleanup(func() { m.usershell.Close() })
-	m.showJobs = true
+	m.openJobsOverlay()
 	for i := 0; i < bgJobs; i++ {
 		job, err := m.usershell.Submit(context.Background(), "sleep 5", usershell.Background)
 		if err != nil {
@@ -39,40 +39,40 @@ func TestJobsOverlay_DownUpClamp(t *testing.T) {
 			t.Fatal("j should be handled by the overlay")
 		}
 	}
-	if m.jobsCursor != 2 {
-		t.Errorf("cursor should clamp at 2; got %d", m.jobsCursor)
+	if m.jobsOv.cursor != 2 {
+		t.Errorf("cursor should clamp at 2; got %d", m.jobsOv.cursor)
 	}
 	// Up past the top clamps at 0.
 	for i := 0; i < 10; i++ {
 		_, _, _ = m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
 	}
-	if m.jobsCursor != 0 {
-		t.Errorf("cursor should clamp at 0; got %d", m.jobsCursor)
+	if m.jobsOv.cursor != 0 {
+		t.Errorf("cursor should clamp at 0; got %d", m.jobsOv.cursor)
 	}
 }
 
 func TestJobsOverlay_GAndShiftGJump(t *testing.T) {
 	m := jobsModel(t, 3)
 	_, _, _ = m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'G'}})
-	if m.jobsCursor != 2 {
-		t.Errorf("G should jump to last row (2); got %d", m.jobsCursor)
+	if m.jobsOv.cursor != 2 {
+		t.Errorf("G should jump to last row (2); got %d", m.jobsOv.cursor)
 	}
 	_, _, _ = m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'g'}})
-	if m.jobsCursor != 0 {
-		t.Errorf("g should jump to first row; got %d", m.jobsCursor)
+	if m.jobsOv.cursor != 0 {
+		t.Errorf("g should jump to first row; got %d", m.jobsOv.cursor)
 	}
 }
 
 func TestJobsOverlay_EscClosesAndResets(t *testing.T) {
 	m := jobsModel(t, 1)
-	m.jobsFilter = "x"
-	m.jobsCursor = 0
+	m.jobsOv.filter = "x"
+	m.jobsOv.cursor = 0
 	_, _, handled := m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyEsc})
 	if !handled {
 		t.Fatal("esc should be handled")
 	}
-	if m.showJobs || m.jobsFilter != "" || m.jobsFilterMode {
-		t.Errorf("esc should close + reset; showJobs=%v filter=%q", m.showJobs, m.jobsFilter)
+	if m.jobsOv.active || m.jobsOv.filter != "" || m.jobsOv.filterMode {
+		t.Errorf("esc should close + reset; active=%v filter=%q", m.jobsOv.active, m.jobsOv.filter)
 	}
 }
 
@@ -88,39 +88,39 @@ func TestJobsOverlay_FilterModeTyping(t *testing.T) {
 	m := jobsModel(t, 1)
 	// '/' enters filter mode.
 	_, _, _ = m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
-	if !m.jobsFilterMode {
+	if !m.jobsOv.filterMode {
 		t.Fatal("'/' should enter filter mode")
 	}
 	// Type "sl" then space then "e".
 	_, _, _ = m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("sl")})
 	_, _, _ = m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeySpace})
 	_, _, _ = m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("e")})
-	if m.jobsFilter != "sl e" {
-		t.Errorf("filter buffer = %q want 'sl e'", m.jobsFilter)
+	if m.jobsOv.filter != "sl e" {
+		t.Errorf("filter buffer = %q want 'sl e'", m.jobsOv.filter)
 	}
 	// Backspace trims one rune.
 	_, _, _ = m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyBackspace})
-	if m.jobsFilter != "sl " {
-		t.Errorf("backspace failed; got %q", m.jobsFilter)
+	if m.jobsOv.filter != "sl " {
+		t.Errorf("backspace failed; got %q", m.jobsOv.filter)
 	}
 	// Esc exits filter mode WITHOUT closing the overlay.
 	_, _, _ = m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyEsc})
-	if m.jobsFilterMode {
+	if m.jobsOv.filterMode {
 		t.Error("esc in filter mode should leave filter mode")
 	}
-	if !m.showJobs {
+	if !m.jobsOv.active {
 		t.Error("esc in filter mode must NOT close the overlay")
 	}
 }
 
 func TestJobsOverlay_FilterEnterCommits(t *testing.T) {
 	m := jobsModel(t, 1)
-	m.jobsFilterMode = true
+	m.jobsOv.filterMode = true
 	_, cmd, handled := m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyEnter})
 	if !handled {
 		t.Fatal("enter in filter mode should be handled")
 	}
-	if m.jobsFilterMode {
+	if m.jobsOv.filterMode {
 		t.Error("enter should exit filter mode")
 	}
 	// commit emits a status command for the highlighted bg job.
@@ -144,7 +144,7 @@ func TestCommitJobsOverlay_EmptyIsNoOp(t *testing.T) {
 	m := newTestModel(t)
 	m.usershell = minimalManager(t)
 	defer m.usershell.Close()
-	m.showJobs = true
+	m.openJobsOverlay()
 	_, cmd, handled := m.commitJobsOverlay()
 	if !handled || cmd != nil {
 		t.Errorf("empty job list commit should be a no-op; cmd=%v", cmd)
@@ -179,7 +179,7 @@ func TestCancelHighlightedJob_EmptyIsNoOp(t *testing.T) {
 	m := newTestModel(t)
 	m.usershell = minimalManager(t)
 	defer m.usershell.Close()
-	m.showJobs = true
+	m.openJobsOverlay()
 	_, cmd, handled := m.cancelHighlightedJob()
 	if !handled || cmd != nil {
 		t.Errorf("cancel with no rows should be a no-op; cmd=%v", cmd)
@@ -190,7 +190,7 @@ func TestCancelHighlightedJob_TerminalIsNoOp(t *testing.T) {
 	m := newTestModel(t)
 	m.usershell = minimalManager(t)
 	defer m.usershell.Close()
-	m.showJobs = true
+	m.openJobsOverlay()
 	// Run a fast job to completion so it lands in a terminal state.
 	job, err := m.usershell.Submit(context.Background(), "true", usershell.Background)
 	if err != nil {
@@ -216,17 +216,17 @@ func TestJobsOverlay_CtrlJTogglesViaUpdate(t *testing.T) {
 	m := New(log, agentID, NewMemTextSource(), WithUserShell(mgr))
 	m = drive(t, m, 100, 30)
 
-	if m.showJobs {
+	if m.jobsOv.active {
 		t.Fatal("precondition: jobs overlay starts closed")
 	}
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlJ})
 	m = updated.(*Model)
-	if !m.showJobs {
+	if !m.jobsOv.active {
 		t.Error("ctrl+j should open the jobs overlay")
 	}
 	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlJ})
 	m = updated.(*Model)
-	if m.showJobs {
+	if m.jobsOv.active {
 		t.Error("ctrl+j again should close the jobs overlay")
 	}
 }

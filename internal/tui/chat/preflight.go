@@ -54,6 +54,56 @@ const (
 // keeps a hung provider from parking the pre-flight forever.
 const preflightTimeout = 60 * time.Second
 
+// preflightOverlay implements MsgOverlay for the /research Clarify -> Brief
+// interactive pre-flight.
+type preflightOverlay struct {
+	provider   *research.Preflight
+	providerFn func() research.Preflight
+	mode       preflightMode
+	awaiting   bool
+	question   string
+	questions  []string
+	index      int
+	answers    []string
+	briefDraft string
+}
+
+func (o *preflightOverlay) ID() OverlayID             { return OverlayPreflight }
+func (o *preflightOverlay) Priority() OverlayPriority { return PriorityModal }
+func (o *preflightOverlay) Active(_ *Model) bool      { return o.mode != preflightOff || o.awaiting }
+
+func (o *preflightOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+	_, cmd, handled := m.handlePreflightKey(msg)
+	return cmd, handled
+}
+
+func (o *preflightOverlay) HandleMsg(m *Model, msg tea.Msg) (tea.Cmd, bool) {
+	switch msg := msg.(type) {
+	case clarifyResultMsg:
+		if !o.awaiting || o.question != msg.question {
+			return nil, true
+		}
+		return m.handleClarifyResult(msg), true
+	case briefResultMsg:
+		if !o.awaiting || o.question != msg.question {
+			return nil, true
+		}
+		return m.handleBriefResult(msg), true
+	}
+	return nil, false
+}
+
+func (o *preflightOverlay) View(m *Model, width, height int) string {
+	if height < 8 {
+		height = 8
+	}
+	return renderPreflightOverlay(m, width, height)
+}
+
+func (o *preflightOverlay) Close(m *Model) tea.Cmd {
+	return m.cancelPreflight()
+}
+
 // WithPreflight wires the provider + model the `/research` pre-flight
 // uses for its Clarify -> Brief model calls (slice 11k). When unset (or
 // when the research engine itself is unwired), `/research` skips the
@@ -63,7 +113,7 @@ const preflightTimeout = 60 * time.Second
 func WithPreflight(provider research.Preflight) Option {
 	return func(m *Model) {
 		if provider.Provider != nil {
-			m.preflight = &provider
+			m.preflightOv.provider = &provider
 		}
 	}
 }
@@ -73,17 +123,17 @@ func WithPreflight(provider research.Preflight) Option {
 // call without recreating the chat Model.
 func WithPreflightFunc(fn func() research.Preflight) Option {
 	return func(m *Model) {
-		m.preflightFn = fn
+		m.preflightOv.providerFn = fn
 	}
 }
 
 func (m *Model) currentPreflight() *research.Preflight {
-	if m.preflightFn != nil {
-		if pf := m.preflightFn(); pf.Provider != nil {
+	if m.preflightOv.providerFn != nil {
+		if pf := m.preflightOv.providerFn(); pf.Provider != nil {
 			return &pf
 		}
 	}
-	return m.preflight
+	return m.preflightOv.provider
 }
 
 // clarifyResultMsg carries the outcome of the async ClarifyQuestions
@@ -125,23 +175,24 @@ func parseResearchArgs(args string) (question string, noClarify bool) {
 // clarify/brief call is in flight (so the thinking affordance shows and
 // stray keys are swallowed).
 func (m *Model) preflightActive() bool {
-	return m.preflightMode != preflightOff || m.preflightAwaiting
+	return m.preflightOv.Active(m)
 }
 
 // startPreflight kicks off the pre-flight for question. It resets any
 // stale state, records the original question, marks the call in flight,
 // and returns the clarify command batched with a text tick so the
 // thinking affordance animates while we wait. Callers gate on a non-nil
-// m.preflight before calling.
+// currentPreflight before calling.
 func (m *Model) startPreflight(question string) tea.Cmd {
-	m.preflightMode = preflightOff
-	m.preflightAwaiting = true
-	m.preflightQuestion = question
-	m.preflightQuestions = nil
-	m.preflightIndex = 0
-	m.preflightAnswers = nil
-	m.preflightBriefDraft = ""
+	m.preflightOv.mode = preflightOff
+	m.preflightOv.awaiting = true
+	m.preflightOv.question = question
+	m.preflightOv.questions = nil
+	m.preflightOv.index = 0
+	m.preflightOv.answers = nil
+	m.preflightOv.briefDraft = ""
 	m.status = ""
+	m.overlays.Push(&m.preflightOv)
 	m.rerenderViewport()
 	return tea.Batch(m.clarifyCmd(question), scheduleTextTick())
 }
@@ -179,14 +230,14 @@ func (m *Model) handleClarifyResult(msg clarifyResultMsg) tea.Cmd {
 	if msg.err != nil || len(msg.questions) == 0 {
 		// Skip clarify: go straight to the brief with no answers. A
 		// clarify failure should never block the user from researching.
-		m.preflightAnswers = nil
+		m.preflightOv.answers = nil
 		return m.requestBrief()
 	}
-	m.preflightAwaiting = false
-	m.preflightMode = preflightClarify
-	m.preflightQuestions = msg.questions
-	m.preflightIndex = 0
-	m.preflightAnswers = make([]string, 0, len(msg.questions))
+	m.preflightOv.awaiting = false
+	m.preflightOv.mode = preflightClarify
+	m.preflightOv.questions = msg.questions
+	m.preflightOv.index = 0
+	m.preflightOv.answers = make([]string, 0, len(msg.questions))
 	m.resetComposer()
 	m.rerenderViewport()
 	return nil
@@ -195,11 +246,11 @@ func (m *Model) handleClarifyResult(msg clarifyResultMsg) tea.Cmd {
 // requestBrief marks the brief call in flight and returns the brief
 // command batched with a text tick for the thinking affordance.
 func (m *Model) requestBrief() tea.Cmd {
-	m.preflightMode = preflightOff
-	m.preflightAwaiting = true
+	m.preflightOv.mode = preflightOff
+	m.preflightOv.awaiting = true
 	m.resetComposer()
 	m.rerenderViewport()
-	return tea.Batch(m.briefCmd(m.preflightQuestion, m.preflightAnswers), scheduleTextTick())
+	return tea.Batch(m.briefCmd(m.preflightOv.question, m.preflightOv.answers), scheduleTextTick())
 }
 
 // handleBriefResult enters brief-edit mode with the draft preloaded
@@ -207,13 +258,13 @@ func (m *Model) requestBrief() tea.Cmd {
 // back to the original question text so the user always has something
 // to edit rather than an empty box.
 func (m *Model) handleBriefResult(msg briefResultMsg) tea.Cmd {
-	m.preflightAwaiting = false
-	m.preflightMode = preflightBrief
+	m.preflightOv.awaiting = false
+	m.preflightOv.mode = preflightBrief
 	draft := strings.TrimSpace(msg.brief)
 	if msg.err != nil || draft == "" {
-		draft = strings.TrimSpace(m.preflightQuestion)
+		draft = strings.TrimSpace(m.preflightOv.question)
 	}
-	m.preflightBriefDraft = draft
+	m.preflightOv.briefDraft = draft
 	m.resetComposer()
 	m.ta.SetValue(draft)
 	m.ta.CursorEnd()
@@ -237,19 +288,20 @@ func (m *Model) cancelPreflight() tea.Cmd {
 // composer. Used by cancel + by the launch path (which clears state and
 // then dispatches the real research command).
 func (m *Model) resetPreflight() {
-	m.preflightMode = preflightOff
-	m.preflightAwaiting = false
-	m.preflightQuestion = ""
-	m.preflightQuestions = nil
-	m.preflightIndex = 0
-	m.preflightAnswers = nil
-	m.preflightBriefDraft = ""
+	m.preflightOv.mode = preflightOff
+	m.preflightOv.awaiting = false
+	m.preflightOv.question = ""
+	m.preflightOv.questions = nil
+	m.preflightOv.index = 0
+	m.preflightOv.answers = nil
+	m.preflightOv.briefDraft = ""
+	m.overlays.Remove(OverlayPreflight)
 }
 
 // handlePreflightKey routes keys while the pre-flight owns the keyboard.
 // Returns (model, cmd, handled); handled=false only for ctrl+c so the
 // quit path stays reachable, mirroring the other overlays. While a
-// model call is in flight (preflightAwaiting) every key except ctrl+c
+// model call is in flight (awaiting) every key except ctrl+c
 // is swallowed so stray input never leaks into the next stage.
 func (m *Model) handlePreflightKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	if msg.String() == "ctrl+c" {
@@ -258,12 +310,12 @@ func (m *Model) handlePreflightKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	if msg.String() == "esc" {
 		return m, m.cancelPreflight(), true
 	}
-	if m.preflightAwaiting {
+	if m.preflightOv.awaiting {
 		// A call is in flight: swallow everything (except the ctrl+c /
 		// esc handled above) so input can't race the result.
 		return m, nil, true
 	}
-	switch m.preflightMode {
+	switch m.preflightOv.mode {
 	case preflightClarify:
 		return m.handleClarifyKey(msg)
 	case preflightBrief:
@@ -280,9 +332,9 @@ func (m *Model) handlePreflightKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 func (m *Model) handleClarifyKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	if msg.String() == "enter" {
 		answer := strings.TrimSpace(m.ta.Value())
-		m.preflightAnswers = append(m.preflightAnswers, answer)
-		m.preflightIndex++
-		if m.preflightIndex >= len(m.preflightQuestions) {
+		m.preflightOv.answers = append(m.preflightOv.answers, answer)
+		m.preflightOv.index++
+		if m.preflightOv.index >= len(m.preflightOv.questions) {
 			return m, m.requestBrief(), true
 		}
 		m.resetComposer()
@@ -353,7 +405,7 @@ func renderPreflightOverlay(m *Model, innerW, innerH int) string {
 
 	rows := []string{indent + top}
 
-	if m.preflightAwaiting {
+	if m.preflightOv.awaiting {
 		dots := renderThinkingDots(m.thinkingTick)
 		label := tagStyle.Render("thinking")
 		rows = append(rows, indent, indent+dots+"   "+label)
@@ -361,17 +413,17 @@ func renderPreflightOverlay(m *Model, innerW, innerH int) string {
 		return strings.Join(rows, "\n")
 	}
 
-	switch m.preflightMode {
+	switch m.preflightOv.mode {
 	case preflightClarify:
-		total := len(m.preflightQuestions)
-		idx := m.preflightIndex
+		total := len(m.preflightOv.questions)
+		idx := m.preflightOv.index
 		if idx >= total {
 			idx = total - 1
 		}
 		counter := tagStyle.Render(progressLabel(idx+1, total))
 		question := ""
 		if idx >= 0 && idx < total {
-			question = m.preflightQuestions[idx]
+			question = m.preflightOv.questions[idx]
 		}
 		rows = append(rows,
 			indent,

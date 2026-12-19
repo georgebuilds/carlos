@@ -117,22 +117,24 @@ func TestResumeRequested_DefaultEmpty(t *testing.T) {
 // also stays empty since Enter never fired).
 func TestCloseResumePicker_ClearsState(t *testing.T) {
 	m := &Model{
-		showResume:     true,
-		resumeSessions: []resumeSession{{ID: "x"}},
-		resumeCursor:   0,
+		resumeOv: resumeOverlay{
+			active:   true,
+			sessions: []resumeSession{{ID: "x"}},
+			cursor:   0,
+		},
 	}
 	m.closeResumePicker()
-	if m.showResume {
-		t.Error("showResume should be false after close")
+	if m.resumeOv.active {
+		t.Error("resumeOv.active should be false after close")
 	}
-	if m.resumeSessions != nil {
-		t.Errorf("resumeSessions should be nil; got %v", m.resumeSessions)
+	if m.resumeOv.sessions != nil {
+		t.Errorf("resumeOv.sessions should be nil; got %v", m.resumeOv.sessions)
 	}
-	if m.resumeCursor != 0 {
-		t.Errorf("resumeCursor should be 0; got %d", m.resumeCursor)
+	if m.resumeOv.cursor != 0 {
+		t.Errorf("resumeOv.cursor should be 0; got %d", m.resumeOv.cursor)
 	}
-	if m.resumeSelected != "" {
-		t.Errorf("close shouldn't touch resumeSelected; got %q", m.resumeSelected)
+	if m.resumeOv.selected != "" {
+		t.Errorf("close shouldn't touch resumeOv.selected; got %q", m.resumeOv.selected)
 	}
 }
 
@@ -216,17 +218,17 @@ func TestOpenResumePicker_PopulatesSessions(t *testing.T) {
 		// empty paths return a status echo.
 		t.Errorf("expected nil cmd when sessions present; got %v", cmd())
 	}
-	if !m.showResume {
-		t.Error("showResume should flip true")
+	if !m.resumeOv.active {
+		t.Error("resumeOv.active should flip true")
 	}
-	if len(m.resumeSessions) != 1 {
-		t.Fatalf("expected one other session; got %d", len(m.resumeSessions))
+	if len(m.resumeOv.sessions) != 1 {
+		t.Fatalf("expected one other session; got %d", len(m.resumeOv.sessions))
 	}
-	if m.resumeSessions[0].ID != other {
-		t.Errorf("wrong session surfaced: %q", m.resumeSessions[0].ID)
+	if m.resumeOv.sessions[0].ID != other {
+		t.Errorf("wrong session surfaced: %q", m.resumeOv.sessions[0].ID)
 	}
-	if m.resumeSessions[0].Preview != "how do I migrate the schema" {
-		t.Errorf("preview should reflect last user msg; got %q", m.resumeSessions[0].Preview)
+	if m.resumeOv.sessions[0].Preview != "how do I migrate the schema" {
+		t.Errorf("preview should reflect last user msg; got %q", m.resumeOv.sessions[0].Preview)
 	}
 }
 
@@ -235,12 +237,14 @@ func TestOpenResumePicker_PopulatesSessions(t *testing.T) {
 // resumeSelected + the chat sets the quit flag.
 func TestHandleResumeKey_NavigatesAndCommits(t *testing.T) {
 	m := &Model{
-		showResume: true,
-		resumeSessions: []resumeSession{
-			{ID: "01HVID1RESUMEPICKERTESTAAAA"},
-			{ID: "01HVID2RESUMEPICKERTESTBBBB"},
+		resumeOv: resumeOverlay{
+			active: true,
+			sessions: []resumeSession{
+				{ID: "01HVID1RESUMEPICKERTESTAAAA"},
+				{ID: "01HVID2RESUMEPICKERTESTBBBB"},
+			},
+			cursor: 0,
 		},
-		resumeCursor: 0,
 	}
 	tea_keys := []string{"down", "enter"}
 	for _, k := range tea_keys {
@@ -249,8 +253,8 @@ func TestHandleResumeKey_NavigatesAndCommits(t *testing.T) {
 			t.Errorf("key %q should be handled", k)
 		}
 	}
-	if m.resumeSelected != "01HVID2RESUMEPICKERTESTBBBB" {
-		t.Errorf("wanted second entry selected; got %q", m.resumeSelected)
+	if m.resumeOv.selected != "01HVID2RESUMEPICKERTESTBBBB" {
+		t.Errorf("wanted second entry selected; got %q", m.resumeOv.selected)
 	}
 	if !m.quitting {
 		t.Error("Enter should set quitting=true to bounce out of chat.Run")
@@ -260,17 +264,19 @@ func TestHandleResumeKey_NavigatesAndCommits(t *testing.T) {
 // TestHandleResumeKey_EscClosesWithoutPick exercises the Esc branch.
 func TestHandleResumeKey_EscClosesWithoutPick(t *testing.T) {
 	m := &Model{
-		showResume:     true,
-		resumeSessions: []resumeSession{{ID: "x"}},
+		resumeOv: resumeOverlay{
+			active:   true,
+			sessions: []resumeSession{{ID: "x"}},
+		},
 	}
 	_, _, handled := m.handleResumeKey(key("esc"))
 	if !handled {
 		t.Error("esc should be handled")
 	}
-	if m.showResume {
+	if m.resumeOv.active {
 		t.Error("esc should close the picker")
 	}
-	if m.resumeSelected != "" {
+	if m.resumeOv.selected != "" {
 		t.Error("esc must not commit a pick")
 	}
 }
@@ -279,30 +285,32 @@ func TestHandleResumeKey_EscClosesWithoutPick(t *testing.T) {
 // to the last, and ↓ from the end wraps to 0.
 func TestHandleResumeKey_NavigationWraps(t *testing.T) {
 	m := &Model{
-		showResume: true,
-		resumeSessions: []resumeSession{
-			{ID: "a"}, {ID: "b"}, {ID: "c"},
+		resumeOv: resumeOverlay{
+			active: true,
+			sessions: []resumeSession{
+				{ID: "a"}, {ID: "b"}, {ID: "c"},
+			},
 		},
 	}
 	_, _, _ = m.handleResumeKey(key("up"))
-	if m.resumeCursor != 2 {
-		t.Errorf("up from 0 should wrap to len-1; got %d", m.resumeCursor)
+	if m.resumeOv.cursor != 2 {
+		t.Errorf("up from 0 should wrap to len-1; got %d", m.resumeOv.cursor)
 	}
 	_, _, _ = m.handleResumeKey(key("down"))
-	if m.resumeCursor != 0 {
-		t.Errorf("down past end should wrap to 0; got %d", m.resumeCursor)
+	if m.resumeOv.cursor != 0 {
+		t.Errorf("down past end should wrap to 0; got %d", m.resumeOv.cursor)
 	}
 }
 
 // TestHandleResumeKey_EnterNoSessionsFalls falls back to esc-like
 // close when the list is empty (defensive).
 func TestHandleResumeKey_EnterNoSessionsCloses(t *testing.T) {
-	m := &Model{showResume: true}
+	m := &Model{resumeOv: resumeOverlay{active: true}}
 	_, _, _ = m.handleResumeKey(key("enter"))
-	if m.showResume {
+	if m.resumeOv.active {
 		t.Error("enter with empty list should close the picker")
 	}
-	if m.resumeSelected != "" {
+	if m.resumeOv.selected != "" {
 		t.Error("no pick should be committed")
 	}
 }
@@ -312,8 +320,10 @@ func TestHandleResumeKey_EnterNoSessionsCloses(t *testing.T) {
 // rendering uses lipgloss ANSI escapes.
 func TestRenderResumeOverlay_NonEmpty(t *testing.T) {
 	m := &Model{
-		resumeSessions: []resumeSession{
-			{ID: "01HVTEST", Model: "claude-opus-4-7"},
+		resumeOv: resumeOverlay{
+			sessions: []resumeSession{
+				{ID: "01HVTEST", Model: "claude-opus-4-7"},
+			},
 		},
 	}
 	out := renderResumeOverlay(m, 80, 30)

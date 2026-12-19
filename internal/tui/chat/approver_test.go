@@ -137,8 +137,8 @@ func TestChatModel_OverlayShowsAndClearsOnYes(t *testing.T) {
 	}
 	next, _ := m.Update(approvalRequestMsg{req: req})
 	mm := next.(*Model)
-	if mm.pendingApproval == nil {
-		t.Fatal("pendingApproval not set after approvalRequestMsg")
+	if mm.approvalOv.pending == nil {
+		t.Fatal("pending approval not set after approvalRequestMsg")
 	}
 	if !strings.Contains(mm.View(), "wants to run") {
 		t.Error("overlay text missing from View")
@@ -147,8 +147,8 @@ func TestChatModel_OverlayShowsAndClearsOnYes(t *testing.T) {
 	// User presses y.
 	next, _ = mm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
 	mm = next.(*Model)
-	if mm.pendingApproval != nil {
-		t.Error("pendingApproval not cleared after y")
+	if mm.approvalOv.pending != nil {
+		t.Error("pending approval not cleared after y")
 	}
 	select {
 	case d := <-req.reply:
@@ -172,8 +172,8 @@ func TestChatModel_OverlayDeniesOnEsc(t *testing.T) {
 	mm := next.(*Model)
 	next, _ = mm.Update(tea.KeyMsg{Type: tea.KeyEsc})
 	mm = next.(*Model)
-	if mm.pendingApproval != nil {
-		t.Error("pendingApproval not cleared after esc")
+	if mm.approvalOv.pending != nil {
+		t.Error("pending approval not cleared after esc")
 	}
 	select {
 	case d := <-req.reply:
@@ -204,7 +204,7 @@ func TestChatModel_OverlaySwallowsArbitraryKeys(t *testing.T) {
 	if mm.ta.Value() != before {
 		t.Errorf("textarea swallowed %q while overlay active: %q", "q", mm.ta.Value())
 	}
-	if mm.pendingApproval == nil {
+	if mm.approvalOv.pending == nil {
 		t.Error("overlay cleared by non-y/n/A key")
 	}
 }

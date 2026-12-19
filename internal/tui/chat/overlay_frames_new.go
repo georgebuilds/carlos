@@ -40,33 +40,67 @@ const (
 // code, so the field-index tests live in the test file in the same
 // package and use these unexported constants directly.
 
-// openNewFrameWizard initializes the form state and flips showNewFrame
-// on. Optional pre-filled name lets `/frame new <name>` skip the first
+// newFrameOverlay implements Overlay for the F-10 new-frame wizard.
+type newFrameOverlay struct {
+	active       bool
+	draft        frame.Frame
+	field        int
+	accent       int  // index into frame.AccentPalette
+	copyPersonal bool // true = copy personal; false = blank
+	glyphEdited  bool // user touched the glyph field
+	err          string
+}
+
+func (o *newFrameOverlay) ID() OverlayID             { return OverlayNewFrame }
+func (o *newFrameOverlay) Priority() OverlayPriority { return PriorityModal }
+func (o *newFrameOverlay) Active(_ *Model) bool      { return o.active }
+
+func (o *newFrameOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+	_, cmd, handled := m.handleNewFrameKey(msg)
+	return cmd, handled
+}
+
+func (o *newFrameOverlay) View(m *Model, width, height int) string {
+	if height < 10 {
+		height = 10
+	}
+	return renderNewFrameOverlay(m, width, height)
+}
+
+func (o *newFrameOverlay) Close(m *Model) tea.Cmd {
+	m.closeNewFrameWizard()
+	return nil
+}
+
+// openNewFrameWizard initializes the form state and opens the overlay.
+// Optional pre-filled name lets `/frame new <name>` skip the first
 // field. Idempotent: re-opening resets the form.
 func (m *Model) openNewFrameWizard(prefillName string) {
-	m.showNewFrame = true
-	m.newFrame = frame.Frame{Name: prefillName}
-	m.newFrameField = newFrameFieldName
+	m.newFrameOv.active = true
+	m.newFrameOv.draft = frame.Frame{Name: prefillName}
+	m.newFrameOv.field = newFrameFieldName
 	if prefillName != "" {
-		m.newFrame.Glyph = frame.DefaultGlyphFor(prefillName)
+		m.newFrameOv.draft.Glyph = frame.DefaultGlyphFor(prefillName)
 	}
 	// Default accent is the first palette entry so the picker always
 	// has a valid selection; the user cycles with left/right.
-	m.newFrameAccent = 0
+	m.newFrameOv.accent = 0
 	// Default to copy-personal when the template hook is wired; blank
 	// when it's not (the toggle hides the copy option in render).
-	m.newFrameCopy = m.frame.PersonalTemplate != nil
-	m.newFrameGlyphEd = false
-	m.newFrameError = ""
+	m.newFrameOv.copyPersonal = m.frame.PersonalTemplate != nil
+	m.newFrameOv.glyphEdited = false
+	m.newFrameOv.err = ""
+	m.overlays.Push(&m.newFrameOv)
 	m.rerenderViewport()
 }
 
-// closeNewFrameWizard returns to the switcher. Used by Esc and after a
-// successful Enter. We deliberately leave switcher state untouched so
-// the user lands back on the tile they came from.
+// closeNewFrameWizard returns to the switcher (if open underneath) or chat.
+// Used by Esc and after a successful Enter. We deliberately leave switcher
+// state untouched so the user lands back on the tile they came from.
 func (m *Model) closeNewFrameWizard() {
-	m.showNewFrame = false
-	m.newFrameError = ""
+	m.newFrameOv.active = false
+	m.newFrameOv.err = ""
+	m.overlays.Remove(OverlayNewFrame)
 	m.rerenderViewport()
 }
 
@@ -80,40 +114,40 @@ func (m *Model) handleNewFrameKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 		m.closeNewFrameWizard()
 		return m, nil, true
 	case "tab", "down":
-		m.newFrameField = (m.newFrameField + 1) % newFrameFieldCount
+		m.newFrameOv.field = (m.newFrameOv.field + 1) % newFrameFieldCount
 		m.rerenderViewport()
 		return m, nil, true
 	case "shift+tab", "up":
-		m.newFrameField = (m.newFrameField - 1 + newFrameFieldCount) % newFrameFieldCount
+		m.newFrameOv.field = (m.newFrameOv.field - 1 + newFrameFieldCount) % newFrameFieldCount
 		m.rerenderViewport()
 		return m, nil, true
 	case "enter":
 		return m, m.newFrameCommit(), true
 	case "left":
-		if m.newFrameField == newFrameFieldAccent {
-			m.newFrameAccent = (m.newFrameAccent - 1 + len(frame.AccentPalette)) % len(frame.AccentPalette)
+		if m.newFrameOv.field == newFrameFieldAccent {
+			m.newFrameOv.accent = (m.newFrameOv.accent - 1 + len(frame.AccentPalette)) % len(frame.AccentPalette)
 			m.rerenderViewport()
 			return m, nil, true
 		}
-		if m.newFrameField == newFrameFieldStart {
-			m.newFrameCopy = !m.newFrameCopy
+		if m.newFrameOv.field == newFrameFieldStart {
+			m.newFrameOv.copyPersonal = !m.newFrameOv.copyPersonal
 			m.rerenderViewport()
 			return m, nil, true
 		}
 	case "right":
-		if m.newFrameField == newFrameFieldAccent {
-			m.newFrameAccent = (m.newFrameAccent + 1) % len(frame.AccentPalette)
+		if m.newFrameOv.field == newFrameFieldAccent {
+			m.newFrameOv.accent = (m.newFrameOv.accent + 1) % len(frame.AccentPalette)
 			m.rerenderViewport()
 			return m, nil, true
 		}
-		if m.newFrameField == newFrameFieldStart {
-			m.newFrameCopy = !m.newFrameCopy
+		if m.newFrameOv.field == newFrameFieldStart {
+			m.newFrameOv.copyPersonal = !m.newFrameOv.copyPersonal
 			m.rerenderViewport()
 			return m, nil, true
 		}
 	case " ":
-		if m.newFrameField == newFrameFieldStart {
-			m.newFrameCopy = !m.newFrameCopy
+		if m.newFrameOv.field == newFrameFieldStart {
+			m.newFrameOv.copyPersonal = !m.newFrameOv.copyPersonal
 			m.rerenderViewport()
 			return m, nil, true
 		}
@@ -133,19 +167,19 @@ func (m *Model) handleNewFrameKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 // Glyph is single-character: each insert REPLACES the prior glyph so
 // the user can correct typos without backspacing.
 func (m *Model) newFrameInsert(s string) {
-	switch m.newFrameField {
+	switch m.newFrameOv.field {
 	case newFrameFieldName:
-		m.newFrame.Name += s
+		m.newFrameOv.draft.Name += s
 		// Glyph defaults track the name until the user touches it.
-		if !m.newFrameGlyphEd {
-			m.newFrame.Glyph = frame.DefaultGlyphFor(m.newFrame.Name)
+		if !m.newFrameOv.glyphEdited {
+			m.newFrameOv.draft.Glyph = frame.DefaultGlyphFor(m.newFrameOv.draft.Name)
 		}
 	case newFrameFieldGlyph:
 		// Single-character field; the latest keystroke wins.
 		runes := []rune(s)
 		if len(runes) > 0 {
-			m.newFrame.Glyph = string(runes[len(runes)-1])
-			m.newFrameGlyphEd = true
+			m.newFrameOv.draft.Glyph = string(runes[len(runes)-1])
+			m.newFrameOv.glyphEdited = true
 		}
 	}
 	m.rerenderViewport()
@@ -154,19 +188,19 @@ func (m *Model) newFrameInsert(s string) {
 // newFrameBackspace deletes the last rune of the focused text field.
 // No-op for accent/start fields - those have their own key bindings.
 func (m *Model) newFrameBackspace() {
-	switch m.newFrameField {
+	switch m.newFrameOv.field {
 	case newFrameFieldName:
-		runes := []rune(m.newFrame.Name)
+		runes := []rune(m.newFrameOv.draft.Name)
 		if len(runes) == 0 {
 			return
 		}
-		m.newFrame.Name = string(runes[:len(runes)-1])
-		if !m.newFrameGlyphEd {
-			m.newFrame.Glyph = frame.DefaultGlyphFor(m.newFrame.Name)
+		m.newFrameOv.draft.Name = string(runes[:len(runes)-1])
+		if !m.newFrameOv.glyphEdited {
+			m.newFrameOv.draft.Glyph = frame.DefaultGlyphFor(m.newFrameOv.draft.Name)
 		}
 	case newFrameFieldGlyph:
-		m.newFrame.Glyph = ""
-		m.newFrameGlyphEd = true
+		m.newFrameOv.draft.Glyph = ""
+		m.newFrameOv.glyphEdited = true
 	}
 	m.rerenderViewport()
 }
@@ -175,30 +209,30 @@ func (m *Model) newFrameBackspace() {
 // closes the wizard back to the switcher. On validation failure stores
 // an inline error string and stays open so the user can fix it.
 func (m *Model) newFrameCommit() tea.Cmd {
-	name := strings.TrimSpace(m.newFrame.Name)
+	name := strings.TrimSpace(m.newFrameOv.draft.Name)
 	switch {
 	case name == "":
-		m.newFrameError = "name is required"
+		m.newFrameOv.err = "name is required"
 		m.rerenderViewport()
 		return nil
 	case strings.ContainsAny(name, " \t"):
-		m.newFrameError = "name cannot contain spaces; try kebab-case"
+		m.newFrameOv.err = "name cannot contain spaces; try kebab-case"
 		m.rerenderViewport()
 		return nil
 	case !frame.IsValidName(name):
-		m.newFrameError = "name must start with a lowercase letter; use a-z 0-9 _ -; max 31 chars"
+		m.newFrameOv.err = "name must start with a lowercase letter; use a-z 0-9 _ -; max 31 chars"
 		m.rerenderViewport()
 		return nil
 	}
 	for _, existing := range m.frame.Available {
 		if existing == name {
-			m.newFrameError = "frame " + name + " already exists"
+			m.newFrameOv.err = "frame " + name + " already exists"
 			m.rerenderViewport()
 			return nil
 		}
 	}
 	if m.frame.AddFrame == nil {
-		m.newFrameError = "new-frame not wired in this session"
+		m.newFrameOv.err = "new-frame not wired in this session"
 		m.rerenderViewport()
 		return nil
 	}
@@ -212,7 +246,7 @@ func (m *Model) newFrameCommit() tea.Cmd {
 	// for onboarding-created frames; this keeps the two surfaces
 	// aligned.
 	out := frame.Frame{Mode: frame.ModeOrchestrator}
-	if m.newFrameCopy && m.frame.PersonalTemplate != nil {
+	if m.newFrameOv.copyPersonal && m.frame.PersonalTemplate != nil {
 		tmpl := m.frame.PersonalTemplate()
 		out.Provider = tmpl.Provider
 		out.Model = tmpl.Model
@@ -230,14 +264,14 @@ func (m *Model) newFrameCommit() tea.Cmd {
 		out.Capabilities = tmpl.Capabilities
 	}
 	out.Name = name
-	out.Glyph = strings.TrimSpace(m.newFrame.Glyph)
+	out.Glyph = strings.TrimSpace(m.newFrameOv.draft.Glyph)
 	if out.Glyph == "" {
 		out.Glyph = frame.DefaultGlyphFor(name)
 	}
-	out.Accent = frame.AccentPalette[m.newFrameAccent]
+	out.Accent = frame.AccentPalette[m.newFrameOv.accent]
 
 	if err := m.frame.AddFrame(out); err != nil {
-		m.newFrameError = "create failed: " + err.Error()
+		m.newFrameOv.err = "create failed: " + err.Error()
 		m.rerenderViewport()
 		return nil
 	}
@@ -245,7 +279,7 @@ func (m *Model) newFrameCommit() tea.Cmd {
 	// Success: mutate FrameUI's local mirror so the switcher reflects
 	// the new tile immediately, point the cursor at it, and close.
 	m.frame.Available = append(m.frame.Available, name)
-	m.switcherCursor = len(m.frame.Available) - 1
+	m.frameSwitcherOv.cursor = len(m.frame.Available) - 1
 	m.alignPageToCursor()
 	m.closeNewFrameWizard()
 	return statusCmd("created frame "+name, statusInfo)
@@ -283,8 +317,8 @@ func renderNewFrameOverlay(
 		footerKey("esc") + footerLabel(" cancel")
 
 	parts := []string{header, "", body, ""}
-	if m.newFrameError != "" {
-		parts = append(parts, errStyle.Render("  "+m.newFrameError), "")
+	if m.newFrameOv.err != "" {
+		parts = append(parts, errStyle.Render("  "+m.newFrameOv.err), "")
 	}
 	parts = append(parts, footer)
 	block := strings.Join(parts, "\n")
@@ -315,9 +349,9 @@ func footerSep() string {
 // marker on the active field. The minimal text edit is just the
 // current Name with a trailing "_" caret when focused.
 func renderNewFrameNameRow(m *Model, w int) string {
-	focused := m.newFrameField == newFrameFieldName
+	focused := m.newFrameOv.field == newFrameFieldName
 	label := newFrameLabel("name", focused)
-	val := m.newFrame.Name
+	val := m.newFrameOv.draft.Name
 	if focused {
 		val += newFrameCaret()
 	}
@@ -328,9 +362,9 @@ func renderNewFrameNameRow(m *Model, w int) string {
 }
 
 func renderNewFrameGlyphRow(m *Model, w int) string {
-	focused := m.newFrameField == newFrameFieldGlyph
+	focused := m.newFrameOv.field == newFrameFieldGlyph
 	label := newFrameLabel("glyph", focused)
-	val := m.newFrame.Glyph
+	val := m.newFrameOv.draft.Glyph
 	if focused {
 		val += newFrameCaret()
 	}
@@ -343,13 +377,13 @@ func renderNewFrameGlyphRow(m *Model, w int) string {
 // renderNewFrameAccentRow paints all 8 palette names in a row; the
 // current one is wrapped in [brackets] in its accent color.
 func renderNewFrameAccentRow(m *Model, w int) string {
-	focused := m.newFrameField == newFrameFieldAccent
+	focused := m.newFrameOv.field == newFrameFieldAccent
 	label := newFrameLabel("accent", focused)
 	parts := make([]string, 0, len(frame.AccentPalette))
 	for i, name := range frame.AccentPalette {
 		col := frame.AccentColor(name)
 		st := lipgloss.NewStyle().Foreground(col)
-		if i == m.newFrameAccent {
+		if i == m.newFrameOv.accent {
 			parts = append(parts, st.Bold(true).Render("["+name+"]"))
 		} else {
 			parts = append(parts, st.Render(" "+name+" "))
@@ -363,7 +397,7 @@ func renderNewFrameAccentRow(m *Model, w int) string {
 // copy-personal option when PersonalTemplate isn't wired so the user
 // isn't offered an empty action.
 func renderNewFrameStartRow(m *Model, w int) string {
-	focused := m.newFrameField == newFrameFieldStart
+	focused := m.newFrameOv.field == newFrameFieldStart
 	label := newFrameLabel("start-from", focused)
 	val := newFrameToggleText(m)
 	return newFrameRowFrame(focused, label, val, w)
@@ -373,7 +407,7 @@ func newFrameToggleText(m *Model) string {
 	on := lipgloss.NewStyle().Foreground(colorAccent).Bold(true)
 	off := lipgloss.NewStyle().Foreground(colorMuted)
 	copyMark, blankMark := "( )", "( )"
-	if m.newFrameCopy {
+	if m.newFrameOv.copyPersonal {
 		copyMark = "[*]"
 	} else {
 		blankMark = "[*]"

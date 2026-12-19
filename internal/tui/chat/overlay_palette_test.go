@@ -174,14 +174,14 @@ func TestOpenCommandPalette_ClosesSuggestBands(t *testing.T) {
 	m.slashSuggest.open = true
 	m.mentionSuggest.open = true
 	m.openCommandPalette()
-	if !m.showPalette {
-		t.Fatal("openCommandPalette should flip showPalette")
+	if !m.paletteOv.active {
+		t.Fatal("openCommandPalette should activate paletteOv")
 	}
 	if m.slashSuggest.open || m.mentionSuggest.open {
 		t.Error("opening the palette must close the composer suggest bands")
 	}
-	if len(m.paletteItems) != len(slash.Builtins) {
-		t.Errorf("fresh palette lists all builtins; got %d", len(m.paletteItems))
+	if len(m.paletteOv.items) != len(slash.Builtins) {
+		t.Errorf("fresh palette lists all builtins; got %d", len(m.paletteOv.items))
 	}
 }
 
@@ -189,12 +189,12 @@ func TestCtrlP_OpensAndTogglesClosed(t *testing.T) {
 	m := newTestModel(t)
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
 	m = updated.(*Model)
-	if !m.showPalette {
+	if !m.paletteOv.active {
 		t.Fatal("ctrl+p should open the palette")
 	}
 	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
 	m = updated.(*Model)
-	if m.showPalette {
+	if m.paletteOv.active {
 		t.Error("second ctrl+p should close the palette")
 	}
 }
@@ -204,7 +204,7 @@ func TestCtrlP_ReadOnlyNoOp(t *testing.T) {
 	m.readOnly = true
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
 	m = updated.(*Model)
-	if m.showPalette {
+	if m.paletteOv.active {
 		t.Error("read-only chats have no command surface; ctrl+p must not open")
 	}
 }
@@ -216,10 +216,10 @@ func TestPaletteKey_EscCloses(t *testing.T) {
 	if !handled {
 		t.Error("esc should be handled")
 	}
-	if m.showPalette {
+	if m.paletteOv.active {
 		t.Error("esc should close the palette")
 	}
-	if m.paletteItems != nil || m.paletteQuery != "" {
+	if m.paletteOv.items != nil || m.paletteOv.query != "" {
 		t.Error("close should reset query + items")
 	}
 }
@@ -239,21 +239,21 @@ func TestPaletteKey_TypingFiltersAndBackspace(t *testing.T) {
 	for _, r := range "fra" {
 		m.handlePaletteKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
 	}
-	if m.paletteQuery != "fra" {
-		t.Fatalf("query should accumulate; got %q", m.paletteQuery)
+	if m.paletteOv.query != "fra" {
+		t.Fatalf("query should accumulate; got %q", m.paletteOv.query)
 	}
-	if len(m.paletteItems) == 0 || m.paletteItems[0].spec.Name != "frame" {
-		t.Errorf("'fra' should rank /frame first; got %+v", m.paletteItems)
+	if len(m.paletteOv.items) == 0 || m.paletteOv.items[0].spec.Name != "frame" {
+		t.Errorf("'fra' should rank /frame first; got %+v", m.paletteOv.items)
 	}
 	m.handlePaletteKey(tea.KeyMsg{Type: tea.KeyBackspace})
-	if m.paletteQuery != "fr" {
-		t.Errorf("backspace should trim one rune; got %q", m.paletteQuery)
+	if m.paletteOv.query != "fr" {
+		t.Errorf("backspace should trim one rune; got %q", m.paletteOv.query)
 	}
 	// Backspace on an empty query is a safe no-op.
-	m.paletteQuery = ""
+	m.paletteOv.query = ""
 	m.handlePaletteKey(tea.KeyMsg{Type: tea.KeyBackspace})
-	if m.paletteQuery != "" {
-		t.Errorf("backspace on empty query should no-op; got %q", m.paletteQuery)
+	if m.paletteOv.query != "" {
+		t.Errorf("backspace on empty query should no-op; got %q", m.paletteOv.query)
 	}
 }
 
@@ -261,22 +261,22 @@ func TestPaletteKey_SpaceExtendsQuery(t *testing.T) {
 	m := newTestModel(t)
 	m.openCommandPalette()
 	m.handlePaletteKey(tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}})
-	if m.paletteQuery != " " {
-		t.Errorf("space should extend the query; got %q", m.paletteQuery)
+	if m.paletteOv.query != " " {
+		t.Errorf("space should extend the query; got %q", m.paletteOv.query)
 	}
 }
 
 func TestPaletteKey_NavigationWraps(t *testing.T) {
 	m := newTestModel(t)
 	m.openCommandPalette()
-	n := len(m.paletteItems)
+	n := len(m.paletteOv.items)
 	m.handlePaletteKey(key("up"))
-	if m.paletteCursor != n-1 {
-		t.Errorf("up from 0 should wrap to %d; got %d", n-1, m.paletteCursor)
+	if m.paletteOv.cursor != n-1 {
+		t.Errorf("up from 0 should wrap to %d; got %d", n-1, m.paletteOv.cursor)
 	}
 	m.handlePaletteKey(key("down"))
-	if m.paletteCursor != 0 {
-		t.Errorf("down past end should wrap to 0; got %d", m.paletteCursor)
+	if m.paletteOv.cursor != 0 {
+		t.Errorf("down past end should wrap to 0; got %d", m.paletteOv.cursor)
 	}
 }
 
@@ -287,7 +287,7 @@ func TestPaletteKey_SwallowsOtherKeys(t *testing.T) {
 	if !handled {
 		t.Error("the palette should swallow unbound keys while open")
 	}
-	if !m.showPalette {
+	if !m.paletteOv.active {
 		t.Error("an unbound key must not close the palette")
 	}
 }
@@ -300,14 +300,14 @@ func TestPaletteCommit_BareVerbDispatchesThroughSlashPath(t *testing.T) {
 	for _, r := range "help" {
 		m.handlePaletteKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
 	}
-	if m.paletteItems[0].spec.Name != "help" {
-		t.Fatalf("'help' should rank /help first; got %q", m.paletteItems[0].spec.Name)
+	if m.paletteOv.items[0].spec.Name != "help" {
+		t.Fatalf("'help' should rank /help first; got %q", m.paletteOv.items[0].spec.Name)
 	}
 	_, cmd, _ := m.handlePaletteKey(key("enter"))
-	if m.showPalette {
+	if m.paletteOv.active {
 		t.Error("enter should close the palette")
 	}
-	if !m.showHelp {
+	if !m.helpOv.active {
 		t.Error("/help dispatched via the palette should open the help overlay")
 	}
 	if cmd != nil {
@@ -321,11 +321,11 @@ func TestPaletteCommit_RequiredArgsPrefillsComposer(t *testing.T) {
 	for _, r := range "memory" {
 		m.handlePaletteKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
 	}
-	if m.paletteItems[0].spec.Name != "memory" {
-		t.Fatalf("'memory' should rank /memory first; got %q", m.paletteItems[0].spec.Name)
+	if m.paletteOv.items[0].spec.Name != "memory" {
+		t.Fatalf("'memory' should rank /memory first; got %q", m.paletteOv.items[0].spec.Name)
 	}
 	_, cmd, _ := m.handlePaletteKey(key("enter"))
-	if m.showPalette {
+	if m.paletteOv.active {
 		t.Error("enter should close the palette")
 	}
 	if cmd != nil {
@@ -341,10 +341,10 @@ func TestPaletteCommit_RequiredArgsPrefillsComposer(t *testing.T) {
 
 func TestPaletteCommit_EmptyListCloses(t *testing.T) {
 	m := newTestModel(t)
-	m.showPalette = true
-	m.paletteItems = nil
+	m.paletteOv.active = true
+	m.paletteOv.items = nil
 	_, cmd, _ := m.handlePaletteKey(key("enter"))
-	if m.showPalette {
+	if m.paletteOv.active {
 		t.Error("enter with no matches should close the palette")
 	}
 	if cmd != nil {
@@ -413,14 +413,14 @@ func TestOpenPalette_LoadsMRUFromLog(t *testing.T) {
 	_ = m.dispatchSlash(slash.Command{Name: "whoami"})
 
 	m.openCommandPalette()
-	if len(m.paletteItems) < 2 {
+	if len(m.paletteOv.items) < 2 {
 		t.Fatal("expected the full listing")
 	}
-	if m.paletteItems[0].spec.Name != "whoami" || !m.paletteItems[0].recent {
-		t.Errorf("most recent verb should lead; got %+v", m.paletteItems[0])
+	if m.paletteOv.items[0].spec.Name != "whoami" || !m.paletteOv.items[0].recent {
+		t.Errorf("most recent verb should lead; got %+v", m.paletteOv.items[0])
 	}
-	if m.paletteItems[1].spec.Name != "jobs" || !m.paletteItems[1].recent {
-		t.Errorf("second-most-recent verb should follow; got %+v", m.paletteItems[1])
+	if m.paletteOv.items[1].spec.Name != "jobs" || !m.paletteOv.items[1].recent {
+		t.Errorf("second-most-recent verb should follow; got %+v", m.paletteOv.items[1])
 	}
 }
 
@@ -494,7 +494,7 @@ func TestRenderPaletteOverlay_Basics(t *testing.T) {
 		}
 	}
 	// The cursor row is the first listed command.
-	if !strings.Contains(out, "/"+m.paletteItems[0].spec.Name) {
+	if !strings.Contains(out, "/"+m.paletteOv.items[0].spec.Name) {
 		t.Errorf("overlay should list the top-ranked verb")
 	}
 	// Empty-query hint present.
@@ -506,7 +506,7 @@ func TestRenderPaletteOverlay_Basics(t *testing.T) {
 func TestRenderPaletteOverlay_RecentTagInEmptyQueryMode(t *testing.T) {
 	m := newTestModel(t)
 	m.openCommandPalette()
-	m.paletteItems = paletteResults("", []string{"frame"})
+	m.paletteOv.items = paletteResults("", []string{"frame"})
 	out := renderPaletteOverlay(m, 80, 24)
 	if !strings.Contains(out, "recent") {
 		t.Errorf("MRU rows should carry the dim italic recent tag:\n%s", out)
@@ -525,10 +525,10 @@ func TestRenderPaletteOverlay_OverflowTag(t *testing.T) {
 func TestRenderPaletteOverlay_ScrollFollowsCursor(t *testing.T) {
 	m := newTestModel(t)
 	m.openCommandPalette()
-	last := len(m.paletteItems) - 1
-	m.paletteCursor = last
+	last := len(m.paletteOv.items) - 1
+	m.paletteOv.cursor = last
 	out := renderPaletteOverlay(m, 80, 10)
-	if !strings.Contains(out, "/"+m.paletteItems[last].spec.Name) {
+	if !strings.Contains(out, "/"+m.paletteOv.items[last].spec.Name) {
 		t.Errorf("window should scroll so the cursor row is visible:\n%s", out)
 	}
 }
@@ -550,8 +550,8 @@ func TestRenderPaletteOverlay_NarrowWidth(t *testing.T) {
 func TestRenderPaletteOverlay_NoMatches(t *testing.T) {
 	m := newTestModel(t)
 	m.openCommandPalette()
-	m.paletteQuery = "zzzzqq"
-	m.paletteItems = paletteResults(m.paletteQuery, nil)
+	m.paletteOv.query = "zzzzqq"
+	m.paletteOv.items = paletteResults(m.paletteOv.query, nil)
 	out := renderPaletteOverlay(m, 80, 20)
 	if !strings.Contains(out, "no matching commands") {
 		t.Errorf("empty result should render the placeholder row:\n%s", out)
@@ -580,7 +580,7 @@ func TestRenderPaletteOverlay_NoColorSafe(t *testing.T) {
 	m := newTestModel(t)
 	m.openCommandPalette()
 	out := stripSGR(renderPaletteOverlay(m, 80, 24))
-	for _, want := range []string{"commands", "▸", "/" + m.paletteItems[0].spec.Name} {
+	for _, want := range []string{"commands", "▸", "/" + m.paletteOv.items[0].spec.Name} {
 		if !strings.Contains(out, want) {
 			t.Errorf("NO_COLOR output missing %q:\n%s", want, out)
 		}
@@ -667,7 +667,7 @@ func TestPalette_OpenWhileStreamLiveStaysOpen(t *testing.T) {
 
 	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
 	m = updated.(*Model)
-	if !m.showPalette {
+	if !m.paletteOv.active {
 		t.Fatal("ctrl+p should open mid-stream")
 	}
 
@@ -681,7 +681,7 @@ func TestPalette_OpenWhileStreamLiveStaysOpen(t *testing.T) {
 		Payload: payload,
 	}})
 	m = updated.(*Model)
-	if !m.showPalette {
+	if !m.paletteOv.active {
 		t.Error("a streamed event must not close the palette")
 	}
 	if !strings.Contains(m.View(), "commands") {
