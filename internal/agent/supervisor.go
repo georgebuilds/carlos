@@ -582,6 +582,10 @@ func (s *Supervisor) Spawn(ctx context.Context, parentID string, contract SpawnC
 	}
 	s.mu.Lock()
 	s.children[id] = child
+	// Register the worker with childWG atomically alongside s.children under
+	// s.mu so Shutdown's s.mu.Lock() -> s.childWG.Wait() never misses a
+	// newly registered child or races WaitGroup Add/Wait.
+	s.childWG.Add(1)
 	s.mu.Unlock()
 
 	if s.heartbeat != nil {
@@ -605,11 +609,6 @@ func (s *Supervisor) Spawn(ctx context.Context, parentID string, contract SpawnC
 		}
 		childReg = buildChildRegistry(baseReg, contract.ToolAllowlist)
 	}
-	// Register the worker with childWG BEFORE launching it so Shutdown's
-	// Wait sees a non-zero count for this child. runChild's deferred
-	// Done() (paired in the function body) balances this Add after its
-	// last write completes.
-	s.childWG.Add(1)
 	go s.runChild(childCtx, child, spawnProvider, childReg, contract, resultCh)
 
 	// Lifecycle edge: a child appeared under parentID. Fired after the

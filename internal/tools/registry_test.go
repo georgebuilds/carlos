@@ -3,10 +3,12 @@ package tools
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/georgebuilds/carlos/internal/config"
@@ -83,13 +85,24 @@ func TestNewRegistry_FullConfigAndNilGuards(t *testing.T) {
 	if cloned := nilReg.Clone(); cloned == nil || len(cloned.All()) != 0 {
 		t.Fatalf("nil Clone() = %v, want empty non-nil registry", cloned)
 	}
+	if sub := nilReg.Subset([]string{"read"}); sub == nil || len(sub.All()) != 0 {
+		t.Fatalf("nil Subset() = %v, want empty non-nil registry", sub)
+	}
+	nilReg.RemoveWhere(func(Tool) bool { return true })
 	nilReg.Rebind(RegistryConfig{})
+	EnableBackgroundShell(nilReg, fakeBGShell{})
 
 	var zeroReg Registry
 	zeroReg.Register(customStubTool{name: "y"})
 	if _, ok := zeroReg.Get("y"); !ok {
 		t.Fatal("zero Registry Register/Get failed")
 	}
+	var emptyToolsReg Registry
+	emptyToolsReg.Rebind(RegistryConfig{MCPAllowedServers: map[string]bool{}})
+	emptyToolsReg.RemoveWhere(func(t Tool) bool { return t.Name() == "missing" })
+	emptyToolsReg.RemoveWhere(nil)
+	EnableBackgroundShell(&Registry{}, fakeBGShell{})
+	EnableFormatter(&Registry{}, fakeFoundFormatter())
 
 	vaultDir := t.TempDir()
 	baseDir := t.TempDir()
@@ -258,5 +271,113 @@ func TestRegistry_CloneAndRebind(t *testing.T) {
 	}
 	if !strings.Contains(string(baseNotesOut), "personal/pnote.md") {
 		t.Fatalf("base notes_get = %s, want personal/pnote.md", baseNotesOut)
+	}
+}
+
+func TestRegistry_CloneSubsetIsolatesMutableToolsAndConcurrentRebind(t *testing.T) {
+	base := NewRegistry(RegistryConfig{})
+	parent := base.Clone()
+	EnableBackgroundShell(parent, fakeBGShell{})
+
+	if bt, _ := parent.Get("bash"); bt.(*BashTool).Background == nil {
+		t.Fatal("expected parent bash tool to have BackgroundShell")
+	}
+	if bt, _ := base.Get("bash"); bt.(*BashTool).Background != nil {
+		t.Fatal("EnableBackgroundShell on cloned parent leaked Background into base")
+	}
+	if child := base.Subset([]string{"bash", "write", "edit"}); func() bool {
+		cbt, ok := child.Get("bash")
+		if !ok {
+			t.Fatal("expected child Subset to include bash")
+		}
+		return cbt.(*BashTool).Background != nil
+	}() {
+		t.Fatal("child Subset inherited Background from parent")
+	}
+
+	dir := t.TempDir()
+	seed := filepath.Join(dir, "seed.go")
+	if err := os.WriteFile(seed, []byte("package p // A\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	frames := frame.Config{
+		Active: "personal",
+		List:   []frame.Frame{{Name: "personal"}, {Name: "work"}},
+	}
+	var wg sync.WaitGroup
+	wg.Add(3)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 40; i++ {
+			f := fakeFoundFormatter()
+			if i%2 == 1 {
+				f = nil
+			}
+			active := "personal"
+			if i%2 == 1 {
+				active = "work"
+			}
+			parent.Rebind(RegistryConfig{
+				Frames:      frames,
+				ActiveFrame: active,
+				Formatter:   f,
+			})
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 40; i++ {
+			p := filepath.Join(dir, fmt.Sprintf("f%d.go", i))
+			in, _ := json.Marshal(map[string]any{"path": p, "content": "package p\n"})
+			if wt, ok := parent.Get("write"); ok {
+				_, _ = wt.Execute(context.Background(), in)
+			}
+			sub := base.Subset([]string{"bash", "write", "edit"})
+			if sbt, ok := sub.Get("bash"); ok && sbt.(*BashTool).Background != nil {
+				t.Errorf("concurrent Subset saw BackgroundShell")
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 40; i++ {
+			p := filepath.Join(dir, fmt.Sprintf("e%d.go", i))
+			_ = os.WriteFile(p, []byte("package p // A\n"), 0o644)
+			in, _ := json.Marshal(map[string]any{"path": p, "search": "// A", "replace": "// B"})
+			if et, ok := parent.Get("edit"); ok {
+				_, _ = et.Execute(context.Background(), in)
+			}
+		}
+	}()
+	wg.Wait()
+}
+
+func TestRegistry_RebindSyncsAndFiltersMCPTools(t *testing.T) {
+	r := NewRegistry(RegistryConfig{})
+	r.Register(customStubTool{name: "alpha__t1"})
+	r.Register(customStubTool{name: "beta__t1"})
+
+	// MCPAllowedServers removes disallowed servers when SyncMCPTools is false.
+	r.Rebind(RegistryConfig{
+		MCPAllowedServers: map[string]bool{"beta": true},
+	})
+	if _, ok := r.Get("alpha__t1"); ok {
+		t.Fatal("expected alpha__t1 removed by MCPAllowedServers")
+	}
+	if _, ok := r.Get("beta__t1"); !ok {
+		t.Fatal("expected beta__t1 preserved by MCPAllowedServers")
+	}
+
+	// SyncMCPTools replaces "__" tools atomically with cfg.MCPTools.
+	r.Rebind(RegistryConfig{
+		SyncMCPTools: true,
+		MCPTools:     []Tool{customStubTool{name: "alpha__t1"}},
+	})
+	if _, ok := r.Get("beta__t1"); ok {
+		t.Fatal("expected beta__t1 removed by SyncMCPTools")
+	}
+	if _, ok := r.Get("alpha__t1"); !ok {
+		t.Fatal("expected alpha__t1 restored by SyncMCPTools")
 	}
 }

@@ -78,6 +78,7 @@ func runDaemonRun() error {
 		EnvFrame:       os.Getenv("CARLOS_FRAME"),
 		Home:           home,
 		DiagWriter:     os.Stderr,
+		SkipMCP:        true,
 		SkipProjectCtx: true,
 		SkipResearch:   true,
 	})

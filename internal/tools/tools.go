@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"strings"
 	"sync"
 
 	"github.com/georgebuilds/carlos/internal/config"
@@ -84,80 +85,142 @@ func (r *Registry) All() []Tool {
 	return out
 }
 
-// Clone returns a shallow copy of the Registry containing all currently
-// registered tools. Rebinding the clone does not mutate the source registry's
-// notes/todo envs when the source was already wired separately.
+func cloneMutableTool(t Tool) Tool {
+	switch v := t.(type) {
+	case *BashTool:
+		cp := *v
+		return &cp
+	case *WriteTool:
+		cp := *v
+		return &cp
+	case *EditTool:
+		cp := *v
+		return &cp
+	default:
+		return t
+	}
+}
+
+// Clone returns a copy of the Registry containing all currently registered
+// tools. Mutable built-in tool structs (bash, write, edit) are copied by value
+// so post-clone mutations on one registry do not race or leak into another.
 func (r *Registry) Clone() *Registry {
 	out := NewEmptyRegistry()
 	if r == nil {
 		return out
 	}
 	for _, t := range r.All() {
-		out.Register(t)
+		out.Register(cloneMutableTool(t))
 	}
 	return out
 }
 
-// EnableBackgroundShell wires a BackgroundShell into the registry's bash
-// tool (so run_in_background works) and registers the BashOutput + KillShell
-// companion tools. Call once per session after the job runner exists. A nil
-// shell is a no-op, so callers without a runner (sub-agents) can call it
-// unconditionally and keep bash on its synchronous-only path.
-//
-// Kept as a post-construction step rather than a NewDefaultRegistry*
-// parameter because the runner is per-session and built after the registry;
-// threading it through every factory signature would churn a dozen call
-// sites for a single optional capability.
+// Subset returns a new Registry containing only the tools named in names,
+// copying mutable built-in tool structs by value under a single read lock.
+func (r *Registry) Subset(names []string) *Registry {
+	out := NewEmptyRegistry()
+	if r == nil || len(names) == 0 {
+		return out
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, name := range names {
+		if t, ok := r.tools[name]; ok {
+			out.tools[t.Name()] = cloneMutableTool(t)
+		}
+	}
+	return out
+}
+
+// RemoveWhere deletes every registered tool for which drop(t) returns true.
+func (r *Registry) RemoveWhere(drop func(Tool) bool) {
+	if r == nil || drop == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for name, t := range r.tools {
+		if drop(t) {
+			delete(r.tools, name)
+		}
+	}
+}
+
+// EnableBackgroundShell wires a BackgroundShell into a value copy of the
+// registry's bash tool (so run_in_background works without mutating tools
+// shared with other registries) and registers BashOutput + KillShell tools.
 func EnableBackgroundShell(r *Registry, shell BackgroundShell) {
 	if r == nil || shell == nil {
 		return
 	}
-	if t, ok := r.Get("bash"); ok {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.tools == nil {
+		r.tools = make(map[string]Tool)
+	}
+	if t, ok := r.tools["bash"]; ok {
 		if bt, ok := t.(*BashTool); ok {
-			bt.Background = shell
+			cp := *bt
+			cp.Background = shell
+			r.tools["bash"] = &cp
 		}
 	}
-	r.Register(&BashOutputTool{Shell: shell})
-	r.Register(&KillShellTool{Shell: shell})
+	bo := &BashOutputTool{Shell: shell}
+	ks := &KillShellTool{Shell: shell}
+	r.tools[bo.Name()] = bo
+	r.tools[ks.Name()] = ks
 }
 
-// EnableFormatter wires a Formatter into the registry's write and edit
-// tools so a successful write/edit auto-formats the touched file. Call once
-// per session after the registry is built. A nil formatter is a no-op, so
-// callers can pass NewFormatter(cfg.Formatter) unconditionally; the built-in
-// formatter set is active unless cfg disables it.
-//
-// Kept as a post-construction step (like EnableBackgroundShell) so the
-// formatter, derived from session config, does not have to thread through
-// every NewDefaultRegistry* factory variant.
+// EnableFormatter wires a Formatter into value copies of the registry's write
+// and edit tools so concurrent Execute calls never race with Rebind or
+// cross-registry mutations. A nil formatter is a no-op.
 func EnableFormatter(r *Registry, f *Formatter) {
 	if r == nil || f == nil {
 		return
 	}
-	if t, ok := r.Get("write"); ok {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.tools == nil {
+		r.tools = make(map[string]Tool)
+	}
+	enableFormatterLocked(r, f)
+}
+
+func enableFormatterLocked(r *Registry, f *Formatter) {
+	if f == nil {
+		return
+	}
+	if t, ok := r.tools["write"]; ok {
 		if wt, ok := t.(*WriteTool); ok {
-			wt.Formatter = f
+			cp := *wt
+			cp.Formatter = f
+			r.tools["write"] = &cp
 		}
 	}
-	if t, ok := r.Get("edit"); ok {
+	if t, ok := r.tools["edit"]; ok {
 		if et, ok := t.(*EditTool); ok {
-			et.Formatter = f
+			cp := *et
+			cp.Formatter = f
+			r.tools["edit"] = &cp
 		}
 	}
 }
 
 // RegistryConfig configures the default tool registry built by NewRegistry.
 type RegistryConfig struct {
-	BaseDir         string
-	Vault           config.VaultConfig
-	Frames          frame.Config
-	ActiveFrame     string
-	Providers       map[string]ProviderSummary
-	UserName        string
-	Todos           config.TodosConfig
-	Formatter       *Formatter
-	BackgroundShell BackgroundShell
-	Skills          *skills.Library
+	BaseDir           string
+	Vault             config.VaultConfig
+	Frames            frame.Config
+	ActiveFrame       string
+	Providers         map[string]ProviderSummary
+	UserName          string
+	Todos             config.TodosConfig
+	Formatter         *Formatter
+	BackgroundShell   BackgroundShell
+	Skills            *skills.Library
+	SyncMCPTools      bool
+	MCPTools          []Tool
+	MCPAllowedServers map[string]bool
 }
 
 // NewRegistry constructs a Registry pre-populated with every built-in tool
@@ -205,6 +268,11 @@ func NewRegistry(cfg RegistryConfig) *Registry {
 
 	r.Register(NewCarlosAboutTool(cfg.Vault, cfg.Frames, cfg.ActiveFrame, cfg.Providers, cfg.UserName))
 	r.Register(NewSkillUseTool(cfg.Skills, cfg.ActiveFrame))
+	for _, mt := range cfg.MCPTools {
+		if mt != nil {
+			r.Register(mt)
+		}
+	}
 
 	if cfg.Formatter != nil {
 		EnableFormatter(r, cfg.Formatter)
@@ -215,39 +283,65 @@ func NewRegistry(cfg RegistryConfig) *Registry {
 	return r
 }
 
+func (r *Registry) registerLocked(t Tool) {
+	if t == nil {
+		return
+	}
+	if r.tools == nil {
+		r.tools = make(map[string]Tool)
+	}
+	r.tools[t.Name()] = t
+}
+
 func registerNotesTools(r *Registry, nenv *notesEnv) {
-	r.Register(NewNotesGetTool(nenv))
-	r.Register(NewNotesSearchTool(nenv))
-	r.Register(NewNotesBacklinksTool(nenv))
-	r.Register(NewNotesTaggedTool(nenv))
-	r.Register(NewNotesNeighborsTool(nenv))
-	r.Register(NewNotesRecentTool(nenv))
-	r.Register(NewNotesResolveTool(nenv))
-	r.Register(NewNotesWriteTool(nenv))
-	r.Register(NewObsidianGetTool(nenv))
-	r.Register(NewObsidianSearchTool(nenv))
-	r.Register(NewObsidianBacklinksTool(nenv))
-	r.Register(NewObsidianTaggedTool(nenv))
-	r.Register(NewObsidianNeighborsTool(nenv))
-	r.Register(NewObsidianRecentTool(nenv))
-	r.Register(NewObsidianResolveTool(nenv))
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	registerNotesToolsLocked(r, nenv)
+}
+
+func registerNotesToolsLocked(r *Registry, nenv *notesEnv) {
+	r.registerLocked(NewNotesGetTool(nenv))
+	r.registerLocked(NewNotesSearchTool(nenv))
+	r.registerLocked(NewNotesBacklinksTool(nenv))
+	r.registerLocked(NewNotesTaggedTool(nenv))
+	r.registerLocked(NewNotesNeighborsTool(nenv))
+	r.registerLocked(NewNotesRecentTool(nenv))
+	r.registerLocked(NewNotesResolveTool(nenv))
+	r.registerLocked(NewNotesWriteTool(nenv))
+	r.registerLocked(NewObsidianGetTool(nenv))
+	r.registerLocked(NewObsidianSearchTool(nenv))
+	r.registerLocked(NewObsidianBacklinksTool(nenv))
+	r.registerLocked(NewObsidianTaggedTool(nenv))
+	r.registerLocked(NewObsidianNeighborsTool(nenv))
+	r.registerLocked(NewObsidianRecentTool(nenv))
+	r.registerLocked(NewObsidianResolveTool(nenv))
 }
 
 func registerTodoTools(r *Registry, tenv *todoEnv) {
-	r.Register(NewTodoListTool(tenv))
-	r.Register(NewTodoAddTool(tenv))
-	r.Register(NewTodoDoneTool(tenv))
-	r.Register(NewTodoUpdateTool(tenv))
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	registerTodoToolsLocked(r, tenv)
 }
 
-// Rebind re-wires the frame-, vault-, todo-, skill-, and identity-scoped tools
-// in r to match cfg without disturbing non-frame tools (such as bash, file,
-// MCP, or agent tools) or mutating any separate registry's envs.
+func registerTodoToolsLocked(r *Registry, tenv *todoEnv) {
+	r.registerLocked(NewTodoListTool(tenv))
+	r.registerLocked(NewTodoAddTool(tenv))
+	r.registerLocked(NewTodoDoneTool(tenv))
+	r.registerLocked(NewTodoUpdateTool(tenv))
+}
+
+// Rebind atomically re-wires frame-, vault-, todo-, skill-, identity-,
+// formatter-, and (when requested) MCP-scoped tools in r under a single
+// write lock without mutating any separate registry's envs or in-flight tools.
 func (r *Registry) Rebind(cfg RegistryConfig) {
 	if r == nil {
 		return
 	}
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.tools == nil {
+		r.tools = make(map[string]Tool)
+	}
 	var prevCache *notes.Cache
 	if r.notes != nil && slices.Equal(r.notes.cfg.Exclude, cfg.Vault.Exclude) {
 		prevCache = r.notes.cache
@@ -284,17 +378,34 @@ func (r *Registry) Rebind(cfg RegistryConfig) {
 	if lib == nil {
 		lib = existingSkills
 	}
-	r.mu.Unlock()
 
-	registerNotesTools(r, nenv)
-	registerTodoTools(r, tenv)
+	registerNotesToolsLocked(r, nenv)
+	registerTodoToolsLocked(r, tenv)
 	about := NewCarlosAboutTool(cfg.Vault, cfg.Frames, cfg.ActiveFrame, cfg.Providers, cfg.UserName)
 	if liveFn != nil {
 		about.SetLiveDispatch(liveFn)
 	}
-	r.Register(about)
-	r.Register(NewSkillUseTool(lib, cfg.ActiveFrame))
-	if cfg.Formatter != nil {
-		EnableFormatter(r, cfg.Formatter)
+	r.registerLocked(about)
+	r.registerLocked(NewSkillUseTool(lib, cfg.ActiveFrame))
+	if cfg.SyncMCPTools {
+		for name := range r.tools {
+			if strings.Contains(name, "__") {
+				delete(r.tools, name)
+			}
+		}
+		for _, mt := range cfg.MCPTools {
+			if mt != nil {
+				r.tools[mt.Name()] = cloneMutableTool(mt)
+			}
+		}
+	} else if cfg.MCPAllowedServers != nil {
+		for name := range r.tools {
+			if i := strings.Index(name, "__"); i > 0 {
+				if !cfg.MCPAllowedServers[name[:i]] {
+					delete(r.tools, name)
+				}
+			}
+		}
 	}
+	enableFormatterLocked(r, cfg.Formatter)
 }

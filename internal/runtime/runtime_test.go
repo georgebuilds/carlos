@@ -4,10 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/config"
@@ -707,4 +712,142 @@ type stubSearchBackend struct{}
 func (stubSearchBackend) Name() string { return "stub" }
 func (stubSearchBackend) Search(context.Context, string, int) ([]tools.SearchResult, error) {
 	return nil, nil
+}
+
+func startRuntimeTestMCP(t *testing.T, toolNames ...string) string {
+	t.Helper()
+	srv := sdkmcp.NewServer(&sdkmcp.Implementation{Name: "rt-mcp", Version: "1.0.0"}, nil)
+	type noArgs struct{}
+	for _, tn := range toolNames {
+		name := tn
+		sdkmcp.AddTool(srv, &sdkmcp.Tool{Name: name, Description: name}, func(ctx context.Context, req *sdkmcp.CallToolRequest, _ noArgs) (*sdkmcp.CallToolResult, any, error) {
+			return &sdkmcp.CallToolResult{Content: []sdkmcp.Content{&sdkmcp.TextContent{Text: "ok:" + name}}}, nil, nil
+		})
+	}
+	handler := sdkmcp.NewStreamableHTTPHandler(func(*http.Request) *sdkmcp.Server { return srv }, nil)
+	ts := httptest.NewServer(handler)
+	t.Cleanup(ts.Close)
+	return ts.URL
+}
+
+func TestRuntime_SwitchFrameFiltersFrameScopedMCPAndWiresAboutLiveIdentity(t *testing.T) {
+	sharedURL := startRuntimeTestMCP(t, "ping")
+	workOnlyURL := startRuntimeTestMCP(t, "secret")
+	cfg := &config.Config{
+		UserName:        "George",
+		DefaultProvider: "anthropic",
+		Providers: map[string]config.ProviderConfig{
+			"anthropic": {APIKey: "sk-ant", DefaultModel: "claude-sonnet-4-6"},
+			"openai":    {APIKey: "sk-oai", DefaultModel: "gpt-4.1"},
+		},
+		Frames: frame.Config{
+			Active: "work",
+			List: []frame.Frame{
+				{Name: "work", Provider: "openai", Model: "gpt-4.1"},
+				{Name: "personal", Provider: "anthropic", Model: "claude-sonnet-4-6"},
+			},
+		},
+		MCP: mcp.Config{
+			Servers: []mcp.ServerConfig{
+				{Name: "shared", Transport: mcp.TransportHTTP, URL: sharedURL},
+				{Name: "workonly", Transport: mcp.TransportHTTP, URL: workOnlyURL, Frames: []string{"work"}},
+			},
+		},
+	}
+
+	rt, err := Assemble(context.Background(), AssembleOptions{
+		Config:         cfg,
+		FlagFrame:      "work",
+		SkipSkills:     true,
+		SkipProjectCtx: true,
+		SkipResearch:   true,
+	})
+	if err != nil {
+		t.Fatalf("Assemble: %v", err)
+	}
+	defer rt.Close()
+
+	parentReg := rt.BuildParentRegistry(nil, nil)
+	if _, ok := parentReg.Get("workonly__secret"); !ok {
+		t.Fatal("expected workonly__secret at boot in work frame")
+	}
+
+	// Switching work -> personal must strip workonly__secret from both new BaseReg and parentReg.
+	swPersonal, err := rt.SwitchFrame(cfg, "personal")
+	if err != nil {
+		t.Fatalf("SwitchFrame(personal): %v", err)
+	}
+	parentReg.Rebind(rt.RegistryConfig(cfg, "personal"))
+
+	if _, ok := swPersonal.BaseReg.Get("shared__ping"); !ok {
+		t.Fatal("expected shared__ping on personal BaseReg")
+	}
+	if _, ok := swPersonal.BaseReg.Get("workonly__secret"); ok {
+		t.Fatal("workonly__secret leaked into personal BaseReg")
+	}
+	if _, ok := parentReg.Get("shared__ping"); !ok {
+		t.Fatal("expected shared__ping on parentReg")
+	}
+	if _, ok := parentReg.Get("workonly__secret"); ok {
+		t.Fatal("workonly__secret leaked into parentReg after Rebind")
+	}
+
+	// swPersonal.BaseReg's carlos_about must observe live identity after SwitchModel.
+	if _, err := rt.SwitchModel(cfg, "openai", "gpt-4.1", swPersonal.ActiveFrame); err != nil {
+		t.Fatalf("SwitchModel: %v", err)
+	}
+	aboutOut, err := swPersonal.BaseReg.Execute(context.Background(), "carlos_about", []byte(`{"section":"active"}`))
+	if err != nil || !strings.Contains(string(aboutOut), `"gpt-4.1"`) {
+		t.Fatalf("newBaseReg carlos_about = %s (err=%v), want live gpt-4.1", aboutOut, err)
+	}
+
+	// Switching back personal -> work must restore workonly__secret.
+	swWork, err := rt.SwitchFrame(cfg, "work")
+	if err != nil {
+		t.Fatalf("SwitchFrame(work): %v", err)
+	}
+	parentReg.Rebind(rt.RegistryConfig(cfg, "work"))
+	if _, ok := swWork.BaseReg.Get("workonly__secret"); !ok {
+		t.Fatal("expected workonly__secret restored in work BaseReg")
+	}
+	if _, ok := parentReg.Get("workonly__secret"); !ok {
+		t.Fatal("expected workonly__secret restored in parentReg")
+	}
+}
+
+func TestFilterRegistryMCP_RespectsToolExposedAndCapTools(t *testing.T) {
+	if got := FilterRegistryMCP(nil, mcp.Config{}, "work", "", "", nil); got != 0 {
+		t.Fatalf("nil FilterRegistryMCP = %d, want 0", got)
+	}
+	reg := tools.NewRegistry(tools.RegistryConfig{})
+	reg.Register(stubTool{name: "srv__allow"})
+	reg.Register(stubTool{name: "srv__hidden"})
+	reg.Register(stubTool{name: "other__tool"})
+	for i := 0; i < 210; i++ {
+		reg.Register(stubTool{name: fmt.Sprintf("zbulk__t%03d", i)})
+	}
+	cfg := mcp.Config{
+		Servers: []mcp.ServerConfig{
+			{Name: "srv", Tools: []string{"allow"}, Frames: []string{"work"}},
+			{Name: "other", Frames: []string{"personal"}},
+			{Name: "zbulk"},
+		},
+	}
+	var buf bytes.Buffer
+	kept := FilterRegistryMCP(reg, cfg, "work", "openrouter", "x-ai/grok-4", &buf)
+	if _, ok := reg.Get("srv__hidden"); ok {
+		t.Fatal("expected srv__hidden removed by ToolExposed")
+	}
+	if _, ok := reg.Get("other__tool"); ok {
+		t.Fatal("expected other__tool removed as wrong frame")
+	}
+	if _, ok := reg.Get("srv__allow"); !ok {
+		t.Fatal("expected srv__allow retained")
+	}
+	if len(reg.All()) > 200 {
+		t.Fatalf("expected total tools capped <= 200 for grok-4, got %d", len(reg.All()))
+	}
+	if kept == 0 || !strings.Contains(buf.String(), "dropped") {
+		t.Fatalf("expected cap log notice and positive kept MCP tools, kept=%d log=%q", kept, buf.String())
+	}
 }

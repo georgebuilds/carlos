@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 
 	"github.com/georgebuilds/carlos/internal/mcp"
 	"github.com/georgebuilds/carlos/internal/providers"
@@ -38,6 +39,70 @@ func WireMCP(ctx context.Context, w io.Writer, cfg mcp.Config, frameName string,
 	}
 	closer := func() { mcp.CloseAll(servers) }
 	return servers, closer, len(discovered)
+}
+
+// FilterRegistryMCP removes MCP tools from reg that are disallowed for
+// frameName, hidden by cfg.ToolExposed, or over the model's CapTools limit
+// for (provider, model), returning the count of remaining MCP tools.
+func FilterRegistryMCP(reg *tools.Registry, cfg mcp.Config, frameName, provider, model string, w io.Writer) int {
+	if reg == nil {
+		return 0
+	}
+	allowedServers := make(map[string]bool)
+	for _, sc := range cfg.ForFrame(frameName) {
+		allowedServers[sc.Name] = true
+	}
+	hasServerCfg := len(cfg.Servers) > 0
+	reg.RemoveWhere(func(t tools.Tool) bool {
+		name := t.Name()
+		i := strings.Index(name, mcp.ToolNameSeparator)
+		if i <= 0 {
+			return false
+		}
+		server := name[:i]
+		if hasServerCfg && !allowedServers[server] {
+			return true
+		}
+		return !cfg.ToolExposed(name)
+	})
+	if max := providers.MaxToolsFor(provider, model); max > 0 {
+		all := reg.All()
+		specs := make([]providers.ToolSpec, 0, len(all))
+		for _, t := range all {
+			specs = append(specs, providers.ToolSpec{Name: t.Name()})
+		}
+		_, dropped := providers.CapTools(specs, max)
+		if len(dropped) > 0 {
+			dropSet := make(map[string]bool, len(dropped))
+			for _, name := range dropped {
+				dropSet[name] = true
+			}
+			reg.RemoveWhere(func(t tools.Tool) bool {
+				return dropSet[t.Name()]
+			})
+			if w != nil {
+				fmt.Fprintf(w, "carlos: tools: %s caps at %d; dropped %d tool(s) to fit (trim with /mcp)\n",
+					model, max, len(dropped))
+			}
+		}
+	}
+	kept := 0
+	for _, t := range reg.All() {
+		if strings.Contains(t.Name(), mcp.ToolNameSeparator) {
+			kept++
+		}
+	}
+	return kept
+}
+
+// WireMCPFiltered connects to MCP servers enabled for frameName, registers their
+// tools into reg, and prunes disallowed/hidden/capped MCP tools via
+// FilterRegistryMCP (used by non-interactive daemon runs where OverrideRegistry
+// exposes all registered tools directly without a UI picker).
+func WireMCPFiltered(ctx context.Context, w io.Writer, cfg mcp.Config, frameName string, reg *tools.Registry, provider, model string) ([]*mcp.Server, func(), int) {
+	servers, closer, _ := WireMCP(ctx, w, cfg, frameName, reg)
+	kept := FilterRegistryMCP(reg, cfg, frameName, provider, model, w)
+	return servers, closer, kept
 }
 
 // NewToolSelector filters tool specs by exposer and caps the list to the

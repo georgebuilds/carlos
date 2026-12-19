@@ -29,8 +29,9 @@ type mcpManager struct {
 	avail *mcpAvailability
 	// dispatch returns the live (provider, model) so CapStatus reflects a
 	// /model swap. save persists config edits.
-	dispatch func() (provider, model string)
-	save     func() error
+	dispatch    func() (provider, model string)
+	activeFrame func() string
+	save        func() error
 	// reapprove, when set, re-installs the approver's auto-approve snapshot
 	// from config so a /mcp auto-approve toggle takes effect this session
 	// (availability still needs a restart, but permission is live, matching
@@ -73,7 +74,13 @@ func (mm *mcpManager) Servers() []chat.MCPManagedServer {
 			Enabled:     cfg.MCP.ToolExposed(name),
 		})
 	}
-	configured := cfg.MCP.ForFrame(cfg.Frames.Active)
+	frameName := cfg.Frames.Active
+	if mm.activeFrame != nil {
+		if live := mm.activeFrame(); live != "" {
+			frameName = live
+		}
+	}
+	configured := cfg.MCP.ForFrame(frameName)
 	out := make([]chat.MCPManagedServer, 0, len(configured))
 	for _, sc := range configured {
 		toolList := byServer[sc.Name]

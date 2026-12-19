@@ -62,6 +62,12 @@ func TestMCPManager_ServersReportsToolsAndEnabled(t *testing.T) {
 	if enabled != 1 {
 		t.Errorf("digitalocean enabled=%d want 1 (allowlist of one)", enabled)
 	}
+	// When activeFrame closure is set, Servers() filters by the live frame rather than cfg.Frames.Active.
+	mm.cfg.MCP.Servers[0].Frames = []string{"personal"}
+	mm.activeFrame = func() string { return "work" }
+	if workServers := mm.Servers(); len(workServers) != 1 || workServers[0].Name != "home-tools" {
+		t.Errorf("live activeFrame workServers = %+v, want only home-tools", workServers)
+	}
 }
 
 func TestMCPManager_SetAllowAndAutoApprovePersist(t *testing.T) {

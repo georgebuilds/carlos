@@ -200,7 +200,7 @@ func Assemble(ctx context.Context, opts AssembleOptions) (*Runtime, error) {
 		preflight = research.Preflight{Provider: dispatch.Provider, Model: dispatch.Model}
 	}
 
-	return &Runtime{
+	rt := &Runtime{
 		Store:           opts.ConfigStore,
 		ActiveFrame:     activeFrame,
 		FrameName:       activeFrameName,
@@ -226,7 +226,13 @@ func Assemble(ctx context.Context, opts AssembleOptions) (*Runtime, error) {
 		BaseDir:         opts.BaseDir,
 		DiagWriter:      diagW,
 		Log:             opts.Log,
-	}, nil
+	}
+	if tool, ok := baseReg.Get("carlos_about"); ok {
+		if about, ok := tool.(*tools.CarlosAboutTool); ok {
+			about.SetLiveDispatch(rt.LiveIdentity)
+		}
+	}
+	return rt, nil
 }
 
 // Close releases MCP server connections owned by this Runtime. Idempotent.
@@ -241,30 +247,80 @@ func (rt *Runtime) Close() {
 	})
 }
 
+func mcpServerSet(cfg mcp.Config, frameName string) map[string]bool {
+	if len(cfg.Servers) == 0 {
+		return nil
+	}
+	allowed := make(map[string]bool)
+	for _, sc := range cfg.ForFrame(frameName) {
+		allowed[sc.Name] = true
+	}
+	return allowed
+}
+
+func filterMCPToolsForFrame(all []tools.Tool, cfg mcp.Config, frameName string) []tools.Tool {
+	if len(all) == 0 {
+		return nil
+	}
+	allowed := mcpServerSet(cfg, frameName)
+	var out []tools.Tool
+	for _, t := range all {
+		if t == nil {
+			continue
+		}
+		name := t.Name()
+		if i := strings.Index(name, mcp.ToolNameSeparator); i > 0 {
+			if allowed == nil || allowed[name[:i]] {
+				out = append(out, t)
+			}
+		}
+	}
+	return out
+}
+
 // RegistryConfig builds a tools.RegistryConfig from cfg and frameName using
-// this Runtime's baseDir, formatter, and loaded skills library.
+// this Runtime's baseDir, formatter, loaded skills library, and frame-filtered
+// MCP tools.
 func (rt *Runtime) RegistryConfig(cfg *config.Config, frameName string) tools.RegistryConfig {
 	var baseDir string
 	var lib *skills.Library
+	var mcpTools []tools.Tool
+	var syncMCP bool
 	if rt != nil {
 		rt.mu.RLock()
 		baseDir = rt.BaseDir
 		lib = rt.SkillsLib
+		if len(rt.MCPTools) > 0 {
+			mcpTools = append([]tools.Tool(nil), rt.MCPTools...)
+			syncMCP = true
+		}
 		rt.mu.RUnlock()
 	}
 	if cfg == nil {
 		cfg = &config.Config{}
 	}
+	var (
+		filteredMCP    []tools.Tool
+		allowedServers map[string]bool
+	)
+	if syncMCP {
+		filteredMCP = filterMCPToolsForFrame(mcpTools, cfg.MCP, frameName)
+	} else if len(cfg.MCP.Servers) > 0 {
+		allowedServers = mcpServerSet(cfg.MCP, frameName)
+	}
 	return tools.RegistryConfig{
-		BaseDir:     baseDir,
-		Vault:       cfg.Vault,
-		Frames:      cfg.Frames,
-		ActiveFrame: frameName,
-		Providers:   tools.ProviderSummariesFromConfig(cfg.Providers),
-		UserName:    cfg.UserName,
-		Todos:       cfg.Todos,
-		Formatter:   tools.NewFormatter(cfg.Formatter),
-		Skills:      lib,
+		BaseDir:           baseDir,
+		Vault:             cfg.Vault,
+		Frames:            cfg.Frames,
+		ActiveFrame:       frameName,
+		Providers:         tools.ProviderSummariesFromConfig(cfg.Providers),
+		UserName:          cfg.UserName,
+		Todos:             cfg.Todos,
+		Formatter:         tools.NewFormatter(cfg.Formatter),
+		Skills:            lib,
+		SyncMCPTools:      syncMCP,
+		MCPTools:          filteredMCP,
+		MCPAllowedServers: allowedServers,
 	}
 }
 
@@ -308,7 +364,6 @@ func (rt *Runtime) SwitchFrame(cfg *config.Config, newFrameName string) (*Switch
 	cwd := rt.Cwd
 	projCtx := rt.ProjectCtx
 	home := rt.Home
-	mcpTools := append([]tools.Tool(nil), rt.MCPTools...)
 	log := rt.Log
 	diagW := rt.DiagWriter
 	hadResearch := rt.ResearchEngine != nil
@@ -319,8 +374,10 @@ func (rt *Runtime) SwitchFrame(cfg *config.Config, newFrameName string) (*Switch
 	newSubtrees := FrameSubtrees(home, cfg.Frames)
 
 	newBaseReg := tools.NewRegistry(rt.RegistryConfig(cfg, f.Name))
-	for _, mt := range mcpTools {
-		newBaseReg.Register(mt)
+	if tool, ok := newBaseReg.Get("carlos_about"); ok {
+		if about, ok := tool.(*tools.CarlosAboutTool); ok {
+			about.SetLiveDispatch(rt.LiveIdentity)
+		}
 	}
 
 	var newResearch *research.Engine

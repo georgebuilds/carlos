@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -688,13 +690,21 @@ func (d *Daemon) fire(ctx context.Context, s schedule.Schedule) bool {
 	// then cfg.Frames.Default, then frame.DefaultPersonalName.
 	frameName, frameInfo, frameReg, frameProvider, frameModel := d.resolveFrameForFire(s)
 
+	capProvider, capModel := d.resolveCapTarget(frameName, frameModel)
+
 	d.mu.Lock()
 	userName := d.userName
 	mcpCfg := d.mcpCfg
 	d.mu.Unlock()
 
-	_, mcpClose, _ := runtime.WireMCP(ctx, nil, mcpCfg, frameName, frameReg)
+	var mcpBuf bytes.Buffer
+	_, mcpClose, _ := runtime.WireMCPFiltered(ctx, &mcpBuf, mcpCfg, frameName, frameReg, capProvider, capModel)
 	defer mcpClose()
+	for _, line := range strings.Split(mcpBuf.String(), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			d.slogger().Warn("mcp", "frame", frameName, "detail", line)
+		}
+	}
 
 	contract := agent.SpawnContract{
 		Objective:    s.Prompt,
@@ -832,6 +842,37 @@ func (d *Daemon) resolveFrameForFire(s schedule.Schedule) (string, agent.FrameIn
 	}
 
 	return name, frameInfo, reg, prov, model
+}
+
+// resolveCapTarget returns the (provider, model) pair used to enforce tool
+// caps on OverrideRegistry even when ProviderBuilder is unset.
+func (d *Daemon) resolveCapTarget(frameName, frameModel string) (string, string) {
+	d.mu.Lock()
+	frameCfg := d.frameCfg
+	defaultProvider := d.defaultProvider
+	providersCfg := d.providersCfg
+	d.mu.Unlock()
+
+	f := frameCfg.Find(frameName)
+	if f == nil {
+		return defaultProvider, frameModel
+	}
+	pantry := make(map[string]frame.SharedProvider, len(providersCfg))
+	for n, pc := range providersCfg {
+		pantry[n] = frame.SharedProvider{
+			APIKey:       pc.APIKey,
+			BaseURL:      pc.BaseURL,
+			DefaultModel: pc.DefaultModel,
+		}
+	}
+	if resolved, ok := frame.ResolveProvider(*f, defaultProvider, pantry); ok {
+		model := frameModel
+		if model == "" {
+			model = resolved.Model
+		}
+		return resolved.Provider, model
+	}
+	return defaultProvider, frameModel
 }
 
 // pushNotification dispatches a desktop banner for a finished

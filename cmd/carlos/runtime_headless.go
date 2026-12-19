@@ -146,8 +146,7 @@ func runHeadless(prompt string, opts pleaseOptions) error {
 		SkipResearch: true,
 	})
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "carlos:", scrubProviderName(err))
-		os.Exit(1)
+		return err
 	}
 	defer rt.Close()
 
@@ -365,8 +364,7 @@ func runResearchInternal(args []string) error {
 	}
 	d, err := buildDispatchForFrame(cfg, pleaseOptions{}, activeFrameForDispatch(cfg, ""))
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "carlos:", scrubProviderName(err))
-		os.Exit(1)
+		return err
 	}
 
 	searchTool := tools.NewWebSearchTool()
@@ -474,8 +472,7 @@ func runResearch(args []string) error {
 	}
 	d, err := buildDispatchForFrame(cfg, pleaseOptions{}, cfg.Frames.Find(researchFrameName))
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "carlos:", scrubProviderName(err))
-		os.Exit(1)
+		return err
 	}
 
 	searchTool := tools.NewWebSearchTool()

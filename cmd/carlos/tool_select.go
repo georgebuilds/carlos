@@ -22,8 +22,10 @@ func newToolSelector(exposer toolExposer, provider string, w io.Writer) func([]p
 // (UI goroutine). Keyed by server name -> allowlist of raw tool names; an
 // absent/empty entry exposes all of that server's tools.
 type mcpAvailability struct {
-	mu    sync.RWMutex
-	allow map[string][]string
+	mu              sync.RWMutex
+	allow           map[string][]string
+	frameRestricted bool
+	frameAllowed    map[string]bool
 }
 
 // newMCPAvailability seeds the snapshot from config's per-server allowlists.
@@ -49,6 +51,27 @@ func (a *mcpAvailability) set(server string, allow []string) {
 	a.allow[server] = append([]string(nil), allow...)
 }
 
+// setFrame restricts exposed MCP servers to those enabled for activeFrame in c.
+// Passing an empty activeFrame disables frame filtering.
+func (a *mcpAvailability) setFrame(c mcp.Config, activeFrame string) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if activeFrame == "" {
+		a.frameRestricted = false
+		a.frameAllowed = nil
+		return
+	}
+	allowed := make(map[string]bool)
+	for _, sc := range c.ForFrame(activeFrame) {
+		allowed[sc.Name] = true
+	}
+	a.frameRestricted = true
+	a.frameAllowed = allowed
+}
+
 func (a *mcpAvailability) ToolExposed(combined string) bool {
 	i := strings.Index(combined, mcp.ToolNameSeparator)
 	if i <= 0 {
@@ -56,8 +79,13 @@ func (a *mcpAvailability) ToolExposed(combined string) bool {
 	}
 	server, raw := combined[:i], combined[i+len(mcp.ToolNameSeparator):]
 	a.mu.RLock()
+	frameRestricted := a.frameRestricted
+	frameAllowed := a.frameAllowed[server]
 	list, ok := a.allow[server]
 	a.mu.RUnlock()
+	if frameRestricted && !frameAllowed {
+		return false
+	}
 	// set() deletes empty allowlists and newMCPAvailability only seeds non-empty
 	// ones, so a present entry always has at least one tool: absence is the only
 	// "expose all" case.

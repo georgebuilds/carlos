@@ -195,16 +195,7 @@ func composeInitialPrompt(c SpawnContract) string {
 // silently skipped; the loop will surface them at execution time as
 // "tool error: unknown tool" through the standard tool_result path.
 func buildChildRegistry(base *tools.Registry, allowlist []string) *tools.Registry {
-	child := tools.NewEmptyRegistry()
-	if base == nil || len(allowlist) == 0 {
-		return child
-	}
-	for _, name := range allowlist {
-		if t, ok := base.Get(name); ok {
-			child.Register(t)
-		}
-	}
-	return child
+	return base.Subset(allowlist)
 }
 
 // buildChildToolSpecs returns the provider-facing ToolSpec list for the

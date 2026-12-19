@@ -128,12 +128,12 @@ func newCarlosBackend(ctx context.Context, cfg *config.Config, log *agent.SQLite
 	if b.frameRoot == nil {
 		b.frameRoot = map[string]string{}
 	}
+	sup.SetDefaultModel(d.model)
 	if rt.ActiveFrame != nil {
 		b.frameName = rt.ActiveFrame.Name
 		b.activeFrm = rt.ActiveFrame.Name
 		b.frameMode = frame.EffectiveMode(*rt.ActiveFrame)
 		sup.SetMode(b.frameMode)
-		sup.SetDefaultModel(d.model)
 	}
 
 	// Read surface: share the event log via CarlosReader, with an oracle
