@@ -73,7 +73,7 @@ func TestLoop_TextOnlyOneTurn(t *testing.T) {
 		},
 	}}
 	var sink bytes.Buffer
-	out, err := agent.Run(context.Background(), p, tools.NewRegistry(),
+	out, err := agent.Run(context.Background(), p, tools.NewEmptyRegistry(),
 		agent.LoopOptions{Model: "x", TextSink: &sink},
 		[]providers.Message{{Role: "user", Content: []providers.Block{{Kind: "text", Text: "hi"}}}},
 	)
@@ -110,7 +110,7 @@ func TestLoop_TextSinkScrubsControlChars(t *testing.T) {
 		},
 	}}
 	var sink bytes.Buffer
-	out, err := agent.Run(context.Background(), p, tools.NewRegistry(),
+	out, err := agent.Run(context.Background(), p, tools.NewEmptyRegistry(),
 		agent.LoopOptions{Model: "x", TextSink: &sink},
 		[]providers.Message{{Role: "user", Content: []providers.Block{{Kind: "text", Text: "hi"}}}},
 	)
@@ -150,7 +150,7 @@ func TestLoop_TextSinkPreservesWhitespace(t *testing.T) {
 		},
 	}}
 	var sink bytes.Buffer
-	if _, err := agent.Run(context.Background(), p, tools.NewRegistry(),
+	if _, err := agent.Run(context.Background(), p, tools.NewEmptyRegistry(),
 		agent.LoopOptions{Model: "x", TextSink: &sink},
 		[]providers.Message{{Role: "user", Content: []providers.Block{{Kind: "text", Text: "hi"}}}},
 	); err != nil {
@@ -176,7 +176,7 @@ func TestLoop_ToolUseRoundTrip(t *testing.T) {
 			{Kind: providers.EventStopReason, Stop: "end_turn"},
 		},
 	}}
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	reg.Register(echoTool{})
 	out, err := agent.Run(context.Background(), p, reg,
 		agent.LoopOptions{Model: "x", Approver: agent.AutoApprover{}},
@@ -216,7 +216,7 @@ func TestLoop_ApproverDenialSurfacesAsToolResult(t *testing.T) {
 			{Kind: providers.EventStopReason, Stop: "end_turn"},
 		},
 	}}
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	reg.Register(echoTool{})
 	out, err := agent.Run(context.Background(), p, reg,
 		agent.LoopOptions{Model: "x", Approver: denyAll{}},
@@ -246,7 +246,7 @@ func TestLoop_UnknownToolReportsErrorBackToModel(t *testing.T) {
 			{Kind: providers.EventStopReason, Stop: "end_turn"},
 		},
 	}}
-	out, err := agent.Run(context.Background(), p, tools.NewRegistry(),
+	out, err := agent.Run(context.Background(), p, tools.NewEmptyRegistry(),
 		agent.LoopOptions{Model: "x"},
 		[]providers.Message{{Role: "user", Content: []providers.Block{{Kind: "text", Text: "go"}}}},
 	)
@@ -268,7 +268,7 @@ func TestLoop_MaxIterationsGuard(t *testing.T) {
 			{Kind: providers.EventStopReason, Stop: "tool_use"},
 		}
 	}
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	reg.Register(echoTool{})
 	p := &sequenceProvider{scripts: scripts}
 	_, err := agent.Run(context.Background(), p, reg,
@@ -296,7 +296,7 @@ func TestLoop_ParallelToolUseAllExecuted(t *testing.T) {
 			{Kind: providers.EventStopReason, Stop: "end_turn"},
 		},
 	}}
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	reg.Register(echoTool{})
 	out, err := agent.Run(context.Background(), p, reg,
 		agent.LoopOptions{Model: "x"},
@@ -320,7 +320,7 @@ func TestLoop_RequestCarriesToolsAndModel(t *testing.T) {
 		{{Kind: providers.EventStopReason, Stop: "end_turn"}},
 	}}
 	bash := []providers.ToolSpec{{Name: "bash", Description: "run bash", Schema: []byte(`{}`)}}
-	_, err := agent.Run(context.Background(), p, tools.NewRegistry(),
+	_, err := agent.Run(context.Background(), p, tools.NewEmptyRegistry(),
 		agent.LoopOptions{Model: "claude-x", Tools: bash, System: "you are carlos"},
 		[]providers.Message{{Role: "user", Content: []providers.Block{{Kind: "text", Text: "go"}}}},
 	)
@@ -354,7 +354,7 @@ func TestLoop_TextBeforeAndAfterToolUse(t *testing.T) {
 			{Kind: providers.EventStopReason, Stop: "end_turn"},
 		},
 	}}
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	reg.Register(echoTool{})
 	out, err := agent.Run(context.Background(), p, reg,
 		agent.LoopOptions{Model: "x"},
@@ -411,7 +411,7 @@ func TestLoop_PanickingToolReportsErrorAndContinues(t *testing.T) {
 			{Kind: providers.EventStopReason, Stop: "end_turn"},
 		},
 	}}
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	reg.Register(panicTool{})
 
 	out, err := agent.Run(context.Background(), p, reg,
@@ -509,7 +509,7 @@ func (p *errorThenWedgeProvider) streamDoneCh() <-chan struct{} {
 // tight budget rather than wedging on a full buffered channel.
 func TestLoop_ProviderStreamErrorDoesNotLeakProducer(t *testing.T) {
 	p := &errorThenWedgeProvider{}
-	_, err := agent.Run(context.Background(), p, tools.NewRegistry(),
+	_, err := agent.Run(context.Background(), p, tools.NewEmptyRegistry(),
 		agent.LoopOptions{Model: "x"},
 		[]providers.Message{{Role: "user", Content: []providers.Block{{Kind: "text", Text: "go"}}}},
 	)
@@ -542,7 +542,7 @@ func TestLoop_PassesExactToolInputBytes(t *testing.T) {
 		},
 		{{Kind: providers.EventStopReason, Stop: "end_turn"}},
 	}}
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	reg.Register(echoTool{})
 	out, err := agent.Run(context.Background(), p, reg,
 		agent.LoopOptions{Model: "x"},

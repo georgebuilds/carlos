@@ -247,7 +247,7 @@ func TestSpawn_RestrictedToolRegistry(t *testing.T) {
 	defer agent.CloseStateDB(log)
 	ctx := context.Background()
 
-	base := tools.NewRegistry()
+	base := tools.NewEmptyRegistry()
 	base.Register(echoToolForSpawn{})
 
 	prov := &toolUseProvider{toolName: "echo"}

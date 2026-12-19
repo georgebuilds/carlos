@@ -28,7 +28,7 @@ func newTestSupervisor(t *testing.T, script fake.Script) (*agent.Supervisor, fun
 		t.Fatalf("open eventlog: %v", err)
 	}
 	p := fake.New("test", script)
-	sup := agent.NewSupervisor(log, p, tools.NewRegistry())
+	sup := agent.NewSupervisor(log, p, tools.NewEmptyRegistry())
 	return sup, func() {
 		sup.Shutdown()
 		_ = log.Close()

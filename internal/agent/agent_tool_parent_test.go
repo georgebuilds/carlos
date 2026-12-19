@@ -24,7 +24,7 @@ func newLineageSupervisor(t *testing.T, script fake.Script) (*agent.Supervisor, 
 	if err != nil {
 		t.Fatalf("open eventlog: %v", err)
 	}
-	sup := agent.NewSupervisor(log, fake.New("test", script), tools.NewRegistry())
+	sup := agent.NewSupervisor(log, fake.New("test", script), tools.NewEmptyRegistry())
 	t.Cleanup(func() {
 		sup.Shutdown()
 		_ = log.Close()

@@ -297,7 +297,7 @@ func TestLoop_BudgetExceededExitsCleanly(t *testing.T) {
 			{Kind: providers.EventStopReason, Stop: "end_turn"},
 		},
 	}}
-	reg := tools.NewRegistry()
+	reg := tools.NewEmptyRegistry()
 	reg.Register(echoTool{})
 	tr := agent.NewTracker(nil)
 	// Pre-load JUST under the cap so iter 1 passes the gate but the
@@ -331,7 +331,7 @@ func TestLoop_BudgetUnlimitedDoesNotEnforce(t *testing.T) {
 	}}
 	tr := agent.NewTracker(nil)
 	tr.Add(99999999, 0, 99999999) // huge pre-load; would trip any cap
-	_, err := agent.Run(context.Background(), p, tools.NewRegistry(), agent.LoopOptions{
+	_, err := agent.Run(context.Background(), p, tools.NewEmptyRegistry(), agent.LoopOptions{
 		Model:         "x",
 		Budget:        agent.Budget{}, // unlimited
 		BudgetTracker: tr,
@@ -349,7 +349,7 @@ func TestLoop_BudgetNilTrackerDoesNotEnforce(t *testing.T) {
 		},
 	}}
 	// No tracker; any Budget value should be ignored.
-	_, err := agent.Run(context.Background(), p, tools.NewRegistry(), agent.LoopOptions{
+	_, err := agent.Run(context.Background(), p, tools.NewEmptyRegistry(), agent.LoopOptions{
 		Model:  "x",
 		Budget: agent.Budget{MaxTokens: 1}, // would trip if a Tracker were set
 	}, []providers.Message{{Role: "user", Content: []providers.Block{{Kind: "text", Text: "go"}}}})
@@ -368,7 +368,7 @@ func TestLoop_BudgetPushesEstimateAfterCall(t *testing.T) {
 		},
 	}}
 	tr := agent.NewTracker(nil)
-	_, err := agent.Run(context.Background(), p, tools.NewRegistry(), agent.LoopOptions{
+	_, err := agent.Run(context.Background(), p, tools.NewEmptyRegistry(), agent.LoopOptions{
 		Model:         "x",
 		BudgetTracker: tr,
 		Budget:        agent.Budget{MaxTokens: 10_000_000}, // huge so we don't trip
