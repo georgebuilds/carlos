@@ -609,8 +609,7 @@ func renderErrorCardGroup(es []transcriptEntry, width int) string {
 	if totalW < 30 {
 		totalW = 30
 	}
-	boxW := totalW - 2
-	contentW := boxW - 2
+	contentW := totalW - 4
 	if contentW < 20 {
 		contentW = 20
 	}
@@ -628,7 +627,7 @@ func renderErrorCardGroup(es []transcriptEntry, width int) string {
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(colorWarn).
 		Padding(0, 1).
-		Width(boxW).
+		Width(totalW).
 		Render(body)
 
 	pad := strings.Repeat(" ", sideMargin)

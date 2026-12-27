@@ -23,11 +23,12 @@ func openSwitcher(t *testing.T, active string, available []string, switchFn func
 }
 
 func key(s string) tea.KeyPressMsg {
-	// String-based KeyMsg construction: a runes-typed KeyMsg's String()
-	// returns the rune sequence, which is what handleFrameSwitcherKey
-	// routes on. For the named keys (esc/enter/ctrl+f/etc.) we need
-	// the typed form.
+	// Named keys carry a code. Space also carries printable text.
 	switch s {
+	case " ":
+		return tea.KeyPressMsg{Code: tea.KeySpace, Text: s}
+	case "backspace":
+		return tea.KeyPressMsg{Code: tea.KeyBackspace}
 	case "enter":
 		return tea.KeyPressMsg{Code: tea.KeyEnter}
 	case "esc":

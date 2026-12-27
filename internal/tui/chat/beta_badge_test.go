@@ -10,7 +10,7 @@ import (
 // We don't snapshot the exact rendered string since lipgloss colour
 // ANSI sequences differ between TERMs; only check content.
 func TestRenderBetaBadge_ContainsLabelAndURL(t *testing.T) {
-	got := renderBetaBadge()
+	got := stripANSI(renderBetaBadge())
 	for _, want := range []string{
 		"BETA",
 		"github.com/georgebuilds/carlos/issues",

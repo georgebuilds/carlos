@@ -114,10 +114,7 @@ func buildJobsRows(jobs []usershell.Snapshot, filter string) []jobsRow {
 // help overlay's shape (rounded border + accent foreground + padding)
 // for visual consistency.
 func renderJobsOverlay(jobs []usershell.Snapshot, filter string, filterMode bool, cursor, innerW int) string {
-	boxW := innerW - 2
-	if boxW < 40 {
-		boxW = 40
-	}
+	boxW := max(innerW, 42)
 
 	headerStyle := lipgloss.NewStyle().Foreground(colorAccent).Bold(true)
 	sectionStyle := lipgloss.NewStyle().Foreground(colorMuted).Bold(true)
