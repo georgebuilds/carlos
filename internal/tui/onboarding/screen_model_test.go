@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/config"
 )
@@ -23,7 +23,7 @@ func TestModelScreen_ViewSurvivesAdvanceFrame(t *testing.T) {
 	})
 
 	// Simulate the user pressing enter on the last (and only) provider.
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	mm := next.(modelModel)
 	if cmd == nil {
 		t.Fatal("enter on last provider should have returned a nextScreen cmd")
@@ -39,7 +39,7 @@ func TestModelScreen_ViewSurvivesAdvanceFrame(t *testing.T) {
 			t.Fatalf("View() panicked after advance: %v", r)
 		}
 	}()
-	out := mm.View()
+	out := mm.View().Content
 	if !strings.Contains(out, "advancing") && !strings.Contains(out, "no providers") {
 		t.Errorf("expected transitional copy, got %q", out)
 	}
@@ -156,25 +156,25 @@ func TestModelScreen_DropdownNavigation(t *testing.T) {
 		t.Errorf("initial cursor: want -1 got %d", m.cursor)
 	}
 	// Down → cursor 0.
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = next.(modelModel)
 	if m.cursor != 0 {
 		t.Errorf("after down: want 0 got %d", m.cursor)
 	}
 	// Another down → cursor 1.
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = next.(modelModel)
 	if m.cursor != 1 {
 		t.Errorf("after second down: want 1 got %d", m.cursor)
 	}
 	// Up → back to 0.
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	m = next.(modelModel)
 	if m.cursor != 0 {
 		t.Errorf("after up: want 0 got %d", m.cursor)
 	}
 	// Up from 0 → -1 (wrap to raw text mode).
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	m = next.(modelModel)
 	if m.cursor != -1 {
 		t.Errorf("up from 0: want wrap to -1, got %d", m.cursor)
@@ -189,13 +189,13 @@ func TestModelScreen_EnterCommitsHighlighted(t *testing.T) {
 		},
 	})
 	// Highlight the second suggestion.
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = next.(modelModel)
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = next.(modelModel)
 	// Enter commits whatever's highlighted.
 	want := providerModels("openrouter")[1].Slug
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("expected commit cmd")
 	}
@@ -214,11 +214,11 @@ func TestModelScreen_TabCompletesHighlighted(t *testing.T) {
 	})
 	// Highlight position 2.
 	for range 3 {
-		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+		next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 		m = next.(modelModel)
 	}
 	want := providerModels("openrouter")[2].Slug
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	m = next.(modelModel)
 	if got := m.input.Value(); got != want {
 		t.Errorf("after tab: input wanted %q got %q", want, got)
@@ -236,13 +236,13 @@ func TestModelScreen_TypingResetsCursor(t *testing.T) {
 		},
 	})
 	// Move cursor down.
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = next.(modelModel)
 	if m.cursor != 0 {
 		t.Fatalf("setup: cursor should be 0, got %d", m.cursor)
 	}
 	// Type a character.
-	next, _ = m.Update(tea.KeyMsg{Runes: []rune{'q'}, Type: tea.KeyRunes})
+	next, _ = m.Update(tea.KeyPressMsg{Text: "q"})
 	m = next.(modelModel)
 	if m.cursor != -1 {
 		t.Errorf("typing should reset cursor to -1; got %d", m.cursor)
@@ -277,15 +277,15 @@ func TestModelScreen_HappyPathThreeProviders(t *testing.T) {
 		},
 	})
 	for i := 0; i < 3; i++ {
-		view := m.View()
+		view := m.View().Content
 		if strings.Contains(view, "advancing") {
 			t.Fatalf("iter %d: shouldn't have advanced yet:\n%s", i, view)
 		}
-		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		m = next.(modelModel)
 	}
 	// After 3 enters the model is past the end; View should be safe.
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "advancing") {
 		t.Errorf("expected 'advancing' on final frame, got %q", out)
 	}

@@ -18,7 +18,7 @@ func TestModelDropdown_RendersPricingColumns(t *testing.T) {
 			"anthropic": {APIKey: "x"},
 		},
 	})
-	out := stripStyle(m.View())
+	out := stripStyle(m.View().Content)
 	for _, want := range []string{"$3", "$15", "200K"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("dropdown should render %q somewhere; got:\n%s", want, out)
@@ -35,7 +35,7 @@ func TestModelDropdown_OllamaRendersFreePrice(t *testing.T) {
 			"ollama": {BaseURL: "http://localhost:11434"},
 		},
 	})
-	out := stripStyle(m.View())
+	out := stripStyle(m.View().Content)
 	if !strings.Contains(out, "$0 / $0") {
 		t.Errorf("ollama row should render $0 / $0; got:\n%s", out)
 	}

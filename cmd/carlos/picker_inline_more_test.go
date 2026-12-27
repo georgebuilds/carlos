@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/frame"
 	"github.com/georgebuilds/carlos/internal/theme"
@@ -19,7 +19,7 @@ func TestInlinePicker_InitReturnsNil(t *testing.T) {
 
 func TestInlinePicker_UnknownKeyIsNoop(t *testing.T) {
 	m := newInlinePickerModel("carlos", "x", threeFrames(), theme.Palette{})
-	upd, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	upd, cmd := m.Update(tea.KeyPressMsg{Text: "x"})
 	if cmd != nil {
 		t.Errorf("unknown key should not return a cmd; got %T", cmd)
 	}
@@ -53,7 +53,7 @@ func TestInlinePicker_RenderRowMissingGlyphFallsBack(t *testing.T) {
 	}
 	m := newInlinePickerModel("carlos", "x", cfg, theme.Palette{})
 	m.width = 80
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "noglyph") {
 		t.Errorf("frame name should render: %s", out)
 	}
@@ -69,7 +69,7 @@ func TestInlinePicker_RenderVerticalMissingGlyphFallsBack(t *testing.T) {
 	}
 	m := newInlinePickerModel("carlos", "q", cfg, theme.Palette{})
 	m.width = 40 // vertical layout
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "alpha") {
 		t.Errorf("alpha missing in vertical: %s", out)
 	}
@@ -88,7 +88,7 @@ func TestInlinePicker_TenthFrameUsesMidDotNumeral(t *testing.T) {
 	}
 	m := newInlinePickerModel("carlos", "q", cfg, theme.Palette{})
 	m.width = 120
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "·") {
 		t.Errorf("expected mid-dot numeral for tenth frame: %s", out)
 	}
@@ -96,7 +96,7 @@ func TestInlinePicker_TenthFrameUsesMidDotNumeral(t *testing.T) {
 	// overflow sentinel kicks in. We just confirm the layout still
 	// renders the visible window.
 	m.width = 40
-	outV := m.View()
+	outV := m.View().Content
 	if !strings.Contains(outV, "f0") {
 		t.Errorf("vertical missing first frame: %s", outV)
 	}
@@ -127,7 +127,7 @@ func TestInlinePicker_StdinIsTTYUnderTestIsFalse(t *testing.T) {
 func TestInlinePicker_ViewZeroWidthFallback(t *testing.T) {
 	m := newInlinePickerModel("carlos", "x", threeFrames(), theme.Palette{})
 	// width == 0 hits the "w = 80" branch.
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "personal") {
 		t.Errorf("zero-width view should still render: %s", out)
 	}
@@ -137,13 +137,13 @@ func TestInlinePicker_UpFromNonZeroDecrements(t *testing.T) {
 	// The up-key body is only reachable when cursor > 0.
 	m := newInlinePickerModel("carlos", "x", threeFrames(), theme.Palette{})
 	// Walk down once.
-	upd, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	upd, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = upd.(inlinePickerModel)
 	if m.cursor != 1 {
 		t.Fatalf("expected cursor=1 after down; got %d", m.cursor)
 	}
 	// Now up -- body fires.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	upd, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	m = upd.(inlinePickerModel)
 	if m.cursor != 0 {
 		t.Errorf("expected cursor=0 after up; got %d", m.cursor)

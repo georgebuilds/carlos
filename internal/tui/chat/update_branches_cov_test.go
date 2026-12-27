@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/frame"
@@ -39,7 +39,7 @@ func TestUpdate_CtrlFOpensFrameSwitcher(t *testing.T) {
 	if m.frameSwitcherOv.active {
 		t.Fatal("switcher should start closed")
 	}
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlF})
+	updated, cmd := m.Update(tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
 	m = updated.(*Model)
 	if !m.frameSwitcherOv.active {
 		t.Error("ctrl+f with an active frame should open the switcher")
@@ -60,7 +60,7 @@ func TestUpdate_CtrlFNoFrameIsNoOp(t *testing.T) {
 	if m.frame.Active != "" {
 		t.Skip("default model unexpectedly has an active frame")
 	}
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlF})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl})
 	m = updated.(*Model)
 	if m.frameSwitcherOv.active {
 		t.Error("ctrl+f with no active frame must not open the switcher")
@@ -75,7 +75,7 @@ func TestUpdate_CtrlOOpensModeSwitcher(t *testing.T) {
 		Available: []string{"personal", "work"},
 		Mode:      "tight",
 	})
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
 	m = updated.(*Model)
 	if !m.modeSwitcherOv.active {
 		t.Error("ctrl+o with an active frame should open the mode switcher")
@@ -92,7 +92,7 @@ func TestUpdate_CtrlJTogglesJobsOverlay(t *testing.T) {
 	m.jobsOv.filter = "stale"
 	m.jobsOv.filterMode = true
 
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlJ})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
 	m = updated.(*Model)
 	if !m.jobsOv.active {
 		t.Fatal("ctrl+j should open the jobs overlay")
@@ -102,7 +102,7 @@ func TestUpdate_CtrlJTogglesJobsOverlay(t *testing.T) {
 			m.jobsOv.cursor, m.jobsOv.filter, m.jobsOv.filterMode)
 	}
 	// Second press closes it.
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlJ})
+	updated, _ = m.Update(tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
 	m = updated.(*Model)
 	if m.jobsOv.active {
 		t.Error("second ctrl+j should close the jobs overlay")
@@ -113,7 +113,7 @@ func TestUpdate_CtrlJTogglesJobsOverlay(t *testing.T) {
 // wired usershell manager.
 func TestUpdate_CtrlJNoManagerIsNoOp(t *testing.T) {
 	m := updateModel(t)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlJ})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
 	m = updated.(*Model)
 	if m.jobsOv.active {
 		t.Error("ctrl+j with no manager should not open the overlay")
@@ -130,7 +130,7 @@ func TestUpdate_CtrlLMutesCwdHint(t *testing.T) {
 		MatchCwd:  func(string) string { return "work" },
 	})
 	m.footerHint = "you are in /tmp which matches frame `work`."
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlL})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: 'l', Mod: tea.ModCtrl})
 	m = updated.(*Model)
 	if !m.hintsLocked {
 		t.Error("ctrl+l should lock cwd hints for the session")
@@ -147,7 +147,7 @@ func TestUpdate_CtrlLNoMatchCwdIsNoOp(t *testing.T) {
 		Active:    "work",
 		Available: []string{"work"},
 	})
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlL})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: 'l', Mod: tea.ModCtrl})
 	m = updated.(*Model)
 	if m.hintsLocked {
 		t.Error("ctrl+l with no MatchCwd should not lock hints")
@@ -160,7 +160,7 @@ func TestUpdate_CtrlLNoMatchCwdIsNoOp(t *testing.T) {
 func TestUpdate_ShowHelpDismissesOnNextKey(t *testing.T) {
 	m := updateModel(t)
 	m.openHelp()
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	updated, cmd := m.Update(tea.KeyPressMsg{Text: "x"})
 	m = updated.(*Model)
 	if m.helpOv.active {
 		t.Error("a keystroke should dismiss the help panel")
@@ -182,7 +182,7 @@ func TestUpdate_ReadOnlyEnterIsNoOp(t *testing.T) {
 	m := New(log, agentID, NewMemTextSource(), WithReadOnly())
 	m = drive(t, m, 120, 30)
 	before := len(m.transcript)
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = updated.(*Model)
 	if cmd != nil {
 		t.Errorf("read-only enter should be a no-op; got cmd %T", cmd)
@@ -202,7 +202,7 @@ func TestUpdate_ReadOnlyArrowScrollsViewport(t *testing.T) {
 	m := New(log, agentID, NewMemTextSource(), WithReadOnly())
 	m = drive(t, m, 120, 30)
 	// Should not panic and should not quit.
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = updated.(*Model)
 	if m.quitting {
 		t.Error("read-only down-arrow should not quit")
@@ -216,7 +216,7 @@ func TestUpdate_TypingClearsStatusAndStartupNotices(t *testing.T) {
 	m := updateModel(t)
 	m.status = "stale echo"
 	m.startupNotices = []string{"notice one"}
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("h")})
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "h"})
 	m = updated.(*Model)
 	if m.status != "" {
 		t.Errorf("typing should clear the status echo; got %q", m.status)
@@ -240,7 +240,7 @@ func TestUpdate_ApprovalAllowAlways(t *testing.T) {
 		Tool:  "bash",
 		reply: reply,
 	})
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")})
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "a"})
 	m = updated.(*Model)
 	if m.approvalOv.pending != nil {
 		t.Error("'a' should clear the pending approval")
@@ -260,7 +260,7 @@ func TestUpdate_ApprovalAllowAlways(t *testing.T) {
 func TestUpdate_ApprovalSwallowsStrayKeys(t *testing.T) {
 	m := updateModel(t)
 	m.openApproval(&ApprovalRequest{Tool: "bash"})
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("z")})
+	updated, cmd := m.Update(tea.KeyPressMsg{Text: "z"})
 	m = updated.(*Model)
 	if cmd != nil {
 		t.Errorf("stray key during approval should be swallowed; got cmd %T", cmd)
@@ -317,7 +317,7 @@ func TestUpdate_CtrlAtBackgroundsShellSubmission(t *testing.T) {
 	m.usershell = minimalManager(t)
 	defer m.usershell.Close()
 	m.ta.SetValue("!echo hi")
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlAt})
+	updated, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Mod: tea.ModCtrl})
 	m = updated.(*Model)
 	if cmd == nil {
 		t.Fatal("ctrl+@ on a shell-prefixed composer should submit a background job")
@@ -334,7 +334,7 @@ func TestUpdate_CtrlAtNonShellFallsThrough(t *testing.T) {
 	m.usershell = minimalManager(t)
 	defer m.usershell.Close()
 	m.ta.SetValue("just text")
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlAt})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Mod: tea.ModCtrl})
 	m = updated.(*Model)
 	// The value should be untouched (no submission happened).
 	if m.ta.Value() != "just text" {
@@ -346,7 +346,7 @@ func TestUpdate_CtrlAtNonShellFallsThrough(t *testing.T) {
 // branch inside Update (distinct from the direct chatHistoryUp tests).
 func TestUpdate_UpWalksChatHistory(t *testing.T) {
 	m := newHistoryModel(t, "first message", "second message")
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	m = updated.(*Model)
 	if m.ta.Value() != "second message" {
 		t.Errorf("up should recall the most recent message; got %q", m.ta.Value())
@@ -361,7 +361,7 @@ func TestUpdate_UpShellHistoryWhenShellPrefixed(t *testing.T) {
 	_ = hist.Add("ls -la")
 	m.shellHistory = hist
 	m.ta.SetValue("!")
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	m = updated.(*Model)
 	if m.ta.Value() != "!ls -la" {
 		t.Errorf("up in shell mode should recall shell history with bang prefix; got %q", m.ta.Value())
@@ -455,9 +455,9 @@ func TestUpdate_DownShellHistoryNext(t *testing.T) {
 	m.shellHistory = hist
 	m.ta.SetValue("!")
 	// Walk up twice to reach an older entry, then down to come back.
-	m.Update(tea.KeyMsg{Type: tea.KeyUp})
-	m.Update(tea.KeyMsg{Type: tea.KeyUp})
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = updated.(*Model)
 	if !strings.HasPrefix(m.ta.Value(), "!") {
 		t.Errorf("down in shell mode should keep the bang prefix; got %q", m.ta.Value())
@@ -472,7 +472,7 @@ func TestUpdate_CtrlCDuringApprovalDeniesAndQuits(t *testing.T) {
 	defer m.approver.Close()
 	reply := make(chan ApprovalDecision, 1)
 	m.openApproval(&ApprovalRequest{Tool: "bash", reply: reply})
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	updated, cmd := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	m = updated.(*Model)
 	if !m.quitting {
 		t.Error("ctrl+c during approval should set quitting")
@@ -510,7 +510,7 @@ func TestUpdate_FirstTrustYesDrainsQueuedCmds(t *testing.T) {
 	m = drive(t, m, 120, 30)
 	m.openFirstTrustPrompt()
 
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("y")})
+	updated, cmd := m.Update(tea.KeyPressMsg{Text: "y"})
 	m = updated.(*Model)
 	if m.firstTrustOv.active {
 		t.Error("'y' should dismiss the first-trust prompt")
@@ -527,7 +527,7 @@ func TestUpdate_FirstTrustYesDrainsQueuedCmds(t *testing.T) {
 func TestUpdate_FirstTrustNoDismisses(t *testing.T) {
 	m := updateModel(t)
 	m.openFirstTrustPrompt()
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("n")})
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "n"})
 	m = updated.(*Model)
 	if m.firstTrustOv.active {
 		t.Error("'n' should dismiss the first-trust prompt")
@@ -544,7 +544,7 @@ func TestUpdate_FrameSwitcherKeyRoutedWhileOpen(t *testing.T) {
 	})
 	m.openFrameSwitcher()
 	before := m.frameSwitcherOv.cursor
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRight})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 	m = updated.(*Model)
 	if m.frameSwitcherOv.cursor == before {
 		t.Errorf("right-arrow should move the switcher cursor while open; stayed at %d", before)
@@ -564,7 +564,7 @@ func TestUpdate_ModeSwitcherKeyRoutedWhileOpen(t *testing.T) {
 	})
 	m.openModeSwitcher()
 	before := m.modeSwitcherOv.cursor
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = updated.(*Model)
 	if m.modeSwitcherOv.cursor == before && m.ta.Value() != "" {
 		t.Errorf("mode switcher should consume the nav key; cursor %d, composer %q",
@@ -581,7 +581,7 @@ func TestUpdate_PermsKeyRoutedWhileOpen(t *testing.T) {
 	m := updateModel(t)
 	m.openPermsOverlay()
 	// Tab cycles the perms tab; it should be consumed by the overlay.
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	m = updated.(*Model)
 	if m.ta.Value() != "" {
 		t.Errorf("perms overlay key must not reach the composer; got %q", m.ta.Value())
@@ -598,7 +598,7 @@ func TestUpdate_ResumeKeyRoutedWhileOpen(t *testing.T) {
 		{ID: "01HV0000000000000000RES011", Preview: "b"},
 	}
 	m.overlays.Push(&m.resumeOv)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = updated.(*Model)
 	if m.ta.Value() != "" {
 		t.Errorf("resume overlay key must not reach the composer; got %q", m.ta.Value())
@@ -614,7 +614,7 @@ func TestUpdate_NewFrameKeyRoutedWhileOpen(t *testing.T) {
 		AddFrame:  func(frame.Frame) error { return nil },
 	})
 	m.openNewFrameWizard("")
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "x"})
 	m = updated.(*Model)
 	// The wizard's name field should capture the keystroke, not the composer.
 	if m.ta.Value() != "" {

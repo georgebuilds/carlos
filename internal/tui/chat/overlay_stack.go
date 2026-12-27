@@ -3,7 +3,7 @@ package chat
 import (
 	"sort"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // OverlayID uniquely identifies each overlay type managed by overlayStack.
@@ -45,7 +45,7 @@ type Overlay interface {
 	ID() OverlayID
 	Priority() OverlayPriority
 	Active(m *Model) bool
-	HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool)
+	HandleKey(m *Model, msg tea.KeyPressMsg) (tea.Cmd, bool)
 	View(m *Model, width, height int) string
 	Close(m *Model) tea.Cmd
 }
@@ -164,7 +164,7 @@ func (o *helpOverlay) ID() OverlayID             { return OverlayHelp }
 func (o *helpOverlay) Priority() OverlayPriority { return PriorityModal }
 func (o *helpOverlay) Active(_ *Model) bool      { return o.active }
 
-func (o *helpOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+func (o *helpOverlay) HandleKey(m *Model, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	if msg.String() == "ctrl+c" {
 		return nil, false
 	}

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // TestPostUpdateScrub_CleansLeakedMouseReportInComposer covers the
@@ -27,7 +27,7 @@ func TestPostUpdateScrub_CleansLeakedMouseReportInComposer(t *testing.T) {
 	// sanitizer). Routed through the chat Update so it lands in the
 	// textarea value, where the post-update termscrub.Scrub catches it.
 	leak := "[<64;96;7M"
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(leak), Paste: true})
+	updated, _ := m.Update(tea.PasteMsg{Content: leak})
 	m = updated.(*Model)
 
 	if got := m.ta.Value(); strings.Contains(got, "[<") || got != "" {
@@ -48,7 +48,7 @@ func TestPostUpdateScrub_KeepsRealTextAroundLeak(t *testing.T) {
 	// Paste=true so the global filter passes the burst untouched and we
 	// exercise the textarea-value scrub specifically.
 	mixed := "hello [<0;1;2M world"
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(mixed), Paste: true})
+	updated, _ := m.Update(tea.PasteMsg{Content: mixed})
 	m = updated.(*Model)
 
 	got := m.ta.Value()
@@ -71,19 +71,19 @@ func TestStartupNotices_DismissedOnKeystroke(t *testing.T) {
 	m := New(log, agentID, NewMemTextSource(), WithStartupNotices(notices))
 	m = drive(t, m, 100, 30)
 
-	if !strings.Contains(m.View(), notices[0]) {
+	if !strings.Contains(m.View().Content, notices[0]) {
 		t.Fatalf("precondition: notice should render before any keystroke")
 	}
 
 	// A single typed rune dismisses the banner.
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("h")})
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "h"})
 	m = updated.(*Model)
 
 	if len(m.startupNotices) != 0 {
 		t.Errorf("startupNotices should be cleared after a keystroke; got %v", m.startupNotices)
 	}
-	if strings.Contains(m.View(), notices[0]) {
-		t.Errorf("dismissed notice still in View:\n%s", m.View())
+	if strings.Contains(m.View().Content, notices[0]) {
+		t.Errorf("dismissed notice still in View:\n%s", m.View().Content)
 	}
 }
 
@@ -102,7 +102,7 @@ func TestWithStartupNotices_RendersInView(t *testing.T) {
 	m := New(log, agentID, NewMemTextSource(), WithStartupNotices(notices))
 	m = drive(t, m, 100, 30)
 
-	view := m.View()
+	view := m.View().Content
 	for _, n := range notices {
 		if !strings.Contains(view, n) {
 			t.Errorf("startup notice %q not found in View output", n)

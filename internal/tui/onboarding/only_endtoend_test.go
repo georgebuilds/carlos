@@ -4,15 +4,15 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/config"
 )
 
 // keyEnter is a small helper so the table tests stay readable.
-func keyEnter() tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyEnter} }
-func keyRune(r rune) tea.KeyMsg {
-	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}
+func keyEnter() tea.KeyPressMsg { return tea.KeyPressMsg{Code: tea.KeyEnter} }
+func keyRune(r rune) tea.KeyPressMsg {
+	return tea.KeyPressMsg{Text: string(r)}
 }
 
 // driveFlow feeds a sequence of key messages into the Flow's Update,
@@ -125,7 +125,7 @@ func TestOnly_DaemonPreloadedViewShowsKeepCurrent(t *testing.T) {
 		Only:           true,
 		ExistingConfig: cfg,
 	})
-	view := f.daemon.View()
+	view := f.daemon.View().Content
 	if !strings.Contains(view, "currently enabled") {
 		t.Errorf("preloaded view should say 'currently enabled'; got:\n%s", view)
 	}
@@ -140,7 +140,7 @@ func TestOnly_DaemonFreshOnboardingNotPreloaded(t *testing.T) {
 	if f.daemon.preloaded {
 		t.Error("fresh onboarding should not preload daemon")
 	}
-	view := f.daemon.View()
+	view := f.daemon.View().Content
 	if strings.Contains(view, "currently enabled") || strings.Contains(view, "currently disabled") {
 		t.Errorf("fresh view should NOT reference current state; got:\n%s", view)
 	}

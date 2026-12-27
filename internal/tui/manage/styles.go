@@ -1,7 +1,8 @@
 package manage
 
 import (
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
+	"image/color"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/theme"
@@ -20,16 +21,16 @@ import (
 //
 // init() seeds with autodetect defaults; main() overrides at startup.
 var (
-	colorBrand  lipgloss.Color
-	colorAccent lipgloss.Color
-	colorMuted  lipgloss.Color
-	colorWarn   lipgloss.Color
-	colorOK     lipgloss.Color
-	colorErr    lipgloss.Color
-	colorErrHi  lipgloss.Color
-	colorCyan   lipgloss.Color
-	colorAgent  lipgloss.Color
-	colorSubtle lipgloss.Color
+	colorBrand  color.Color
+	colorAccent color.Color
+	colorMuted  color.Color
+	colorWarn   color.Color
+	colorOK     color.Color
+	colorErr    color.Color
+	colorErrHi  color.Color
+	colorCyan   color.Color
+	colorAgent  color.Color
+	colorSubtle color.Color
 )
 
 func init() {
@@ -70,7 +71,7 @@ const (
 //
 // Color is never the sole signal - the badge always prints the state
 // name in brackets. The color is just the accelerator.
-func stateColor(s agent.State) lipgloss.Color {
+func stateColor(s agent.State) color.Color {
 	switch s {
 	case agent.StateSpawning, agent.StateQueued:
 		return colorMuted

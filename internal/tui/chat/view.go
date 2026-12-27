@@ -2,12 +2,14 @@ package chat
 
 import (
 	"fmt"
+	"image/color"
 	"sort"
 	"strings"
 	"time"
 
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/charmbracelet/glamour"
-	"github.com/charmbracelet/lipgloss"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/frame"
@@ -22,7 +24,7 @@ import (
 //
 // Slice-1e-commit-1 is read-only: there is no input line. Subsequent
 // commits drop a textarea between the transcript and the footer.
-func (m *Model) View() string {
+func (m *Model) View() tea.View {
 	// Slice 9f: first-frame checkpoint. Deferred so the stamp lands
 	// after the frame is composed (any markdown/glamour cost in this
 	// first render is included), immediately before the renderer
@@ -32,9 +34,12 @@ func (m *Model) View() string {
 		m.firstRenderHook = nil
 		defer h()
 	}
+	view := tea.View{AltScreen: true}
 	if m.quitting {
-		// Bubbletea will Print() the View on quit; leave a clean line.
-		return ""
+		return view
+	}
+	if !m.mouseOff {
+		view.MouseMode = tea.MouseModeCellMotion
 	}
 
 	w, h := m.width, m.height
@@ -42,32 +47,36 @@ func (m *Model) View() string {
 		w, h = 100, 30
 	}
 	if w < minTermWidth || h < minTermHeight {
-		return lipgloss.NewStyle().Foreground(colorMuted).Render(
+		view.SetContent(lipgloss.NewStyle().Foreground(colorMuted).Render(
 			fmt.Sprintf("carlos chat needs at least %dx%d. Current: %dx%d.",
-				minTermWidth, minTermHeight, w, h))
+				minTermWidth, minTermHeight, w, h)))
+		return view
 	}
 
 	border := lipgloss.NewStyle().
 		Border(lipgloss.NormalBorder()).
 		BorderForeground(colorAccent).
-		Width(w-2).
-		Height(h-2).
+		Width(w).
+		Height(h).
 		Padding(0, 1)
 
-	// border.GetWidth() is Width set above (w - 2) - the inner area
-	// INCLUDING the outer padding. The 2-col horizontal padding eats
-	// columns that children can't render into, so we subtract them
-	// before handing the width down. Header/footer used to overflow
-	// silently because they were narrow enough to fit anyway; the
-	// new approval box exposes the bug because it's full-width.
-	innerW := border.GetWidth() - 2
-	inner := m.renderInner(innerW, border.GetHeight())
-	return border.Render(inner)
+	innerW := w - border.GetHorizontalFrameSize()
+	innerH := h - border.GetVerticalFrameSize()
+	inner, cursor := m.renderInner(innerW, innerH)
+	if cursor != nil {
+		cursor.X += border.GetBorderLeftSize() + border.GetPaddingLeft()
+		cursor.Y += border.GetBorderTopSize()
+		if cursor.X < w-1 && cursor.Y < h-1 {
+			view.Cursor = cursor
+		}
+	}
+	view.SetContent(border.Render(inner))
+	return view
 }
 
 // renderInner stacks header + transcript viewport + (optional) input +
 // footer inside the border's inner box.
-func (m *Model) renderInner(innerW, innerH int) string {
+func (m *Model) renderInner(innerW, innerH int) (string, *tea.Cursor) {
 	header := m.renderHeader(innerW)
 	footer := m.renderFooter(innerW)
 	headerH := lipgloss.Height(header)
@@ -138,8 +147,8 @@ func (m *Model) renderInner(innerW, innerH int) string {
 			transcriptW = 30
 		}
 	}
-	m.vp.Width = transcriptW
-	m.vp.Height = transcriptH
+	m.vp.SetWidth(transcriptW)
+	m.vp.SetHeight(transcriptH)
 	m.rerenderViewport()
 
 	transcriptBody := m.vp.View()
@@ -155,14 +164,21 @@ func (m *Model) renderInner(innerW, innerH int) string {
 	if overlayView != "" {
 		parts = append(parts, overlayView)
 	}
+	var cursor *tea.Cursor
 	if !m.readOnly {
 		parts = append(parts, input)
+		if m.overlays.Top(m) == nil {
+			cursor = m.composerCursor()
+			if cursor != nil {
+				cursor.Y += headerH + lipgloss.Height(transcriptBody) + inputH - taHeight(m)
+			}
+		}
 	}
 	if showFallback {
 		parts = append(parts, renderChildrenFallbackLine(m.childrenSnap, innerW))
 	}
 	parts = append(parts, footer)
-	return lipgloss.JoinVertical(lipgloss.Left, parts...)
+	return lipgloss.JoinVertical(lipgloss.Left, parts...), cursor
 }
 
 // childrenPanelSeparator paints the single-column dim divider between
@@ -315,7 +331,7 @@ const modeDiamondGlyph = "⬥"
 // header row (and other chrome surfaces). Rendered fresh on every
 // call so it tracks the live palette: an earlier var-at-init-time
 // version cached the rendering when `colorSubtle` was still the
-// zero-value lipgloss.Color, which meant the dot shipped to the
+// zero-value color.Color, which meant the dot shipped to the
 // terminal without ANSI styling for the entire process lifetime
 // regardless of what ApplyPalette later set the subtle slot to.
 func framePillSep() string {
@@ -345,7 +361,7 @@ func framePill(f FrameUI) string {
 func isNoColor() bool {
 	// colorAccent is rendered by the theme package which already honours
 	// NO_COLOR - if the accent has no foreground, we're monochrome.
-	return colorAccent == ""
+	return colorAccent == nil
 }
 
 // headerState reads the projection for the active agent. If the agent
@@ -402,7 +418,7 @@ func displayModelName(model string) string {
 // itself carries identity, so a NO_COLOR terminal still distinguishes
 // states by shape - the same accessibility win the previous design
 // got from its label.
-func stateBadgeColor(s agent.State) lipgloss.Color {
+func stateBadgeColor(s agent.State) color.Color {
 	switch s {
 	case agent.StateAwaitingInput, agent.StateBlocked, agent.StateOrphaned:
 		return colorWarn
@@ -945,7 +961,7 @@ func footerTip(readOnly bool) string {
 	return "type /help for commands"
 }
 
-func statusColor(k statusKind) lipgloss.Color {
+func statusColor(k statusKind) color.Color {
 	switch k {
 	case statusError:
 		return colorWarn
@@ -967,7 +983,7 @@ func statusColor(k statusKind) lipgloss.Color {
 // the next textTick yanking them back down. Standard `tail -f` /
 // `less +F` idiom.
 func (m *Model) rerenderViewport() {
-	if m.vp.Width == 0 {
+	if m.vp.Width() == 0 {
 		return
 	}
 	wasAtBottom := m.vp.AtBottom()
@@ -976,16 +992,16 @@ func (m *Model) rerenderViewport() {
 		// Fresh session or post-/clear. Render a centered welcome
 		// instead of an empty viewport so the first frame feels
 		// inviting and the user knows what to do.
-		content = renderEmptyState(m.userName, m.vp.Width, m.vp.Height, m.readOnly)
+		content = renderEmptyState(m.userName, m.vp.Width(), m.vp.Height(), m.readOnly)
 	} else {
 		var thinking string
 		if m.isThinking() {
-			thinking = renderThinkingRow(m.thinkingTick, m.thinkingElapsed(), m.vp.Width)
+			thinking = renderThinkingRow(m.thinkingTick, m.thinkingElapsed(), m.vp.Width())
 		}
-		md := m.ensureMarkdown(m.vp.Width)
+		md := m.ensureMarkdown(m.vp.Width())
 		// liveReveal gates the streaming buffer behind the typewriter
 		// cursor (slice 9b); sealed transcript entries render in full.
-		content = composeTranscript(m.transcript, m.liveReveal(m.source.Get(m.agentID)), thinking, md, m.childrenSnap, m.vp.Width, m.expandTools)
+		content = composeTranscript(m.transcript, m.liveReveal(m.source.Get(m.agentID)), thinking, md, m.childrenSnap, m.vp.Width(), m.expandTools)
 	}
 	m.vp.SetContent(content)
 	if wasAtBottom {
@@ -998,7 +1014,7 @@ func (m *Model) rerenderViewport() {
 // any setup error so the assistant-message renderer falls back to the
 // plain avatar block — markdown is a nicety, not a hard requirement.
 func (m *Model) ensureMarkdown(width int) *glamour.TermRenderer {
-	if m.markdown != nil && m.markdownWidth == width {
+	if m.markdown != nil && m.markdownWidth == width && m.markdownStyle == glamourStyle {
 		return m.markdown
 	}
 	r, err := newMarkdownRenderer(width)
@@ -1008,6 +1024,7 @@ func (m *Model) ensureMarkdown(width int) *glamour.TermRenderer {
 		return nil
 	}
 	m.markdown = r
+	m.markdownStyle = glamourStyle
 	m.markdownWidth = width
 	return r
 }
@@ -1325,7 +1342,7 @@ func renderEntry(e transcriptEntry, md *glamour.TermRenderer, snaps []ChildSnaps
 // Width math: avatar (typically 2 cells for an emoji) + ": " = 4
 // visual cells. The text body wraps to width - indent; subsequent
 // lines get `indent` spaces prepended so the gutter is preserved.
-func renderAvatarBlock(avatar, colon, text string, textColor lipgloss.Color, width int) string {
+func renderAvatarBlock(avatar, colon, text string, textColor color.Color, width int) string {
 	prefixPlain := avatar + ": "
 	indent := lipgloss.Width(prefixPlain)
 	wrapW := width - indent

@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 	"github.com/georgebuilds/carlos/internal/config"
 	"github.com/georgebuilds/carlos/internal/notes"
 	"github.com/georgebuilds/knopher/okf"
@@ -17,11 +17,11 @@ func TestVaultScreen_FreshDefaultScaffoldsOKFv03Bundle(t *testing.T) {
 	t.Setenv("HOME", tmp)
 
 	m := newVaultModel()
-	if !strings.Contains(m.View(), "OKF v0.3") {
-		t.Errorf("expected OKF v0.3 badge in View, got:\n%s", m.View())
+	if !strings.Contains(m.View().Content, "OKF v0.3") {
+		t.Errorf("expected OKF v0.3 badge in View, got:\n%s", m.View().Content)
 	}
 
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("expected nextScreen cmd")
 	}
@@ -67,12 +67,12 @@ func TestVaultScreen_ExistingObsidianDetectedNonDestructively(t *testing.T) {
 	}
 
 	m := newVaultModelWithInitial(obsDir)
-	view := m.View()
+	view := m.View().Content
 	if !strings.Contains(view, "legacy Obsidian") || !strings.Contains(view, "carlos notes migrate") {
 		t.Errorf("expected deprecation guidance in View, got:\n%s", view)
 	}
 
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("expected nextScreen cmd")
 	}
@@ -97,10 +97,10 @@ func TestVaultScreen_ExistingOKFBundleAttachedWithoutOverwriting(t *testing.T) {
 	}
 
 	m := newVaultModelWithInitial(okfDir)
-	if !strings.Contains(m.View(), "existing bundle detected") {
-		t.Errorf("expected existing OKF badge, got:\n%s", m.View())
+	if !strings.Contains(m.View().Content, "existing bundle detected") {
+		t.Errorf("expected existing OKF badge, got:\n%s", m.View().Content)
 	}
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	vr := cmd().(nextScreenMsg).payload.(vaultResult)
 	if vr.format != notes.FormatOKF {
 		t.Errorf("format = %q, want okf", vr.format)

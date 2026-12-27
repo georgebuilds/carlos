@@ -17,9 +17,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/clipboard"
@@ -45,7 +43,7 @@ func pngBytes(t *testing.T, w, h int) []byte {
 
 // ctrlV is the key the bubbles textarea binds to text paste; the I-3
 // intercept must win when an image is on the clipboard.
-func ctrlV() tea.KeyMsg { return tea.KeyMsg{Type: tea.KeyCtrlV} }
+func ctrlV() tea.KeyPressMsg { return tea.KeyPressMsg{Code: 'v', Mod: tea.ModCtrl} }
 
 // seedAgentRow inserts the agents-table row WriteArtifact's FK needs
 // (production always has one via ensureDefaultAgent; the chat-side
@@ -241,7 +239,7 @@ func TestUpdate_CtrlVLogWithoutArtifactsFails(t *testing.T) {
 func TestUpdate_CtrlVWhileSlashSuggestOpen(t *testing.T) {
 	fake := &clipboard.Fake{Image: pngBytes(t, 1, 1)}
 	m := newImageModel(t, "01HV00000000000000000I3006", fake)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/mo")})
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "/mo"})
 	m = updated.(*Model)
 	m, _ = sendCtrlV(t, m)
 	chips := m.composer.Chips()
@@ -252,7 +250,7 @@ func TestUpdate_CtrlVWhileSlashSuggestOpen(t *testing.T) {
 	if got := m.ta.Value(); got != want {
 		t.Errorf("value = %q, want %q", got, want)
 	}
-	_ = m.View() // band + chip render together without panicking
+	_ = m.View().Content // band + chip render together without panicking
 }
 
 // underlineSGRRe matches an SGR sequence carrying a standalone "4"
@@ -260,21 +258,10 @@ func TestUpdate_CtrlVWhileSlashSuggestOpen(t *testing.T) {
 // color params are 3x/9x codes and a bare 4 is unambiguous.
 var underlineSGRRe = regexp.MustCompile(`\x1b\[(?:[0-9]+;)*4(?:;[0-9]+)*m`)
 
-// withANSIProfile pins lipgloss to the 16-color profile for style
-// assertions (go test's non-TTY stdout otherwise downgrades every
-// style to plain text) and restores the prior profile after.
-func withANSIProfile(t *testing.T) {
-	t.Helper()
-	prev := lipgloss.ColorProfile()
-	lipgloss.SetColorProfile(termenv.ANSI)
-	t.Cleanup(func() { lipgloss.SetColorProfile(prev) })
-}
-
 // TestRenderChip_VisionGateUnderline pins the gate treatment at the
 // chip level: gated image chips render underlined in colorWarn, plain
 // content identical either way; paste chips never gate.
 func TestRenderChip_VisionGateUnderline(t *testing.T) {
-	withANSIProfile(t)
 	warned := renderChip(agent.AttachmentImage, "shot", true)
 	normal := renderChip(agent.AttachmentImage, "shot", false)
 	if !underlineSGRRe.MatchString(warned) {
@@ -297,7 +284,6 @@ func TestRenderChip_VisionGateUnderline(t *testing.T) {
 // provider's capability (a /model swap) flips the chip treatment with
 // no re-insert.
 func TestRenderComposerInput_VisionGateResolvesLive(t *testing.T) {
-	withANSIProfile(t)
 	vision := true
 	fake := &clipboard.Fake{Image: pngBytes(t, 1, 1)}
 	m := newImageModel(t, "01HV00000000000000000I3007", fake,
@@ -446,7 +432,7 @@ func TestModel_ImagePasteSubmitAndReplay(t *testing.T) {
 	m := New(log, agentID, NewMemTextSource(), WithClipboard(&clipboard.Fake{Image: data}))
 	m = drive(t, m, 120, 30)
 
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("see: ")})
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "see: "})
 	m = updated.(*Model)
 	m, _ = sendCtrlV(t, m)
 	nick := m.composer.Chips()[0].Nickname
@@ -462,7 +448,7 @@ func TestModel_ImagePasteSubmitAndReplay(t *testing.T) {
 
 	fresh := New(log, agentID, NewMemTextSource())
 	fresh = drive(t, fresh, 120, 30)
-	view := stripANSI(fresh.View())
+	view := stripANSI(fresh.View().Content)
 	if strings.Contains(view, "‹i:") {
 		t.Errorf("raw image marker leaked into replayed transcript:\n%s", view)
 	}

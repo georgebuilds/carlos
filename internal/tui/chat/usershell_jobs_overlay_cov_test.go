@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/usershell"
 )
@@ -34,7 +34,7 @@ func TestJobsOverlay_DownUpClamp(t *testing.T) {
 	m := jobsModel(t, 3)
 	// Down past the end clamps at len-1 == 2.
 	for i := 0; i < 10; i++ {
-		_, _, handled := m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+		_, _, handled := m.handleJobsOverlayKey(tea.KeyPressMsg{Text: "j"})
 		if !handled {
 			t.Fatal("j should be handled by the overlay")
 		}
@@ -44,7 +44,7 @@ func TestJobsOverlay_DownUpClamp(t *testing.T) {
 	}
 	// Up past the top clamps at 0.
 	for i := 0; i < 10; i++ {
-		_, _, _ = m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
+		_, _, _ = m.handleJobsOverlayKey(tea.KeyPressMsg{Text: "k"})
 	}
 	if m.jobsOv.cursor != 0 {
 		t.Errorf("cursor should clamp at 0; got %d", m.jobsOv.cursor)
@@ -53,11 +53,11 @@ func TestJobsOverlay_DownUpClamp(t *testing.T) {
 
 func TestJobsOverlay_GAndShiftGJump(t *testing.T) {
 	m := jobsModel(t, 3)
-	_, _, _ = m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'G'}})
+	_, _, _ = m.handleJobsOverlayKey(tea.KeyPressMsg{Text: "G"})
 	if m.jobsOv.cursor != 2 {
 		t.Errorf("G should jump to last row (2); got %d", m.jobsOv.cursor)
 	}
-	_, _, _ = m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'g'}})
+	_, _, _ = m.handleJobsOverlayKey(tea.KeyPressMsg{Text: "g"})
 	if m.jobsOv.cursor != 0 {
 		t.Errorf("g should jump to first row; got %d", m.jobsOv.cursor)
 	}
@@ -67,7 +67,7 @@ func TestJobsOverlay_EscClosesAndResets(t *testing.T) {
 	m := jobsModel(t, 1)
 	m.jobsOv.filter = "x"
 	m.jobsOv.cursor = 0
-	_, _, handled := m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyEsc})
+	_, _, handled := m.handleJobsOverlayKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if !handled {
 		t.Fatal("esc should be handled")
 	}
@@ -78,7 +78,7 @@ func TestJobsOverlay_EscClosesAndResets(t *testing.T) {
 
 func TestJobsOverlay_CtrlCFallsThrough(t *testing.T) {
 	m := jobsModel(t, 1)
-	_, _, handled := m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyCtrlC})
+	_, _, handled := m.handleJobsOverlayKey(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	if handled {
 		t.Error("ctrl+c must fall through so the user can still quit")
 	}
@@ -87,24 +87,24 @@ func TestJobsOverlay_CtrlCFallsThrough(t *testing.T) {
 func TestJobsOverlay_FilterModeTyping(t *testing.T) {
 	m := jobsModel(t, 1)
 	// '/' enters filter mode.
-	_, _, _ = m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	_, _, _ = m.handleJobsOverlayKey(tea.KeyPressMsg{Text: "/"})
 	if !m.jobsOv.filterMode {
 		t.Fatal("'/' should enter filter mode")
 	}
 	// Type "sl" then space then "e".
-	_, _, _ = m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("sl")})
-	_, _, _ = m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeySpace})
-	_, _, _ = m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("e")})
+	_, _, _ = m.handleJobsOverlayKey(tea.KeyPressMsg{Text: "sl"})
+	_, _, _ = m.handleJobsOverlayKey(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+	_, _, _ = m.handleJobsOverlayKey(tea.KeyPressMsg{Text: "e"})
 	if m.jobsOv.filter != "sl e" {
 		t.Errorf("filter buffer = %q want 'sl e'", m.jobsOv.filter)
 	}
 	// Backspace trims one rune.
-	_, _, _ = m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	_, _, _ = m.handleJobsOverlayKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	if m.jobsOv.filter != "sl " {
 		t.Errorf("backspace failed; got %q", m.jobsOv.filter)
 	}
 	// Esc exits filter mode WITHOUT closing the overlay.
-	_, _, _ = m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyEsc})
+	_, _, _ = m.handleJobsOverlayKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if m.jobsOv.filterMode {
 		t.Error("esc in filter mode should leave filter mode")
 	}
@@ -116,7 +116,7 @@ func TestJobsOverlay_FilterModeTyping(t *testing.T) {
 func TestJobsOverlay_FilterEnterCommits(t *testing.T) {
 	m := jobsModel(t, 1)
 	m.jobsOv.filterMode = true
-	_, cmd, handled := m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd, handled := m.handleJobsOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if !handled {
 		t.Fatal("enter in filter mode should be handled")
 	}
@@ -134,7 +134,7 @@ func TestJobsOverlay_FilterEnterCommits(t *testing.T) {
 
 func TestJobsOverlay_UnknownKeySwallowed(t *testing.T) {
 	m := jobsModel(t, 1)
-	_, _, handled := m.handleJobsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("Z")})
+	_, _, handled := m.handleJobsOverlayKey(tea.KeyPressMsg{Text: "Z"})
 	if !handled {
 		t.Error("overlay should swallow unknown keys so they don't reach the textarea")
 	}
@@ -219,12 +219,12 @@ func TestJobsOverlay_CtrlJTogglesViaUpdate(t *testing.T) {
 	if m.jobsOv.active {
 		t.Fatal("precondition: jobs overlay starts closed")
 	}
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlJ})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
 	m = updated.(*Model)
 	if !m.jobsOv.active {
 		t.Error("ctrl+j should open the jobs overlay")
 	}
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlJ})
+	updated, _ = m.Update(tea.KeyPressMsg{Code: 'j', Mod: tea.ModCtrl})
 	m = updated.(*Model)
 	if m.jobsOv.active {
 		t.Error("ctrl+j again should close the jobs overlay")

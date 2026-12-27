@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/tui/slash"
@@ -51,7 +51,7 @@ func TestHosted_ResumeEmitsResumeSessionMsgWithoutQuitting(t *testing.T) {
 		cursor: 0,
 	}
 
-	_, cmd, handled := m.handleResumeKey(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd, handled := m.handleResumeKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if !handled {
 		t.Fatal("expected enter to be handled")
 	}

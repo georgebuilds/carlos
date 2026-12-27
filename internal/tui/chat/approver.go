@@ -24,7 +24,7 @@ package chat
 import (
 	"sync"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // ApprovalDecision is the y/N/Always tri-state returned via Reply.
@@ -196,7 +196,7 @@ func (o *approvalOverlay) ID() OverlayID             { return OverlayApproval }
 func (o *approvalOverlay) Priority() OverlayPriority { return PriorityApproval }
 func (o *approvalOverlay) Active(_ *Model) bool      { return o.pending != nil }
 
-func (o *approvalOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+func (o *approvalOverlay) HandleKey(m *Model, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	switch msg.String() {
 	case "y", "Y":
 		return m.resolveApproval(ApprovalAllow), true

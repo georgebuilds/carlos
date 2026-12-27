@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/theme"
 )
@@ -115,7 +115,7 @@ func TestResearchStatusModel_DoneTriggersQuit(t *testing.T) {
 
 func TestResearchStatusModel_CtrlCQuits(t *testing.T) {
 	m := newResearchStatusModel("q", theme.Palette{})
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	if cmd == nil {
 		t.Error("ctrl+c should return a Quit cmd")
 	}
@@ -134,7 +134,7 @@ func TestResearchStatusModel_SpinnerAdvances(t *testing.T) {
 func TestResearchStatusModel_ViewContainsHeadline(t *testing.T) {
 	m := newResearchStatusModel("steak in tulsa", theme.Palette{})
 	m.width = 90
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "researching") {
 		t.Errorf("headline missing: %s", out)
 	}

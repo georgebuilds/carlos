@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/viewport"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/viewport"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 )
@@ -65,7 +65,7 @@ type FocusPane struct {
 // NewFocusPane constructs a fresh, unbound focus pane. Use Bind() to
 // point it at an agent.
 func NewFocusPane() *FocusPane {
-	vp := viewport.New(0, 0)
+	vp := viewport.New()
 	vp.MouseWheelEnabled = true
 	return &FocusPane{
 		vp:         vp,
@@ -104,9 +104,9 @@ func (f *FocusPane) Resize(w, h int) {
 	if h < 1 {
 		h = 1
 	}
-	if f.vp.Width != w || f.vp.Height != h {
-		f.vp.Width = w
-		f.vp.Height = h
+	if f.vp.Width() != w || f.vp.Height() != h {
+		f.vp.SetWidth(w)
+		f.vp.SetHeight(h)
 		f.rerender()
 	}
 }
@@ -147,11 +147,11 @@ func (f *FocusPane) ScrollDown() {
 	}
 }
 func (f *FocusPane) PageUp() {
-	f.vp.ScrollUp(f.vp.Height)
+	f.vp.ScrollUp(f.vp.Height())
 	f.autoScroll = false
 }
 func (f *FocusPane) PageDown() {
-	f.vp.ScrollDown(f.vp.Height)
+	f.vp.ScrollDown(f.vp.Height())
 	if f.vp.AtBottom() {
 		f.autoScroll = true
 	}
@@ -261,7 +261,7 @@ func (f *FocusPane) applyEvent(ev agent.Event) {
 // comes from the viewport itself; we wrap entries using lipgloss
 // styles so multi-line bodies break cleanly.
 func (f *FocusPane) rerender() {
-	if f.vp.Width == 0 {
+	if f.vp.Width() == 0 {
 		return
 	}
 	var b strings.Builder
@@ -269,7 +269,7 @@ func (f *FocusPane) rerender() {
 		if i > 0 {
 			b.WriteString("\n")
 		}
-		b.WriteString(renderFocusEntry(e, f.vp.Width))
+		b.WriteString(renderFocusEntry(e, f.vp.Width()))
 	}
 	if f.agentID == "" {
 		b.WriteString(lipgloss.NewStyle().Foreground(colorMuted).Italic(true).Render(

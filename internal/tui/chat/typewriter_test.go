@@ -141,7 +141,7 @@ func TestTypewriter_RevealsIncrementally(t *testing.T) {
 	src.Append(agentID, body)
 
 	m = pumpTextTicks(m, 1)
-	view := m.View()
+	view := m.View().Content
 	if !strings.Contains(view, "alpha") {
 		t.Fatalf("first tick should reveal a prefix:\n%s", view)
 	}
@@ -150,7 +150,7 @@ func TestTypewriter_RevealsIncrementally(t *testing.T) {
 	}
 
 	m = pumpTextTicks(m, 200)
-	if view := m.View(); !strings.Contains(view, "OMEGA") {
+	if view := m.View().Content; !strings.Contains(view, "OMEGA") {
 		t.Fatalf("reveal never caught up to the stream head:\n%s", view)
 	}
 }
@@ -187,7 +187,7 @@ func TestTypewriter_SnapOnSeal(t *testing.T) {
 	}})
 	m = updated.(*Model)
 
-	if view := m.View(); !strings.Contains(view, "FINALE") {
+	if view := m.View().Content; !strings.Contains(view, "FINALE") {
 		t.Fatalf("sealed turn must render in full instantly:\n%s", view)
 	}
 	m = pumpTextTicks(m, 1)
@@ -211,7 +211,7 @@ func TestTypewriter_ReducedMotionShowsTextAsItArrives(t *testing.T) {
 
 	src.Append(agentID, "instant full reveal EXPECTED")
 	m.rerenderViewport()
-	if view := m.View(); !strings.Contains(view, "instant full reveal EXPECTED") {
+	if view := m.View().Content; !strings.Contains(view, "instant full reveal EXPECTED") {
 		t.Fatalf("reduced motion must show streamed text immediately:\n%s", view)
 	}
 

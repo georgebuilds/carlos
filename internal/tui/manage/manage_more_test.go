@@ -3,7 +3,7 @@ package manage
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 )
@@ -15,7 +15,7 @@ func TestModel_Quitting_FlipsOnCtrlC(t *testing.T) {
 	if m.Quitting() {
 		t.Fatalf("fresh model already quitting")
 	}
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	m = updated.(*Model)
 	if !m.Quitting() {
 		t.Errorf("Quitting() = false after ctrl+c")
@@ -25,7 +25,7 @@ func TestModel_Quitting_FlipsOnCtrlC(t *testing.T) {
 // TestModel_Quitting_FlipsOnQ asserts the q keypress quits as well.
 func TestModel_Quitting_FlipsOnQ(t *testing.T) {
 	m := New(staticSnapshot{}, nil, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "q"})
 	m = updated.(*Model)
 	if !m.Quitting() {
 		t.Errorf("Quitting() = false after q")
@@ -37,7 +37,7 @@ func TestModel_Quitting_FlipsOnQ(t *testing.T) {
 func TestModel_Quitting_ViewShortCircuits(t *testing.T) {
 	m := New(staticSnapshot{}, nil, nil)
 	m.quitting = true
-	if got := m.View(); got != "" {
+	if got := m.View().Content; got != "" {
 		t.Errorf("quitting View = %q, want empty", got)
 	}
 }

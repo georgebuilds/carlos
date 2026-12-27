@@ -8,8 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/bubbles/textarea"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/textarea"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/theme"
@@ -55,7 +56,7 @@ func pasteAtt(nick, content string) agent.Attachment {
 func TestComposer_InsertChipPlacesMarkerAtCursor(t *testing.T) {
 	c, ta := newTestComposer()
 	ta.SetValue("abcd")
-	ta.SetCursor(2)
+	ta.SetCursorColumn(2)
 
 	id := c.InsertChip(pasteAtt("paste#1", "big"))
 	if id == "" {
@@ -124,7 +125,7 @@ func TestComposer_BackspaceDeletesWholeChip(t *testing.T) {
 	ta.CursorEnd()
 	c.InsertChip(pasteAtt("paste#1", "big"))
 	// Cursor is just after the marker.
-	if handled := c.HandleKey(tea.KeyMsg{Type: tea.KeyBackspace}); !handled {
+	if handled := c.HandleKey(tea.KeyPressMsg{Code: tea.KeyBackspace}); !handled {
 		t.Fatal("backspace adjacent to chip should be handled by the composer")
 	}
 	if got := ta.Value(); got != "ab" {
@@ -144,12 +145,12 @@ func TestComposer_BackspaceAwayFromChipFallsThrough(t *testing.T) {
 	c, ta := newTestComposer()
 	c.InsertChip(pasteAtt("p", "x"))
 	ta.InsertString("tail")
-	if c.HandleKey(tea.KeyMsg{Type: tea.KeyBackspace}) {
+	if c.HandleKey(tea.KeyPressMsg{Code: tea.KeyBackspace}) {
 		t.Error("backspace over plain text must fall through to the textarea")
 	}
 	// Same for the other three ops away from any chip edge.
-	for _, k := range []tea.KeyType{tea.KeyDelete, tea.KeyLeft, tea.KeyRight} {
-		if c.HandleKey(tea.KeyMsg{Type: k}) {
+	for _, k := range []rune{tea.KeyDelete, tea.KeyLeft, tea.KeyRight} {
+		if c.HandleKey(tea.KeyPressMsg{Code: k}) {
 			t.Errorf("key %v away from chips must fall through", k)
 		}
 	}
@@ -163,8 +164,8 @@ func TestComposer_DeleteForwardRemovesWholeChip(t *testing.T) {
 	ta.CursorEnd()
 	c.InsertChip(pasteAtt("p", "x"))
 	ta.InsertString("cd")
-	ta.SetCursor(2) // at the opening ‹
-	if !c.HandleKey(tea.KeyMsg{Type: tea.KeyDelete}) {
+	ta.SetCursorColumn(2) // at the opening ‹
+	if !c.HandleKey(tea.KeyPressMsg{Code: tea.KeyDelete}) {
 		t.Fatal("delete at chip start should be handled")
 	}
 	if got := ta.Value(); got != "abcd" {
@@ -187,13 +188,13 @@ func TestComposer_ArrowsHopOverChip(t *testing.T) {
 	id := c.InsertChip(pasteAtt("p", "x"))
 	mlen := len([]rune(agent.Marker(agent.AttachmentPaste, id)))
 
-	if !c.HandleKey(tea.KeyMsg{Type: tea.KeyLeft}) {
+	if !c.HandleKey(tea.KeyPressMsg{Code: tea.KeyLeft}) {
 		t.Fatal("← at chip right edge should be handled")
 	}
 	if got := taCol(ta); got != 2 {
 		t.Errorf("after ←: col = %d, want 2", got)
 	}
-	if !c.HandleKey(tea.KeyMsg{Type: tea.KeyRight}) {
+	if !c.HandleKey(tea.KeyPressMsg{Code: tea.KeyRight}) {
 		t.Fatal("→ at chip left edge should be handled")
 	}
 	if got := taCol(ta); got != 2+mlen {
@@ -210,7 +211,7 @@ func TestComposer_SyncSnapsCursorOutOfMarker(t *testing.T) {
 	ta.CursorEnd()
 	id := c.InsertChip(pasteAtt("p", "x"))
 	mlen := len([]rune(agent.Marker(agent.AttachmentPaste, id)))
-	ta.SetCursor(4) // strictly inside the marker
+	ta.SetCursorColumn(4) // strictly inside the marker
 	c.Sync()
 	if got := taCol(ta); got != 2+mlen {
 		t.Errorf("cursor not snapped out: col = %d, want %d", got, 2+mlen)
@@ -277,7 +278,7 @@ func TestComposer_ResetClearsChipState(t *testing.T) {
 // bare test Models (no New()) skip the chip machinery.
 func TestComposer_NilReceiverSafety(t *testing.T) {
 	var c *Composer
-	if c.HasChips() || c.Chips() != nil || c.HandleKey(tea.KeyMsg{Type: tea.KeyBackspace}) {
+	if c.HasChips() || c.Chips() != nil || c.HandleKey(tea.KeyPressMsg{Code: tea.KeyBackspace}) {
 		t.Error("nil composer should report no chips and handle no keys")
 	}
 	if id := c.InsertChip(pasteAtt("p", "x")); id != "" {
@@ -316,7 +317,7 @@ func TestModel_KeyRouteChipAtomicity(t *testing.T) {
 	m.composer.InsertChip(pasteAtt("paste#1", "BODY"))
 
 	// One backspace through the real Update removes the whole chip.
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	m = updated.(*Model)
 	if got := m.ta.Value(); got != "hi " {
 		t.Errorf("after backspace through Update: value = %q, want %q", got, "hi ")
@@ -326,7 +327,7 @@ func TestModel_KeyRouteChipAtomicity(t *testing.T) {
 	}
 
 	// Plain typing still routes to the textarea unharmed.
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("x")})
+	updated, _ = m.Update(tea.KeyPressMsg{Text: "x"})
 	m = updated.(*Model)
 	if got := m.ta.Value(); got != "hi x" {
 		t.Errorf("typing after chip delete: value = %q, want %q", got, "hi x")
@@ -445,7 +446,7 @@ func TestModel_ReplayRendersChipsNotMarkers(t *testing.T) {
 
 	m := New(log, agentID, NewMemTextSource())
 	m = drive(t, m, 120, 30)
-	view := stripANSI(m.View())
+	view := stripANSI(m.View().Content)
 	if strings.Contains(view, "‹p:1›") {
 		t.Errorf("raw marker leaked into the rendered transcript:\n%s", view)
 	}
@@ -523,7 +524,7 @@ func TestRenderLineWithCursor_CursorLeftOfChip(t *testing.T) {
 	m = drive(t, m, 120, 30)
 
 	m.composer.InsertChip(pasteAtt("p", "x"))
-	m.ta.SetCursor(0) // at the opening ‹
+	m.ta.SetCursorColumn(0) // at the opening ‹
 	out := stripANSI(m.renderComposerInput(100))
 	if strings.Contains(out, "‹") {
 		t.Errorf("marker split or leaked around the cursor:\n%s", out)
@@ -604,13 +605,13 @@ func TestChipSigil_KindMapping(t *testing.T) {
 func TestComposer_EmacsAliasesInterceptToo(t *testing.T) {
 	c, ta := newTestComposer()
 	c.InsertChip(pasteAtt("p", "x"))
-	if !c.HandleKey(tea.KeyMsg{Type: tea.KeyCtrlB}) {
+	if !c.HandleKey(tea.KeyPressMsg{Code: 'b', Mod: tea.ModCtrl}) {
 		t.Error("ctrl+b at chip right edge should hop")
 	}
-	if !c.HandleKey(tea.KeyMsg{Type: tea.KeyCtrlF}) {
+	if !c.HandleKey(tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl}) {
 		t.Error("ctrl+f at chip left edge should hop")
 	}
-	if !c.HandleKey(tea.KeyMsg{Type: tea.KeyCtrlH}) {
+	if !c.HandleKey(tea.KeyPressMsg{Code: 'h', Mod: tea.ModCtrl}) {
 		t.Error("ctrl+h adjacent to chip should delete it whole")
 	}
 	if ta.Value() != "" || len(c.atts) != 0 {
@@ -618,8 +619,8 @@ func TestComposer_EmacsAliasesInterceptToo(t *testing.T) {
 	}
 	// ctrl+d at the start of a fresh chip.
 	c.InsertChip(pasteAtt("q", "y"))
-	ta.SetCursor(0)
-	if !c.HandleKey(tea.KeyMsg{Type: tea.KeyCtrlD}) {
+	ta.SetCursorColumn(0)
+	if !c.HandleKey(tea.KeyPressMsg{Code: 'd', Mod: tea.ModCtrl}) {
 		t.Error("ctrl+d at chip left edge should delete it whole")
 	}
 	if ta.Value() != "" {
@@ -634,7 +635,7 @@ func TestComposer_MultilineChipOpsStayLineLocal(t *testing.T) {
 	ta.SetValue("first line\nsecond ")
 	ta.CursorEnd()
 	c.InsertChip(pasteAtt("deep", "x"))
-	if !c.HandleKey(tea.KeyMsg{Type: tea.KeyBackspace}) {
+	if !c.HandleKey(tea.KeyPressMsg{Code: tea.KeyBackspace}) {
 		t.Fatal("backspace after chip on line 2 should be handled")
 	}
 	if got := ta.Value(); got != "first line\nsecond " {
@@ -647,11 +648,11 @@ func TestComposer_MultilineChipOpsStayLineLocal(t *testing.T) {
 func TestComposer_HandleKeyIgnoresNonChipKeys(t *testing.T) {
 	c, _ := newTestComposer()
 	c.InsertChip(pasteAtt("p", "x"))
-	for _, msg := range []tea.KeyMsg{
-		{Type: tea.KeyRunes, Runes: []rune("a")},
-		{Type: tea.KeyEnter},
-		{Type: tea.KeyUp},
-		{Type: tea.KeyTab},
+	for _, msg := range []tea.KeyPressMsg{
+		{Text: "a"},
+		{Code: tea.KeyEnter},
+		{Code: tea.KeyUp},
+		{Code: tea.KeyTab},
 	} {
 		if c.HandleKey(msg) {
 			t.Errorf("key %q must fall through to the textarea", msg.String())
@@ -659,41 +660,22 @@ func TestComposer_HandleKeyIgnoresNonChipKeys(t *testing.T) {
 	}
 }
 
-// TestRenderLineWithCursor_Branches covers the cursor-character
-// selection directly: over a normal rune, at end of line, and the
-// defensive column clamps.
-func TestRenderLineWithCursor_Branches(t *testing.T) {
+func TestComposerCursorFollowsRenderedChips(t *testing.T) {
 	log := openTempLog(t)
-	const agentID = "01HV00000000000000000I0008"
-	seedAgent(t, log, agentID, "chips cursor branches", "fake")
-	m := New(log, agentID, NewMemTextSource())
-	m = drive(t, m, 120, 30)
-	c := m.composer
-	c.atts["1"] = pasteAtt("p", "x")
+	m := New(log, "chips", NewMemTextSource())
+	m.ta.SetValue("ab")
+	m.ta.CursorEnd()
+	m.composer.InsertChip(pasteAtt("wide clip label", "text"))
+	m.ta.InsertString("界")
+	start := lipgloss.Width(m.ta.Prompt + "ab")
+	end := lipgloss.Width(m.ta.Prompt + m.composer.renderLine(m.ta.Value(), false))
 
-	line := "ab‹p:1›cd"
-	// Cursor over a normal rune: the rune renders under the cursor
-	// exactly once (no duplication, no drop).
-	if got := stripANSI(c.renderLineWithCursor(m, line, 0, false)); !strings.HasPrefix(got, "a") || strings.Count(got, "a") != 1 {
-		t.Errorf("cursor over 'a' mangled the line: %q", got)
+	if cursor := m.composerCursor(); cursor == nil || cursor.X != end {
+		t.Fatalf("cursor at end = %+v, want column %d", cursor, end)
 	}
-	// Cursor at end of line: a blank cursor cell is appended.
-	atEnd := stripANSI(c.renderLineWithCursor(m, line, len([]rune(line)), false))
-	if !strings.HasSuffix(atEnd, "cd ") {
-		t.Errorf("EOL cursor should append a blank cell: %q", atEnd)
-	}
-	// Defensive clamps: out-of-range columns behave as 0 / EOL.
-	if got := stripANSI(c.renderLineWithCursor(m, line, -5, false)); !strings.HasPrefix(got, "a") {
-		t.Errorf("negative col should clamp to 0: %q", got)
-	}
-	if got := stripANSI(c.renderLineWithCursor(m, line, 999, false)); !strings.HasSuffix(got, "cd ") {
-		t.Errorf("oversized col should clamp to EOL: %q", got)
-	}
-	// All four substitute the chip, never the marker.
-	for _, col := range []int{0, 2, 9, -5, 999} {
-		if got := stripANSI(c.renderLineWithCursor(m, line, col, false)); strings.Contains(got, "‹p:1›") {
-			t.Errorf("raw marker at col %d: %q", col, got)
-		}
+	m.ta.SetCursorColumn(2)
+	if cursor := m.composerCursor(); cursor == nil || cursor.X != start {
+		t.Fatalf("cursor before chip = %+v, want column %d", cursor, start)
 	}
 }
 

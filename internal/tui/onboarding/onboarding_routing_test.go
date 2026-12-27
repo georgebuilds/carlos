@@ -3,7 +3,7 @@ package onboarding
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/config"
 )
@@ -30,7 +30,7 @@ func TestFlow_UpdateRoutesToActiveChild(t *testing.T) {
 				},
 			})
 			// A benign keypress that no screen treats as advance.
-			out, _ := f.Update(tea.KeyMsg{Runes: []rune{'z'}, Type: tea.KeyRunes})
+			out, _ := f.Update(tea.KeyPressMsg{Text: "z"})
 			if _, ok := out.(*Flow); !ok {
 				t.Fatalf("Update should return the *Flow; got %T", out)
 			}

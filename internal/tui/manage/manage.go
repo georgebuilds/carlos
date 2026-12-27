@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/tui/termscrub"
@@ -116,7 +116,7 @@ func New(src SnapshotSource, log agent.EventLog, sup VerbDispatcher) *Model {
 // Run is the convenience entry point for callers that just want to
 // drop into the manage surface. Mirrors chat.Model.Run.
 func (m *Model) Run() (tea.Model, error) {
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(), tea.WithFilter(termscrub.FilterTerminalLeaks))
+	p := tea.NewProgram(m, tea.WithFilter(termscrub.FilterTerminalLeaks))
 	return p.Run()
 }
 
@@ -179,8 +179,14 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.relayout()
 		return m, nil
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m.handleKey(msg)
+
+	case tea.PasteMsg:
+		if m.input.Focused() {
+			return m, m.updateOverlayInput(msg)
+		}
+		return m, nil
 
 	case fetchApprovalsMsg:
 		m.approvals.applyFetch(msg)
@@ -263,6 +269,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.status = msg.String()
 		return m, scheduleClearStatus()
 	}
+	if m.input.Focused() && !m.paused && !m.quitting {
+		return m, m.updateOverlayInput(msg)
+	}
 	return m, nil
 }
 
@@ -284,7 +293,7 @@ func (m *Model) repumpFocus() tea.Cmd {
 //  4. Sort keys (1–5; Shift+key reverses).
 //  5. Filter key (/).
 //  6. ctrl-c → quit.
-func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m *Model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// Overlay-active branch first.
 	if m.overlay != overlayNone {
 		return m.handleOverlayKey(msg)
@@ -361,7 +370,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case "s":
 		if id := m.selectedID(); id != "" {
-			m.openOverlay(overlaySteer)
+			return m, m.openOverlay(overlaySteer)
 		}
 		return m, nil
 	case "i":
@@ -376,8 +385,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 
 	case "/":
-		m.openOverlay(overlayFilter)
-		return m, nil
+		return m, m.openOverlay(overlayFilter)
 
 	case "esc":
 		// ESC outside an overlay clears the active filter; when no filter is
@@ -455,7 +463,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 // is the active view. Most roster keys (sort, filter, verbs) are
 // disabled here - the approval pane has its own narrower vocabulary
 // because it's a focused review surface.
-func (m *Model) handleApprovalsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m *Model) handleApprovalsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "ctrl+c":
 		m.quitting = true
@@ -502,8 +510,7 @@ func (m *Model) handleApprovalsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		_ = sel // selection captured implicitly via cursor at commit time
-		m.openOverlay(overlayRejectReason)
-		return m, nil
+		return m, m.openOverlay(overlayRejectReason)
 	case "R":
 		// Capital R = refresh the queue without leaving the pane.
 		return m, fetchApprovalsCmd(m.lister)
@@ -551,7 +558,7 @@ type statusEchoMsg struct{ text string }
 type acceptedOrRejectedMsg struct{}
 
 // handleOverlayKey routes keystrokes when an overlay is active.
-func (m *Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m *Model) handleOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc":
 		m.closeOverlay()
@@ -571,7 +578,10 @@ func (m *Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 
-	// Text-input overlays delegate to the textinput component.
+	return m, m.updateOverlayInput(msg)
+}
+
+func (m *Model) updateOverlayInput(msg tea.Msg) tea.Cmd {
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
 	// Live-filter: rebuild roster as the user types.
@@ -579,14 +589,13 @@ func (m *Model) handleOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		m.filter.Query = m.input.Value()
 		m.rebuildRoster()
 	}
-	return m, cmd
+	return cmd
 }
 
 // openOverlay configures + focuses the textinput for an overlay kind.
-func (m *Model) openOverlay(o overlayKind) {
+func (m *Model) openOverlay(o overlayKind) tea.Cmd {
 	m.overlay = o
 	m.input.Reset()
-	m.input.Focus()
 	switch o {
 	case overlaySteer:
 		m.input.Placeholder = "what to nudge the agent toward - enter to send, esc to cancel"
@@ -597,6 +606,10 @@ func (m *Model) openOverlay(o overlayKind) {
 	case overlayRejectReason:
 		m.input.Placeholder = "why are you rejecting this? - enter to confirm reject, esc to cancel"
 	}
+	if o == overlayInterruptConfirm || o == overlayStopConfirm {
+		return nil
+	}
+	return m.input.Focus()
 }
 
 // closeOverlay shuts the overlay and clears the input.

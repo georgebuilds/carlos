@@ -49,8 +49,8 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/fuzzy"
@@ -104,7 +104,14 @@ func (o *paletteOverlay) ID() OverlayID             { return OverlayPalette }
 func (o *paletteOverlay) Priority() OverlayPriority { return PriorityModal }
 func (o *paletteOverlay) Active(_ *Model) bool      { return o.active }
 
-func (o *paletteOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+func (*paletteOverlay) HandlePaste(m *Model, text string) {
+	if text != "" {
+		m.paletteOv.query += text
+		m.refreshPaletteItems()
+	}
+}
+
+func (o *paletteOverlay) HandleKey(m *Model, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	_, cmd, handled := m.handlePaletteKey(msg)
 	return cmd, handled
 }
@@ -216,7 +223,7 @@ func (m *Model) recordCommandUsed(verb string) {
 // handlePaletteKey is the palette's key router. Returns (model, cmd,
 // handled); handled=false only for ctrl+c so the quit path stays
 // reachable, mirroring the other overlays.
-func (m *Model) handlePaletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+func (m *Model) handlePaletteKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	switch msg.String() {
 	case "ctrl+c":
 		return m, nil, false
@@ -253,14 +260,7 @@ func (m *Model) handlePaletteKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	}
 	// Printable input extends the query. Space participates so
 	// description matching can cross word boundaries.
-	switch msg.Type {
-	case tea.KeyRunes:
-		m.paletteOv.query += string(msg.Runes)
-		m.refreshPaletteItems()
-	case tea.KeySpace:
-		m.paletteOv.query += " "
-		m.refreshPaletteItems()
-	}
+	(&paletteOverlay{}).HandlePaste(m, msg.Text)
 	// Everything else is swallowed while the palette owns the keyboard.
 	return m, nil, true
 }

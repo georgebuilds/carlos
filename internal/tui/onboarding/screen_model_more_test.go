@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/config"
 	"github.com/georgebuilds/carlos/internal/providers/openrouter"
@@ -239,7 +239,7 @@ func TestFormatCtxColumn(t *testing.T) {
 // TestModelView_NoProvidersHint covers the empty-providers View arm.
 func TestModelView_NoProvidersHint(t *testing.T) {
 	m := newModelModel()
-	out := stripStyle(m.View())
+	out := stripStyle(m.View().Content)
 	if !strings.Contains(out, "no providers configured") {
 		t.Errorf("empty providers View should hint to go back; got %q", out)
 	}
@@ -253,7 +253,7 @@ func TestModelView_CustomSlugHint(t *testing.T) {
 		Providers: map[string]config.ProviderConfig{"anthropic": {APIKey: "x"}},
 	})
 	m.input.SetValue("totally-custom-slug-xyz")
-	out := stripStyle(m.View())
+	out := stripStyle(m.View().Content)
 	if !strings.Contains(out, "no match in the curated list") {
 		t.Errorf("custom slug should show verbatim-accept hint; got:\n%s", out)
 	}
@@ -263,7 +263,7 @@ func TestModelView_CustomSlugHint(t *testing.T) {
 // when Update runs with zero providers.
 func TestModelUpdate_NoProvidersAdvances(t *testing.T) {
 	m := newModelModel() // no providers
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Error("Update with no providers should emit a nextScreen cmd")
 	}
@@ -277,7 +277,7 @@ func TestModelUpdate_EnterEmptyUsesDefault(t *testing.T) {
 		Providers: map[string]config.ProviderConfig{"anthropic": {APIKey: "x"}},
 	})
 	m.input.SetValue("")
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	mm := next.(modelModel)
 	if mm.chosen["anthropic"] != suggestedDefaultModel("anthropic") {
 		t.Errorf("empty enter should commit the suggested default; got %q", mm.chosen["anthropic"])

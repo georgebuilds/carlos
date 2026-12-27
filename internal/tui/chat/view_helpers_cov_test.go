@@ -99,13 +99,13 @@ func TestClampLines_WidthFloorAndPassthrough(t *testing.T) {
 }
 
 func TestStatusColor(t *testing.T) {
-	if got := statusColor(statusError); string(got) != string(colorWarn) {
+	if got := statusColor(statusError); got != colorWarn {
 		t.Errorf("statusError color: %q", got)
 	}
-	if got := statusColor(statusWarn); string(got) != string(colorWarn) {
+	if got := statusColor(statusWarn); got != colorWarn {
 		t.Errorf("statusWarn color: %q", got)
 	}
-	if got := statusColor(statusInfo); string(got) != string(colorAccent) {
+	if got := statusColor(statusInfo); got != colorAccent {
 		t.Errorf("statusInfo color: %q", got)
 	}
 }
@@ -122,7 +122,7 @@ func TestFooterTip(t *testing.T) {
 func TestIsNoColor(t *testing.T) {
 	// We don't control the theme here; just confirm the predicate
 	// agrees with the accent color it inspects (no panic, consistent).
-	want := colorAccent == ""
+	want := colorAccent == nil
 	if got := isNoColor(); got != want {
 		t.Errorf("isNoColor() = %v want %v (accent=%q)", got, want, colorAccent)
 	}

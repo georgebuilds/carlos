@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/tui/slash"
@@ -120,7 +120,7 @@ func drive(t *testing.T, m *Model, width, height int) *Model {
 	updated, _ = m.Update(tea.WindowSizeMsg{Width: width, Height: height})
 	m = updated.(*Model)
 
-	_ = m.View()
+	_ = m.View().Content
 	return m
 }
 
@@ -143,7 +143,7 @@ func TestReadOnlyViewer_RendersSeededTranscript(t *testing.T) {
 	// enough of them to expose the full buffer.
 	m = pumpTextTicks(m, 40)
 
-	view := m.View()
+	view := m.View().Content
 
 	mustContain(t, view, "hello carlos") // user message
 	mustContain(t, view, "👤")            // user avatar
@@ -168,7 +168,7 @@ func TestReadOnlyViewer_TooSmallTerminal(t *testing.T) {
 	m := New(log, agentID, NewMemTextSource())
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 40, Height: 10})
 	m = updated.(*Model)
-	view := m.View()
+	view := m.View().Content
 
 	if !strings.Contains(view, "at least") {
 		t.Fatalf("expected too-small message, got:\n%s", view)
@@ -185,7 +185,7 @@ func TestReadOnlyViewer_NoInputLineWhenReadOnly(t *testing.T) {
 
 	m := New(log, agentID, NewMemTextSource(), WithReadOnly())
 	m = drive(t, m, 120, 30)
-	view := m.View()
+	view := m.View().Content
 
 	if strings.Contains(view, "type a message") {
 		t.Fatalf("read-only view leaked input placeholder:\n%s", view)
@@ -253,7 +253,7 @@ func TestSubmit_AppendsUserMessageEvent(t *testing.T) {
 			m = updated.(*Model)
 		}
 	}
-	if v := m.View(); !strings.Contains(v, "hello from test") {
+	if v := m.View().Content; !strings.Contains(v, "hello from test") {
 		t.Fatalf("submitted text missing from view:\n%s", v)
 	}
 }
@@ -367,7 +367,7 @@ func TestDispatchSlash_HelpOpensOverlay(t *testing.T) {
 		t.Error("help overlay inactive after /help")
 	}
 	// A non-ctrl-c keypress should dismiss.
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	next, _ := m.Update(tea.KeyPressMsg{Text: "x"})
 	mm := next.(*Model)
 	if mm.helpOv.active {
 		t.Error("help overlay still active after a keystroke")
@@ -606,7 +606,7 @@ func TestApplyEvent_StateChangeBadgeFollowsProjection(t *testing.T) {
 	m = drive(t, m, 120, 30)
 	// Header retired the bracketed "[<glyph> <label>]" badge; the
 	// bare state glyph alone now carries the signal. Spawning = ◐.
-	if got := m.View(); !strings.Contains(got, "◐") {
+	if got := m.View().Content; !strings.Contains(got, "◐") {
 		t.Fatalf("initial header missing spawning glyph ◐: %s", got)
 	}
 
@@ -624,7 +624,7 @@ func TestApplyEvent_StateChangeBadgeFollowsProjection(t *testing.T) {
 	}
 	updated, _ := m.Update(eventMsg{ev: ev})
 	m = updated.(*Model)
-	if got := m.View(); !strings.Contains(got, "●") {
+	if got := m.View().Content; !strings.Contains(got, "●") {
 		t.Fatalf("header did not update to running glyph ●: %s", got)
 	}
 }
@@ -646,7 +646,7 @@ func TestTextSource_LiveTextAppearsInTranscript(t *testing.T) {
 	// cursor (slice 9b); pump until the full buffer is exposed.
 	m = pumpTextTicks(m, 40)
 
-	if got := m.View(); !strings.Contains(got, "streaming token...") {
+	if got := m.View().Content; !strings.Contains(got, "streaming token...") {
 		t.Fatalf("live text not surfaced: %s", got)
 	}
 }
@@ -676,7 +676,7 @@ func TestApplyEvent_HidesCarlosAboutCall(t *testing.T) {
 	src := NewMemTextSource()
 	m := New(log, agentID, src)
 	m = drive(t, m, 120, 30)
-	view := m.View()
+	view := m.View().Content
 	if strings.Contains(view, "carlos_about") {
 		t.Errorf("carlos_about should be hidden from the transcript; got:\n%s", view)
 	}

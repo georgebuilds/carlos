@@ -38,8 +38,8 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/workspace"
@@ -405,7 +405,15 @@ func (o *permsOverlay) ID() OverlayID             { return OverlayPerms }
 func (o *permsOverlay) Priority() OverlayPriority { return PriorityModal }
 func (o *permsOverlay) Active(_ *Model) bool      { return o.active }
 
-func (o *permsOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+func (*permsOverlay) HandlePaste(m *Model, text string) {
+	if m.permsOv.filterMode && text != "" {
+		m.permsOv.filter += text
+		m.permsOv.cursor = 0
+		m.rerenderViewport()
+	}
+}
+
+func (o *permsOverlay) HandleKey(m *Model, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	_, cmd, handled := m.handlePermsOverlayKey(msg)
 	return cmd, handled
 }
@@ -461,34 +469,26 @@ func (m *Model) activeRowsCount() int {
 // handlePermsOverlayKey processes one key while /permissions is open.
 // Returns (newModel, cmd, handled). Filter-mode is a sub-REPL like
 // the jobs overlay's pattern.
-func (m *Model) handlePermsOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+func (m *Model) handlePermsOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	if m.permsOv.filterMode {
-		switch msg.Type {
-		case tea.KeyEsc:
+		switch msg.String() {
+		case "esc":
 			m.permsOv.filterMode = false
 			m.rerenderViewport()
 			return m, nil, true
-		case tea.KeyEnter:
+		case "enter":
 			m.permsOv.filterMode = false
 			m.rerenderViewport()
 			return m, nil, true
-		case tea.KeyBackspace:
+		case "backspace":
 			if len(m.permsOv.filter) > 0 {
 				m.permsOv.filter = m.permsOv.filter[:len(m.permsOv.filter)-1]
 				m.permsOv.cursor = 0
 				m.rerenderViewport()
 			}
 			return m, nil, true
-		case tea.KeyRunes:
-			m.permsOv.filter += string(msg.Runes)
-			m.permsOv.cursor = 0
-			m.rerenderViewport()
-			return m, nil, true
-		case tea.KeySpace:
-			m.permsOv.filter += " "
-			m.permsOv.cursor = 0
-			m.rerenderViewport()
-			return m, nil, true
+		default:
+			(&permsOverlay{}).HandlePaste(m, msg.Text)
 		}
 		return m, nil, true
 	}

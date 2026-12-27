@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // TestMouseCapture_AltMTogglesState confirms the Alt+M toggle still
@@ -17,28 +17,28 @@ func TestMouseCapture_AltMTogglesState(t *testing.T) {
 	seedAgent(t, log, agentID, "mouse toggle", "fake")
 	m := New(log, agentID, NewMemTextSource())
 	m = drive(t, m, 120, 30)
-	// Default: capture ON. (Run() leaves m.mouseOff at its zero
-	// value (false) so the bubbletea program starts with
-	// WithMouseCellMotion.)
+	if m.View().MouseMode != tea.MouseModeCellMotion {
+		t.Fatal("mouse capture should start enabled")
+	}
 
 	// First Alt+M releases capture (mouseOff = true).
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}, Alt: true})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: 'm', Mod: tea.ModAlt})
 	m = updated.(*Model)
 	if !m.mouseOff {
 		t.Errorf("first alt+m should release capture; mouseOff still false")
 	}
-	if cmd == nil {
-		t.Errorf("expected tea.DisableMouse cmd; got nil")
+	if m.View().MouseMode != tea.MouseModeNone {
+		t.Error("expected mouse capture to be disabled")
 	}
 
 	// Second Alt+M restores capture (mouseOff = false).
-	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'m'}, Alt: true})
+	updated, _ = m.Update(tea.KeyPressMsg{Code: 'm', Mod: tea.ModAlt})
 	m = updated.(*Model)
 	if m.mouseOff {
 		t.Errorf("second alt+m should restore capture; mouseOff still true")
 	}
-	if cmd == nil {
-		t.Errorf("expected tea.EnableMouseCellMotion cmd; got nil")
+	if m.View().MouseMode != tea.MouseModeCellMotion {
+		t.Error("expected mouse capture to be restored")
 	}
 }
 

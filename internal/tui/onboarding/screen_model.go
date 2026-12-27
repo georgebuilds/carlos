@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/config"
 	"github.com/georgebuilds/carlos/internal/providers/openrouter"
@@ -134,7 +134,7 @@ type modelResult struct {
 func newModelModel() modelModel {
 	ti := textinput.New()
 	ti.CharLimit = 128
-	ti.Width = modelInputMax
+	ti.SetWidth(modelInputMax)
 	ti.Prompt = "> "
 	ti.Focus()
 	return modelModel{chosen: map[string]string{}, input: ti, cursor: -1}
@@ -147,7 +147,7 @@ const modelInputMax = 48
 // setWidth re-fits the input to the current right-pane width so the field
 // tracks terminal resizes instead of overflowing at its constructed size.
 func (m *modelModel) setWidth(paneW int) {
-	m.input.Width = fitInputWidth(paneW, modelInputMax)
+	m.input.SetWidth(fitInputWidth(paneW, modelInputMax))
 }
 
 // currentProvider returns the provider key the screen is asking about
@@ -297,7 +297,7 @@ func (m modelModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Defensive: provider screen should have enforced ≥1.
 		return m, nextScreen(modelResult{models: map[string]string{}})
 	}
-	if k, ok := msg.(tea.KeyMsg); ok {
+	if k, ok := msg.(tea.KeyPressMsg); ok {
 		// Dropdown navigation. Up/down move the cursor; tab + enter
 		// commit. Plain typing falls through to the textinput and
 		// resets the cursor - the dropdown filters off whatever the
@@ -383,7 +383,9 @@ func (m modelModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m modelModel) View() string {
+func (m modelModel) View() tea.View { return tea.NewView(m.renderView()) }
+
+func (m modelModel) renderView() string {
 	if len(m.providers) == 0 {
 		return styleHint.Render("(no providers configured - go back with shift-tab)")
 	}

@@ -3,8 +3,8 @@ package onboarding
 import (
 	"fmt"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/config"
 )
@@ -23,7 +23,7 @@ func newDoneModel() doneModel { return doneModel{} }
 func (m doneModel) Init() tea.Cmd { return nil }
 
 func (m doneModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if _, ok := msg.(tea.KeyMsg); ok {
+	if _, ok := msg.(tea.KeyPressMsg); ok {
 		return m, quit()
 	}
 	return m, nil
@@ -31,7 +31,9 @@ func (m doneModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // View is a no-op placeholder so doneModel satisfies tea.Model. Flow.View
 // invokes renderName(name) directly; this method is never read.
-func (m doneModel) View() string { return "" }
+func (m doneModel) View() tea.View { return tea.NewView(m.renderView()) }
+
+func (m doneModel) renderView() string { return "" }
 
 // renderName is the user-facing render. Flow.View calls this with the
 // chosen name from cfg.UserName. The configPath argument is the

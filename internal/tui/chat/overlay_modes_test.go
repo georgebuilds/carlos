@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/frame"
 )
@@ -255,7 +255,7 @@ func TestCtrlO_OpensModeSwitcher(t *testing.T) {
 		Available: []string{"personal", "work"},
 		Mode:      frame.ModeSolo,
 	})
-	out, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
+	out, _ := m.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
 	mm := out.(*Model)
 	if !mm.modeSwitcherOv.active {
 		t.Error("ctrl+o should open the mode switcher")
@@ -266,7 +266,7 @@ func TestCtrlO_NoOpWhenFramesUnwired(t *testing.T) {
 	// Legacy single-shelf mode (frame.Active == "") should not open
 	// the picker - same gating as ctrl+f.
 	m := newFramedModel(t, FrameUI{})
-	out, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlO})
+	out, _ := m.Update(tea.KeyPressMsg{Code: 'o', Mod: tea.ModCtrl})
 	mm := out.(*Model)
 	if mm.modeSwitcherOv.active {
 		t.Error("ctrl+o should be a no-op without a wired frame")

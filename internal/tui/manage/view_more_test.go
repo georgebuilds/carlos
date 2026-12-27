@@ -96,8 +96,8 @@ func TestRenderOverlay_NarrowWidthClamps(t *testing.T) {
 	if out == "" {
 		t.Errorf("renderOverlay narrow returned empty")
 	}
-	if m.input.Width < 10 {
-		t.Errorf("input width = %d, want clamp to 10", m.input.Width)
+	if m.input.Width() < 10 {
+		t.Errorf("input width = %d, want clamp to 10", m.input.Width())
 	}
 }
 

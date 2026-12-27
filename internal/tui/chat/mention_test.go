@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/theme"
@@ -69,7 +69,7 @@ func newMentionModel(t *testing.T, agentID string) *Model {
 func typeRunes(t *testing.T, m *Model, s string) *Model {
 	t.Helper()
 	for _, r := range s {
-		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		next, _ := m.Update(tea.KeyPressMsg{Text: string(r)})
 		m = next.(*Model)
 	}
 	return m
@@ -333,7 +333,7 @@ func TestMentionSuggest_DismissAndRearm(t *testing.T) {
 	if !m.mentionSuggest.open {
 		t.Fatal("band should open on @ma")
 	}
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = next.(*Model)
 	if m.mentionSuggest.open || !m.mentionSuggest.dismissed {
 		t.Fatal("esc must dismiss the band, keeping the token")
@@ -346,7 +346,7 @@ func TestMentionSuggest_DismissAndRearm(t *testing.T) {
 		t.Error("band stays dismissed while still inside the token")
 	}
 	for i := 0; i < 4; i++ { // delete "@mai" entirely
-		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+		next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 		m = next.(*Model)
 	}
 	m = typeRunes(t, m, "@m")
@@ -364,7 +364,7 @@ func TestMentionSuggest_AcceptInsertsChip(t *testing.T) {
 	if !m.mentionSuggest.open {
 		t.Fatal("band should be open")
 	}
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	m = next.(*Model)
 
 	val := m.ta.Value()
@@ -399,7 +399,7 @@ func TestMentionSuggest_AcceptVaultPath(t *testing.T) {
 	if !m.mentionSuggest.open || len(m.mentionSuggest.matches) == 0 {
 		t.Fatalf("vault tier should match: %+v", m.mentionSuggest)
 	}
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	m = next.(*Model)
 	_, atts := m.composer.Serialize()
 	if len(atts) != 1 || atts[0].Path != filepath.Join(vault, "todo.md") {
@@ -619,7 +619,7 @@ func TestRenderInput_MentionBandPlacement(t *testing.T) {
 	if bandIdx > sepIdx {
 		t.Errorf("band must render above the separator:\n%s", out)
 	}
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = next.(*Model)
 	if strings.Contains(stripANSI(m.renderInput(100)), "↳") {
 		t.Error("band should vanish after esc")
@@ -707,7 +707,7 @@ func TestRenderMentionPeekCard_NoLeftStripeAndNarrow(t *testing.T) {
 func TestModel_MentionPeekFromCursor(t *testing.T) {
 	m := newMentionModel(t, "01HV00000000000000000I4009")
 	m = typeRunes(t, m, "@main.go")
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	m = next.(*Model)
 	att, ok := m.peekAttachment()
 	if !ok || att.Kind != agent.AttachmentMention {
@@ -763,7 +763,7 @@ func TestMentionReplayRoundTrip(t *testing.T) {
 func TestSubmitMention_ExpansionShape(t *testing.T) {
 	m := newMentionModel(t, "01HV00000000000000000I4011")
 	m = typeRunes(t, m, "fix @main.go")
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	m = next.(*Model)
 	text, atts := m.composer.Serialize()
 	expanded := agent.ExpandMarkers(text, atts)

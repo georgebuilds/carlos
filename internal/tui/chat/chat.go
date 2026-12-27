@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image/color"
 	"io"
 	"sort"
 	"strings"
@@ -12,11 +13,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/charmbracelet/bubbles/textarea"
-	"github.com/charmbracelet/bubbles/viewport"
-	tea "github.com/charmbracelet/bubbletea"
+	"charm.land/bubbles/v2/textarea"
+	"charm.land/bubbles/v2/viewport"
+	tea "charm.land/bubbletea/v2"
+	systemClipboard "github.com/atotto/clipboard"
 	"github.com/charmbracelet/glamour"
-	"github.com/charmbracelet/lipgloss"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/clipboard"
@@ -44,14 +45,14 @@ import (
 // ApplyPalette still see colors. main() overrides at startup with the
 // user-configured palette.
 var (
-	colorAccent lipgloss.Color
-	colorMuted  lipgloss.Color
-	colorUser   lipgloss.Color
-	colorAgent  lipgloss.Color
-	colorTool   lipgloss.Color
-	colorWarn   lipgloss.Color
-	colorOK     lipgloss.Color
-	colorSubtle lipgloss.Color
+	colorAccent color.Color
+	colorMuted  color.Color
+	colorUser   color.Color
+	colorAgent  color.Color
+	colorTool   color.Color
+	colorWarn   color.Color
+	colorOK     color.Color
+	colorSubtle color.Color
 
 	// glamourStyle is the markdown-renderer style we hand to glamour
 	// at TermRenderer construction. Set at boot from the same
@@ -84,6 +85,9 @@ func ApplyPalette(p theme.Palette) {
 	colorOK = p.OK
 	colorSubtle = p.Subtle
 	glamourStyle = glamourStyleFor(p.Variant)
+	if p.NoColor {
+		glamourStyle = "notty"
+	}
 }
 
 // glamourStyleFor maps carlos's theme variant to a glamour standard
@@ -541,6 +545,7 @@ type Model struct {
 	// internal/tui/chat/markdown.go for the rationale.
 	markdown      *glamour.TermRenderer
 	markdownWidth int
+	markdownStyle string
 
 	// mouseOff toggles bubbletea's mouse capture. When TRUE we've
 	// emitted tea.DisableMouse so the terminal owns the cursor again
@@ -899,7 +904,7 @@ func New(log agent.EventLog, agentID string, source TextSource, opts ...Option) 
 	if source == nil {
 		source = NewMemTextSource()
 	}
-	vp := viewport.New(0, 0)
+	vp := viewport.New()
 	vp.MouseWheelEnabled = true
 
 	ta := textarea.New()
@@ -908,6 +913,7 @@ func New(log agent.EventLog, agentID string, source TextSource, opts ...Option) 
 	ta.CharLimit = 0
 	ta.ShowLineNumbers = false
 	ta.SetHeight(3)
+	ta.SetVirtualCursor(false)
 	ta.Focus()
 	// Carry-over default textarea binds enter to insert-newline. We need
 	// enter as a submit and shift-enter (or ctrl-j on terminals that
@@ -961,11 +967,11 @@ func (m *Model) Run() (tea.Model, error) {
 	// permanent alt+m hint so the toggle is always discoverable.
 	// WithFilter installs the global termscrub input filter so leaked
 	// terminal escape remnants (mouse reports, DSR/DA/OSC replies,
-	// bracketed-paste markers) are scrubbed out of every KeyRunes burst
+	// bracketed-paste markers) are scrubbed out of every multi-rune key press
 	// before the textarea ever sees them. The post-update Scrub in
 	// Update stays as defense-in-depth for sequences the parser splits
 	// across reads and reassembles in the textarea value.
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithMouseCellMotion(),
+	p := tea.NewProgram(m,
 		tea.WithFilter(termscrub.FilterTerminalLeaks))
 	return p.Run()
 }
@@ -985,9 +991,6 @@ func (m *Model) Init() tea.Cmd {
 		backfillCmdToken(m.log, m.agentID, m.token),
 		subscribeCmdToken(m.log, m.agentID, m.token),
 		scheduleTextTickToken(m.token),
-	}
-	if !m.readOnly {
-		cmds = append(cmds, textarea.Blink)
 	}
 	if m.approver != nil {
 		cmds = append(cmds, approvalPumpCmdStop(m.approver.Requests(), m.pumpStopCh, m.token))
@@ -1019,19 +1022,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// frame; row 1 is the header line (border at row 0). When
 		// the user has toggled mouse capture off via Alt+M we never
 		// see clicks at all, so no opt-out is needed here.
-		if msg.Button == tea.MouseButtonLeft && msg.Action == tea.MouseActionPress && msg.Y == 1 {
+		if click, ok := msg.(tea.MouseClickMsg); ok && click.Button == tea.MouseLeft && click.Y == 1 && !m.mouseOff {
 			switch {
-			case m.frame.Active != "" && msg.X >= m.framePillColStart && msg.X < m.framePillColEnd && m.framePillColEnd > m.framePillColStart:
+			case m.frame.Active != "" && click.X >= m.framePillColStart && click.X < m.framePillColEnd && m.framePillColEnd > m.framePillColStart:
 				m.openFrameSwitcher()
 				return m, nil
-			case m.frame.Active != "" && msg.X >= m.modePillColStart && msg.X < m.modePillColEnd && m.modePillColEnd > m.modePillColStart:
+			case m.frame.Active != "" && click.X >= m.modePillColStart && click.X < m.modePillColEnd && m.modePillColEnd > m.modePillColStart:
 				m.openModeSwitcher()
 				return m, nil
 			}
 		}
-		// Mouse / trackpad scrolling. bubbletea forwards every
-		// MouseMsg here (WithMouseCellMotion is set in Run); we
-		// hand them to the viewport which already has
+		// Mouse / trackpad scrolling. The viewport has
 		// MouseWheelEnabled=true and knows how to map wheel-up /
 		// wheel-down into YOffset adjustments. Returning a non-nil
 		// cmd is unusual for the viewport's mouse path, but the
@@ -1046,7 +1047,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.vp, cmd = m.vp.Update(msg)
 		return m, cmd
 
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		// Single-source-of-truth overlay routing: whichever overlay renders
 		// on top via overlays.Top(m) receives keystrokes first. PriorityApproval
 		// always outranks standard modals; ctrl+c falls through to the quit
@@ -1087,7 +1088,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			return m, m.submit()
-		case "ctrl+@":
+		case "ctrl+space", "ctrl+@":
 			// Ctrl+Enter on terminals that emit NUL (mac Terminal,
 			// many xterms). Treat as "submit as background shell
 			// job" - only when the input starts with "!", else
@@ -1174,10 +1175,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			// the user knows which state they're in.
 			m.mouseOff = !m.mouseOff
 			m.rerenderViewport()
-			if m.mouseOff {
-				return m, tea.DisableMouse
-			}
-			return m, tea.EnableMouseCellMotion
+			return m, nil
 		case "up":
 			// Phase U S7: in shell mode, ↑ walks shell history
 			// instead of moving the textarea cursor. Outside shell
@@ -1263,77 +1261,47 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(m.startupNotices) > 0 {
 			m.startupNotices = nil
 		}
-		// Image paste (slice I-3): ctrl+v probes the clipboard for an
-		// IMAGE before the textarea's own paste binding (a TEXT read
-		// via atotto) can see the key. An image becomes one ▣ chip
-		// backed by a content-addressed artifact; no image (headless
-		// session included) falls through so text paste behaves
-		// exactly as before. An artifact-write failure consumes the
-		// key with a status-line error and inserts nothing - the
-		// clipboard still holds the image, so the paste is never
-		// silently lost.
-		if msg.String() == "ctrl+v" && m.handleImagePaste() {
-			m.refreshSuggests()
-			return m, nil
-		}
-		// Large-paste clipping (slice I-2): bracketed paste delivers
-		// the whole body as ONE KeyRunes msg with Paste=true (termscrub
-		// passes it through untouched). Above the clip threshold the
-		// paste becomes a single inline chip - attachment stored, only
-		// the marker enters the textarea - whether the cursor is at the
-		// end, mid-text, or inside an open slash-suggest band (the
-		// refresh below keeps the band honest either way). Below the
-		// threshold it falls through to the textarea and inserts as
-		// plain text, exactly the pre-I-2 behavior.
-		if msg.Paste && msg.Type == tea.KeyRunes && m.composer != nil {
-			if pasted := normalizePaste(string(msg.Runes)); shouldClipPaste(pasted) {
-				m.composer.InsertChip(agent.Attachment{
-					Kind:     agent.AttachmentPaste,
-					Nickname: clipNickname(pasted),
-					Content:  pasted,
-				})
+		if msg.String() == "ctrl+v" {
+			// Prefer an image attachment over text from the local clipboard.
+			if m.handleImagePaste() {
 				m.refreshSuggests()
 				return m, nil
 			}
+			token := m.token
+			return m, func() tea.Msg {
+				text, err := systemClipboard.ReadAll()
+				return clipboardTextMsg{token: token, text: text, err: err}
+			}
 		}
-		// Chip atomicity (slice I-1): when the cursor is adjacent to an
-		// inline chip, backspace/delete remove the whole chip and ←/→
-		// hop over it - one keypress each, the chip behaves as a single
-		// grapheme. Handled keys never reach the textarea.
+		// Chip markers act as a unit when moving or deleting at their edges.
 		if m.composer.HandleKey(msg) {
 			m.refreshSuggests()
 			return m, nil
 		}
-		var cmd tea.Cmd
-		m.ta, cmd = m.ta.Update(msg)
-		// Defense-in-depth scrub of terminal escape remnants that
-		// leak into the textarea when the terminal flushes a buffered
-		// control sequence during a bubbletea state transition (e.g.
-		// right after an alt+m toggle or while the alt-screen is
-		// tearing down). The global WithFilter (termscrub) catches
-		// clean single-burst leaks before they reach the model; this
-		// post-update pass catches sequences the input parser splits
-		// across reads and reassembles in the textarea value. termscrub
-		// owns the patterns now and covers more than SGR mouse reports:
-		// X11 mouse, DSR cursor-position and DA device-attributes
-		// replies, OSC 10/11 color replies, and bracketed-paste markers.
-		// Strip them in-place so the composer just shows whatever the
-		// user actually typed.
-		if cleaned := termscrub.Scrub(m.ta.Value()); cleaned != m.ta.Value() {
-			m.ta.SetValue(cleaned)
-			m.ta.CursorEnd()
+		return m, m.updateComposer(msg)
+
+	case tea.PasteMsg:
+		if top := m.overlays.Top(m); top != nil {
+			if target, ok := top.(interface{ HandlePaste(*Model, string) }); ok {
+				target.HandlePaste(m, msg.Content)
+			}
+			return m, nil
 		}
-		// Re-derive chip refs from the (possibly edited) value and snap
-		// the cursor out of any marker interior so the next keystroke
-		// can't split a chip. No-op without live attachments.
-		m.composer.Sync()
-		// Refresh the slash-mode suggest state after every textarea
-		// edit so the ghost text + hint band track what the user just
-		// typed. refresh is a no-op when the input doesn't start with
-		// "/", so the cost on the non-slash path is a single prefix
-		// check.
-		m.refreshSuggests()
-		return m, cmd
+		if !m.readOnly {
+			return m, m.pasteComposer(msg.Content)
+		}
+		return m, nil
+
+	case clipboardTextMsg:
+		// A read started before a session switch must never edit the new
+		// session. Leave a modal that opened during the read untouched too.
+		if m.closed || m.readOnly || msg.token != m.token || m.overlays.Top(m) != nil {
+			return m, nil
+		}
+		if msg.err != nil {
+			return m, statusCmd("Clipboard text is unavailable. Try your terminal's paste shortcut.", statusInfo)
+		}
+		return m, m.pasteComposer(msg.text)
 
 	case backfillMsg:
 		if m.closed || (msg.token != 0 && msg.token != m.token) {
@@ -1504,6 +1472,41 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, cmd
 	}
 	return m, nil
+}
+
+type clipboardTextMsg struct {
+	token uint64
+	text  string
+	err   error
+}
+
+func (m *Model) pasteComposer(text string) tea.Cmd {
+	m.status = ""
+	m.startupNotices = nil
+	pasted := normalizePaste(text)
+	if m.composer != nil && shouldClipPaste(pasted) {
+		m.composer.InsertChip(agent.Attachment{
+			Kind:     agent.AttachmentPaste,
+			Nickname: clipNickname(pasted),
+			Content:  pasted,
+		})
+		m.refreshSuggests()
+		return nil
+	}
+	return m.updateComposer(tea.PasteMsg{Content: pasted})
+}
+
+func (m *Model) updateComposer(msg tea.Msg) tea.Cmd {
+	var cmd tea.Cmd
+	m.ta, cmd = m.ta.Update(msg)
+	// Scrub sequences that the terminal split across input events.
+	if cleaned := termscrub.Scrub(m.ta.Value()); cleaned != m.ta.Value() {
+		m.ta.SetValue(cleaned)
+		m.ta.CursorEnd()
+	}
+	m.composer.Sync()
+	m.refreshSuggests()
+	return cmd
 }
 
 // repumpCmd re-arms the event pump after each delivered event so the

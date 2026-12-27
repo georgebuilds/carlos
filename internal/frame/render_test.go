@@ -7,7 +7,7 @@ import (
 
 func TestAccentColor_KnownPalette(t *testing.T) {
 	for _, name := range AccentPalette {
-		if got := AccentColor(name); got == "" {
+		if got := AccentColor(name); got == nil {
 			t.Errorf("AccentColor(%q) returned empty; every palette entry must have a color", name)
 		}
 	}
@@ -16,7 +16,7 @@ func TestAccentColor_KnownPalette(t *testing.T) {
 func TestAccentColor_UnknownReturnsEmpty(t *testing.T) {
 	cases := []string{"", "magenta", "RED", "Rust", "neon"}
 	for _, c := range cases {
-		if got := AccentColor(c); got != "" {
+		if got := AccentColor(c); got != nil {
 			t.Errorf("AccentColor(%q) = %q, want empty (caller fallback)", c, got)
 		}
 	}
@@ -35,7 +35,7 @@ func TestPill_NoColorFallsBackToGlyphPlusName(t *testing.T) {
 func TestPill_EmptyGlyphFallsBackToDefault(t *testing.T) {
 	out := Pill("", "work", "rust", true)
 	if !strings.Contains(out, DefaultGlyphFor("work")) {
-		t.Errorf("Pill empty-glyph should default; got %q", out)
+		t.Errorf("Pill empty-glyph should default; got %v", out)
 	}
 }
 

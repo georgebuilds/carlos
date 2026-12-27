@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/tui/slash"
 )
@@ -152,7 +152,7 @@ func TestSlashSuggest_TabExpandsTextarea(t *testing.T) {
 		}
 	}
 
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	mm := next.(*Model)
 	if mm.ta.Value() != "/frame " {
 		t.Errorf("textarea after Tab = %q, want %q", mm.ta.Value(), "/frame ")
@@ -213,7 +213,7 @@ func TestSlashSuggest_EscDismisses(t *testing.T) {
 	if !m.slashSuggest.open {
 		t.Fatal("test premise broken: '/fr' should open the suggest")
 	}
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	mm := next.(*Model)
 	if mm.slashSuggest.open {
 		t.Error("Esc should close the suggest band")
@@ -242,7 +242,7 @@ func TestSlashSuggest_HintRendersIntoView(t *testing.T) {
 	m.ta.SetValue("/")
 	m.slashSuggest.refresh("/", nil)
 
-	v := m.View()
+	v := m.View().Content
 	// The description row prints the selected /clear (first builtin)
 	// plus its description. Verify both anchor strings appear.
 	if !strings.Contains(v, "/clear") {
@@ -489,7 +489,7 @@ func TestSlashSuggest_NoBandWhenInputIsPlainText(t *testing.T) {
 	m.ta.SetValue("hello carlos")
 	m.slashSuggest.refresh("hello carlos", nil)
 
-	v := m.View()
+	v := m.View().Content
 	if strings.Contains(v, "tab complete") {
 		t.Error("hint band leaked into a plain-text composer")
 	}

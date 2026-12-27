@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/theme"
@@ -38,7 +38,7 @@ func TestSessionPicker_DeleteArmsThenConfirms(t *testing.T) {
 	m.cursor = 1 // focus "01B"
 
 	// First 'x' arms the confirm; nothing deleted yet.
-	upd, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	upd, _ := m.Update(tea.KeyPressMsg{Text: "x"})
 	m = upd.(sessionPickerModel)
 	if m.deleteArmed != 1 {
 		t.Fatalf("deleteArmed = %d want 1", m.deleteArmed)
@@ -54,7 +54,7 @@ func TestSessionPicker_DeleteArmsThenConfirms(t *testing.T) {
 	}
 
 	// Second 'x' applies the delete.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	upd, _ = m.Update(tea.KeyPressMsg{Text: "x"})
 	m = upd.(sessionPickerModel)
 	if got != "01B" {
 		t.Errorf("deleted id = %q want 01B", got)
@@ -81,7 +81,7 @@ func TestSessionPicker_DDKeyAlsoDeletes(t *testing.T) {
 	m.deleteOverride = stubDelete(&got, 1, nil)
 	m.cursor = 0
 	for i := 0; i < 2; i++ {
-		upd, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+		upd, _ := m.Update(tea.KeyPressMsg{Text: "d"})
 		m = upd.(sessionPickerModel)
 	}
 	if got != "01A" {
@@ -96,19 +96,19 @@ func TestSessionPicker_NavigationDisarms(t *testing.T) {
 	m.cursor = 0
 
 	// Arm on row 0.
-	upd, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	upd, _ := m.Update(tea.KeyPressMsg{Text: "x"})
 	m = upd.(sessionPickerModel)
 	if m.deleteArmed != 0 {
 		t.Fatal("should be armed")
 	}
 	// Move down - disarms.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	upd, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = upd.(sessionPickerModel)
 	if m.deleteArmed != -1 {
 		t.Error("navigation should disarm")
 	}
 	// 'x' on the new row arms it (now row 1), doesn't fire the stale arm.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	upd, _ = m.Update(tea.KeyPressMsg{Text: "x"})
 	m = upd.(sessionPickerModel)
 	if got != "" {
 		t.Errorf("nothing should be deleted yet, got %q", got)
@@ -122,7 +122,7 @@ func TestSessionPicker_DeleteUntitledLabel(t *testing.T) {
 	m := threeSessionPicker()
 	m.deleteOverride = stubDelete(nil, 1, nil)
 	m.cursor = 2 // the untitled "01C"
-	upd, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	upd, _ := m.Update(tea.KeyPressMsg{Text: "x"})
 	m = upd.(sessionPickerModel)
 	if !strings.Contains(m.status, "(untitled)") {
 		t.Errorf("untitled arm status: %q", m.status)
@@ -144,7 +144,7 @@ func TestSessionPicker_DeleteErrorsMapToStatus(t *testing.T) {
 		m.cursor = 0
 		// Arm + confirm.
 		for i := 0; i < 2; i++ {
-			upd, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+			upd, _ := m.Update(tea.KeyPressMsg{Text: "x"})
 			m = upd.(sessionPickerModel)
 		}
 		if !strings.Contains(m.status, tc.want) {
@@ -162,7 +162,7 @@ func TestSessionPicker_DeleteErrorsMapToStatus(t *testing.T) {
 
 func TestSessionPicker_DeleteOnEmptyListNoop(t *testing.T) {
 	m := newSessionPickerModel(nil, theme.Palette{})
-	upd, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	upd, _ := m.Update(tea.KeyPressMsg{Text: "x"})
 	m = upd.(sessionPickerModel)
 	if m.deleteArmed != -1 {
 		t.Error("empty list should not arm")
@@ -203,7 +203,7 @@ func TestSessionPicker_StatusRendersInView(t *testing.T) {
 	m := threeSessionPicker()
 	m.width, m.height = 80, 24
 	m.status = "deleted \"alpha\" (1 agent row)"
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "deleted") {
 		t.Errorf("status not rendered in view: %q", out)
 	}

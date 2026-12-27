@@ -3,7 +3,7 @@ package onboarding
 import (
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // daemonModel is screen 5: a single y/N prompt asking whether to enable
@@ -40,7 +40,7 @@ func newDaemonModelWithInitial(initial bool) daemonModel {
 func (m daemonModel) Init() tea.Cmd { return nil }
 
 func (m daemonModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if k, ok := msg.(tea.KeyMsg); ok {
+	if k, ok := msg.(tea.KeyPressMsg); ok {
 		switch strings.ToLower(k.String()) {
 		case "y":
 			m.choice = true
@@ -57,7 +57,9 @@ func (m daemonModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m daemonModel) View() string {
+func (m daemonModel) View() tea.View { return tea.NewView(m.renderView()) }
+
+func (m daemonModel) renderView() string {
 	// Title owned by Flow.renderRightPane; we render the body only.
 	var sb strings.Builder
 	sb.WriteString(styleHint.Render("the daemon runs in the background so carlos can:"))
