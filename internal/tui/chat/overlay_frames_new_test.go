@@ -226,7 +226,7 @@ func TestNewFrame_StartFromToggle(t *testing.T) {
 	if m.newFrameOv.copyPersonal != startCopy {
 		t.Errorf("right should toggle back")
 	}
-	m.handleNewFrameKey(runeKey(" "))
+	m.handleNewFrameKey(key(" "))
 	if m.newFrameOv.copyPersonal == startCopy {
 		t.Errorf("space should toggle start-from")
 	}
@@ -416,7 +416,7 @@ func TestNewFrame_BlankToggleZeroes(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		m.handleNewFrameKey(namedKey(tea.KeyTab))
 	}
-	m.handleNewFrameKey(runeKey(" "))
+	m.handleNewFrameKey(key(" "))
 	if m.newFrameOv.copyPersonal {
 		t.Fatal("space should have flipped copy to blank")
 	}
@@ -454,7 +454,7 @@ func TestNewFrame_BlankShellDefaultsToOrchestratorMode(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		m.handleNewFrameKey(namedKey(tea.KeyTab))
 	}
-	m.handleNewFrameKey(runeKey(" "))
+	m.handleNewFrameKey(key(" "))
 	if m.newFrameOv.copyPersonal {
 		t.Fatal("space should have flipped copy to blank")
 	}

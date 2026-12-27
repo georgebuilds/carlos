@@ -3,8 +3,19 @@ package clipboard
 import (
 	"bytes"
 	"errors"
+	"image"
+	"image/png"
 	"testing"
 )
+
+func testPNG(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 1, 1))); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
 
 // TestLazyReader_InitFailureDegrades: a failing init marks the reader
 // permanently unavailable - every ReadImage reports (nil, false) and
@@ -45,7 +56,7 @@ func TestLazyReader_InitPanicDegrades(t *testing.T) {
 // TestLazyReader_ReadImage: happy path - init succeeds once, bytes
 // flow through verbatim.
 func TestLazyReader_ReadImage(t *testing.T) {
-	want := []byte{0x89, 'P', 'N', 'G'}
+	want := testPNG(t)
 	inits := 0
 	r := &lazyReader{
 		init: func() error { inits++; return nil },
@@ -64,8 +75,8 @@ func TestLazyReader_ReadImage(t *testing.T) {
 
 // TestLazyReader_EmptyClipboard: a nil/empty read means "no image",
 // reported as (nil, false) - callers branch on ok, never on len.
-func TestLazyReader_EmptyClipboard(t *testing.T) {
-	for _, ret := range [][]byte{nil, {}} {
+func TestLazyReader_NonImageClipboard(t *testing.T) {
+	for _, ret := range [][]byte{nil, {}, []byte("clipboard café"), {0x89, 'P', 'N', 'G'}} {
 		r := &lazyReader{
 			init: func() error { return nil },
 			read: func() []byte { return ret },
@@ -79,6 +90,7 @@ func TestLazyReader_EmptyClipboard(t *testing.T) {
 // TestLazyReader_ReadPanicIsTransient: a panic during read degrades
 // THAT call but does not poison the reader - the next read works.
 func TestLazyReader_ReadPanicIsTransient(t *testing.T) {
+	want := testPNG(t)
 	calls := 0
 	r := &lazyReader{
 		init: func() error { return nil },
@@ -87,14 +99,14 @@ func TestLazyReader_ReadPanicIsTransient(t *testing.T) {
 			if calls == 1 {
 				panic("pasteboard hiccup")
 			}
-			return []byte("img")
+			return want
 		},
 	}
 	if data, ok := r.ReadImage(); ok || data != nil {
 		t.Fatalf("panicking read: got (%v, %v), want (nil, false)", data, ok)
 	}
-	if data, ok := r.ReadImage(); !ok || string(data) != "img" {
-		t.Fatalf("read after transient panic: got (%q, %v), want (img, true)", data, ok)
+	if data, ok := r.ReadImage(); !ok || !bytes.Equal(data, want) {
+		t.Fatalf("read after transient panic: got (%q, %v), want valid PNG", data, ok)
 	}
 }
 

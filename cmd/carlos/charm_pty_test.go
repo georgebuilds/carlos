@@ -1,8 +1,11 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"image"
+	"image/png"
 	"io"
 	"os"
 	"os/exec"
@@ -107,17 +110,14 @@ func TestCharmV2PTY(t *testing.T) {
 		fixture := t.TempDir()
 		xclip := filepath.Join(fixture, "xclip")
 		env := []string{"PATH=" + fixture}
-		if display := os.Getenv("CARLOS_TEST_X11_DISPLAY"); display != "" {
-			xclip, err := exec.LookPath("xclip")
+		display := os.Getenv("CARLOS_TEST_X11_DISPLAY")
+		if display != "" {
+			var err error
+			xclip, err = exec.LookPath("xclip")
 			if err != nil {
 				t.Fatal(err)
 			}
-			cmd := exec.Command(xclip, "-in", "-selection", "clipboard")
-			cmd.Env = append(os.Environ(), "DISPLAY="+display)
-			cmd.Stdin = strings.NewReader("clipboard café")
-			if err := cmd.Run(); err != nil {
-				t.Fatalf("seed X11 clipboard: %v", err)
-			}
+			seedX11Clipboard(t, xclip, display, "UTF8_STRING", strings.NewReader("clipboard café"))
 			env = []string{"PATH=" + filepath.Dir(xclip), "DISPLAY=" + display}
 		} else {
 			if err := os.WriteFile(xclip, []byte("#!/bin/sh\nprintf 'clipboard café'\n"), 0o700); err != nil {
@@ -132,6 +132,20 @@ func TestCharmV2PTY(t *testing.T) {
 		term.send("\x03")
 		term.exit()
 
+		if display != "" {
+			var contents bytes.Buffer
+			if err := png.Encode(&contents, image.NewRGBA(image.Rect(0, 0, 2, 3))); err != nil {
+				t.Fatal(err)
+			}
+			seedX11Clipboard(t, xclip, display, "image/png", &contents)
+			term = launchTerminal(t, bin, home, env)
+			term.expect("Hey Terminal Tester")
+			term.send("\x16")
+			term.expect("▣ image (2×3 png")
+			term.send("\x03")
+			term.exit()
+		}
+
 		term = launchTerminal(t, bin, home, []string{"PATH=" + t.TempDir()})
 		term.expect("Hey Terminal Tester")
 		term.send("\x16")
@@ -141,6 +155,16 @@ func TestCharmV2PTY(t *testing.T) {
 		term.send("\x03")
 		term.exit()
 	})
+}
+
+func seedX11Clipboard(t *testing.T, xclip, display, target string, data io.Reader) {
+	t.Helper()
+	cmd := exec.Command(xclip, "-in", "-selection", "clipboard", "-target", target)
+	cmd.Env = append(os.Environ(), "DISPLAY="+display)
+	cmd.Stdin = data
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("seed X11 clipboard (%s): %v", target, err)
+	}
 }
 
 func terminalTestHome(t *testing.T) string {
