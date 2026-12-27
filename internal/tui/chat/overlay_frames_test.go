@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // openSwitcher wires a model with the given available frames + active
@@ -22,32 +22,33 @@ func openSwitcher(t *testing.T, active string, available []string, switchFn func
 	return m
 }
 
-func key(s string) tea.KeyMsg {
-	// String-based KeyMsg construction: a runes-typed KeyMsg's String()
-	// returns the rune sequence, which is what handleFrameSwitcherKey
-	// routes on. For the named keys (esc/enter/ctrl+f/etc.) we need
-	// the typed form.
+func key(s string) tea.KeyPressMsg {
+	// Named keys carry a code. Space also carries printable text.
 	switch s {
+	case " ":
+		return tea.KeyPressMsg{Code: tea.KeySpace, Text: s}
+	case "backspace":
+		return tea.KeyPressMsg{Code: tea.KeyBackspace}
 	case "enter":
-		return tea.KeyMsg{Type: tea.KeyEnter}
+		return tea.KeyPressMsg{Code: tea.KeyEnter}
 	case "esc":
-		return tea.KeyMsg{Type: tea.KeyEsc}
+		return tea.KeyPressMsg{Code: tea.KeyEsc}
 	case "up":
-		return tea.KeyMsg{Type: tea.KeyUp}
+		return tea.KeyPressMsg{Code: tea.KeyUp}
 	case "down":
-		return tea.KeyMsg{Type: tea.KeyDown}
+		return tea.KeyPressMsg{Code: tea.KeyDown}
 	case "left":
-		return tea.KeyMsg{Type: tea.KeyLeft}
+		return tea.KeyPressMsg{Code: tea.KeyLeft}
 	case "right":
-		return tea.KeyMsg{Type: tea.KeyRight}
+		return tea.KeyPressMsg{Code: tea.KeyRight}
 	case "ctrl+f":
-		return tea.KeyMsg{Type: tea.KeyCtrlF}
+		return tea.KeyPressMsg{Code: 'f', Mod: tea.ModCtrl}
 	case "ctrl+left":
-		return tea.KeyMsg{Type: tea.KeyCtrlLeft}
+		return tea.KeyPressMsg{Code: tea.KeyLeft, Mod: tea.ModCtrl}
 	case "ctrl+right":
-		return tea.KeyMsg{Type: tea.KeyCtrlRight}
+		return tea.KeyPressMsg{Code: tea.KeyRight, Mod: tea.ModCtrl}
 	}
-	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
+	return tea.KeyPressMsg{Text: s}
 }
 
 func TestSwitcherColumnsResponsive(t *testing.T) {

@@ -28,7 +28,7 @@ import (
 	"sort"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // hideAllToolsSentinel is the single allowlist entry that means "expose none"
@@ -103,7 +103,15 @@ func (o *mcpOverlay) ID() OverlayID             { return OverlayMCP }
 func (o *mcpOverlay) Priority() OverlayPriority { return PriorityModal }
 func (o *mcpOverlay) Active(_ *Model) bool      { return o.active }
 
-func (o *mcpOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+func (*mcpOverlay) HandlePaste(m *Model, text string) {
+	if m.mcpOv.level == 1 && m.mcpOv.filterMode && text != "" {
+		m.mcpOv.filter += text
+		m.mcpOv.toolCursor = 0
+		m.rerenderViewport()
+	}
+}
+
+func (o *mcpOverlay) HandleKey(m *Model, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	_, cmd, handled := m.handleMCPOverlayKey(msg)
 	return cmd, handled
 }
@@ -252,7 +260,7 @@ func (m *Model) filteredMCPTools() []MCPManagedTool {
 // handleMCPOverlayKey routes keys while the overlay is open. Returns handled
 // = true to swallow the key (the overlay owns the keyboard); ctrl+c falls
 // through so the user can always quit.
-func (m *Model) handleMCPOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+func (m *Model) handleMCPOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	if msg.String() == "ctrl+c" {
 		return m, nil, false
 	}
@@ -262,7 +270,7 @@ func (m *Model) handleMCPOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	return m.handleMCPServersKey(msg)
 }
 
-func (m *Model) handleMCPServersKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+func (m *Model) handleMCPServersKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	switch msg.String() {
 	case "esc":
 		cmd := m.closeMCPOverlay()
@@ -291,7 +299,7 @@ func (m *Model) handleMCPServersKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	return m, nil, true
 }
 
-func (m *Model) handleMCPToolsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+func (m *Model) handleMCPToolsKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	// Filter mode captures runes for the query.
 	if m.mcpOv.filterMode {
 		switch msg.String() {
@@ -305,10 +313,8 @@ func (m *Model) handleMCPToolsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 				m.mcpOv.toolCursor = 0
 			}
 		default:
-			if msg.Type == tea.KeyRunes {
-				m.mcpOv.filter += string(msg.Runes)
-				m.mcpOv.toolCursor = 0
-			}
+			(&mcpOverlay{}).HandlePaste(m, msg.Text)
+			return m, nil, true
 		}
 		m.rerenderViewport()
 		return m, nil, true
@@ -326,7 +332,7 @@ func (m *Model) handleMCPToolsKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 	case "down", "j":
 		m.mcpOv.toolCursor = wrapCursor(m.mcpOv.toolCursor+1, len(tools))
 		m.rerenderViewport()
-	case " ", "x", "enter":
+	case "space", "x", "enter":
 		if m.mcpOv.toolCursor >= 0 && m.mcpOv.toolCursor < len(tools) {
 			raw := tools[m.mcpOv.toolCursor].Raw
 			m.mcpOv.working[raw] = !m.mcpOv.working[raw]

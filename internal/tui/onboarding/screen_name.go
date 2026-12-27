@@ -3,9 +3,9 @@ package onboarding
 import (
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/config"
 )
@@ -31,7 +31,7 @@ func newNameModel(initial string) nameModel {
 		ti.SetValue(initial)
 	}
 	ti.CharLimit = 64
-	ti.Width = nameInputMax
+	ti.SetWidth(nameInputMax)
 	ti.Prompt = "> "
 	ti.Focus()
 	return nameModel{input: ti}
@@ -44,13 +44,13 @@ const nameInputMax = 32
 // setWidth re-fits the input to the current right-pane width so the field
 // tracks terminal resizes instead of overflowing at its constructed size.
 func (m *nameModel) setWidth(paneW int) {
-	m.input.Width = fitInputWidth(paneW, nameInputMax)
+	m.input.SetWidth(fitInputWidth(paneW, nameInputMax))
 }
 
 func (m nameModel) Init() tea.Cmd { return textinput.Blink }
 
 func (m nameModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if k, ok := msg.(tea.KeyMsg); ok {
+	if k, ok := msg.(tea.KeyPressMsg); ok {
 		switch k.String() {
 		case "enter":
 			name := strings.TrimSpace(m.input.Value())
@@ -65,7 +65,9 @@ func (m nameModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, cmd
 }
 
-func (m nameModel) View() string {
+func (m nameModel) View() tea.View { return tea.NewView(m.renderView()) }
+
+func (m nameModel) renderView() string {
 	// Title is owned by Flow.renderRightPane; here we render only the
 	// body (hint + input). Double-printing the title was the original
 	// "appears twice" bug.

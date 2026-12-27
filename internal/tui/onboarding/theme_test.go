@@ -1,9 +1,10 @@
 package onboarding
 
 import (
+	"image/color"
 	"testing"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/theme"
 )
@@ -27,8 +28,8 @@ func TestApplyPalette_WiresEverySlot(t *testing.T) {
 
 	cases := []struct {
 		name string
-		got  lipgloss.Color
-		want lipgloss.Color
+		got  color.Color
+		want color.Color
 	}{
 		{"colorBrand", colorBrand, p.Brand},
 		{"colorAccent", colorAccent, p.Accent},
@@ -38,7 +39,7 @@ func TestApplyPalette_WiresEverySlot(t *testing.T) {
 	}
 	for _, c := range cases {
 		if c.got != c.want {
-			t.Errorf("%s: got %q, want %q", c.name, string(c.got), string(c.want))
+			t.Errorf("%s: got %v, want %v", c.name, c.got, c.want)
 		}
 	}
 }

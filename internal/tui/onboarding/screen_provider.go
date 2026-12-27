@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/config"
 )
@@ -65,7 +65,7 @@ type providerResult struct {
 func newProviderModel() providerModel {
 	ti := textinput.New()
 	ti.CharLimit = 256
-	ti.Width = providerInputMax
+	ti.SetWidth(providerInputMax)
 	ti.Prompt = "> "
 	return providerModel{
 		idx:      0,
@@ -84,13 +84,13 @@ const providerInputMax = 60
 // setWidth re-fits the input to the current right-pane width so the field
 // tracks terminal resizes instead of overflowing at its constructed size.
 func (m *providerModel) setWidth(paneW int) {
-	m.input.Width = fitInputWidth(paneW, providerInputMax)
+	m.input.SetWidth(fitInputWidth(paneW, providerInputMax))
 }
 
 func (m providerModel) Init() tea.Cmd { return textinput.Blink }
 
 func (m providerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	k, isKey := msg.(tea.KeyMsg)
+	k, isKey := msg.(tea.KeyPressMsg)
 
 	switch m.stage {
 	case stageAsking:
@@ -239,7 +239,9 @@ func (m providerModel) toResult() providerResult {
 	return r
 }
 
-func (m providerModel) View() string {
+func (m providerModel) View() tea.View { return tea.NewView(m.renderView()) }
+
+func (m providerModel) renderView() string {
 	// Title owned by Flow.renderRightPane; we render the body only.
 	var sb strings.Builder
 	sb.WriteString(styleHint.Render("Carlos works with one. Enable as many as you like."))

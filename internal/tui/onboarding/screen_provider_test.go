@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // TestProviderScreen_SetLaterWritesDisabledEntry walks the provider
@@ -15,11 +15,11 @@ import (
 func TestProviderScreen_SetLaterWritesDisabledEntry(t *testing.T) {
 	m := newProviderModel()
 	// First provider: anthropic → set later (l).
-	next, _ := m.Update(tea.KeyMsg{Runes: []rune{'l'}, Type: tea.KeyRunes})
+	next, _ := m.Update(tea.KeyPressMsg{Text: "l"})
 	m = next.(providerModel)
 	// Walk past the remaining providers by pressing n on each.
 	for m.stage == stageAsking {
-		next, _ = m.Update(tea.KeyMsg{Runes: []rune{'n'}, Type: tea.KeyRunes})
+		next, _ = m.Update(tea.KeyPressMsg{Text: "n"})
 		m = next.(providerModel)
 	}
 	res := m.toResult()
@@ -46,7 +46,7 @@ func TestProviderScreen_SetLaterWritesDisabledEntry(t *testing.T) {
 // y/l/n affordance is rendered to the user.
 func TestProviderScreen_AskingPromptListsThreeChoices(t *testing.T) {
 	m := newProviderModel()
-	out := stripStyle(m.View())
+	out := stripStyle(m.View().Content)
 	for _, want := range []string{"[y]", "[l]", "[n]", "configure now", "set later", "skip"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("provider prompt missing %q; got:\n%s", want, out)
@@ -60,9 +60,9 @@ func TestProviderScreen_AskingPromptListsThreeChoices(t *testing.T) {
 func TestProviderScreen_EmptyErrorMessageDropsPressNHint(t *testing.T) {
 	m := newProviderModel()
 	// Press y to enter the secret stage, then enter on empty input.
-	next, _ := m.Update(tea.KeyMsg{Runes: []rune{'y'}, Type: tea.KeyRunes})
+	next, _ := m.Update(tea.KeyPressMsg{Text: "y"})
 	m = next.(providerModel)
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(providerModel)
 	if m.warn == "" {
 		t.Fatal("expected a warn on empty secret")

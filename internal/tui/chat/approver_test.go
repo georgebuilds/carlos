@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // approveInGoroutine runs ApproveToolCall asynchronously so the test
@@ -140,12 +140,12 @@ func TestChatModel_OverlayShowsAndClearsOnYes(t *testing.T) {
 	if mm.approvalOv.pending == nil {
 		t.Fatal("pending approval not set after approvalRequestMsg")
 	}
-	if !strings.Contains(mm.View(), "wants to run") {
+	if !strings.Contains(mm.View().Content, "wants to run") {
 		t.Error("overlay text missing from View")
 	}
 
 	// User presses y.
-	next, _ = mm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	next, _ = mm.Update(tea.KeyPressMsg{Text: "y"})
 	mm = next.(*Model)
 	if mm.approvalOv.pending != nil {
 		t.Error("pending approval not cleared after y")
@@ -170,7 +170,7 @@ func TestChatModel_OverlayDeniesOnEsc(t *testing.T) {
 	req := &ApprovalRequest{Tool: "bash", Input: []byte(`{}`), reply: make(chan ApprovalDecision, 1)}
 	next, _ := m.Update(approvalRequestMsg{req: req})
 	mm := next.(*Model)
-	next, _ = mm.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	next, _ = mm.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	mm = next.(*Model)
 	if mm.approvalOv.pending != nil {
 		t.Error("pending approval not cleared after esc")
@@ -199,7 +199,7 @@ func TestChatModel_OverlaySwallowsArbitraryKeys(t *testing.T) {
 	// A random letter should NOT type into the textarea while the
 	// overlay is active.
 	before := mm.ta.Value()
-	next, _ = mm.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	next, _ = mm.Update(tea.KeyPressMsg{Text: "q"})
 	mm = next.(*Model)
 	if mm.ta.Value() != before {
 		t.Errorf("textarea swallowed %q while overlay active: %q", "q", mm.ta.Value())

@@ -24,9 +24,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/oklog/ulid/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
@@ -62,7 +63,7 @@ func runSessionPicker(ctx context.Context) (string, error) {
 	pal := loadPickerPalette()
 	m := newSessionPickerModel(sessions, pal)
 	m.log = log
-	p := tea.NewProgram(m, tea.WithAltScreen(), tea.WithFilter(termscrub.FilterTerminalLeaks))
+	p := tea.NewProgram(m, tea.WithFilter(termscrub.FilterTerminalLeaks))
 	final, err := p.Run()
 	if err != nil {
 		return "", err
@@ -166,32 +167,31 @@ func (m sessionPickerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width = msg.Width
 		m.height = msg.Height
 		return m, nil
-	case tea.KeyMsg:
+	case tea.PasteMsg:
+		if m.filterMode {
+			m.appendFilter(msg.Content)
+		}
+	case tea.KeyPressMsg:
 		// Filter-mode key handling is its own tiny REPL - typing
 		// adds to the filter, esc exits filter without clearing
 		// the picker, enter commits the highlighted match.
 		if m.filterMode {
-			switch msg.Type {
-			case tea.KeyEsc:
+			switch msg.String() {
+			case "esc":
 				m.filterMode = false
 				return m, nil
-			case tea.KeyEnter:
+			case "enter":
 				m.filterMode = false
 				return m.commitSelection()
-			case tea.KeyBackspace:
+			case "backspace":
 				if len(m.filter) > 0 {
-					m.filter = m.filter[:len(m.filter)-1]
+					_, size := utf8.DecodeLastRuneInString(m.filter)
+					m.filter = m.filter[:len(m.filter)-size]
 					m.refilter()
 				}
 				return m, nil
-			case tea.KeyRunes:
-				m.filter += string(msg.Runes)
-				m.refilter()
-				return m, nil
-			case tea.KeySpace:
-				m.filter += " "
-				m.refilter()
-				return m, nil
+			default:
+				m.appendFilter(msg.Text)
 			}
 			return m, nil
 		}
@@ -232,6 +232,13 @@ func (m sessionPickerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+func (m *sessionPickerModel) appendFilter(text string) {
+	if text != "" {
+		m.filter += text
+		m.refilter()
+	}
 }
 
 // commitSelection finalizes the picker, setting m.chosen to the
@@ -357,7 +364,13 @@ func (m *sessionPickerModel) refilter() {
 	}
 }
 
-func (m sessionPickerModel) View() string {
+func (m sessionPickerModel) View() tea.View {
+	view := tea.NewView(m.renderView())
+	view.AltScreen = true
+	return view
+}
+
+func (m sessionPickerModel) renderView() string {
 	w, h := m.width, m.height
 	if w == 0 || h == 0 {
 		w, h = 100, 30

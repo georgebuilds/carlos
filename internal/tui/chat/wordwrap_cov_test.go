@@ -3,7 +3,7 @@ package chat
 import (
 	"testing"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 func TestWordWrap_BasicAndEmptyLines(t *testing.T) {

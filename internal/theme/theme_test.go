@@ -1,9 +1,10 @@
 package theme
 
 import (
+	"image/color"
 	"testing"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 // fakeEnv builds an Options.Env closure from a plain map. Missing keys
@@ -19,7 +20,7 @@ func TestLoad_NoColor_ZeroesEverySlot(t *testing.T) {
 	}
 	checks := []struct {
 		name string
-		c    lipgloss.Color
+		c    color.Color
 	}{
 		{"Accent", p.Accent},
 		{"Muted", p.Muted},
@@ -34,8 +35,8 @@ func TestLoad_NoColor_ZeroesEverySlot(t *testing.T) {
 		{"ErrHi", p.ErrHi},
 	}
 	for _, ch := range checks {
-		if string(ch.c) != "" {
-			t.Errorf("NO_COLOR: slot %s = %q, want empty", ch.name, string(ch.c))
+		if ch.c != nil {
+			t.Errorf("NO_COLOR: slot %s = %v, want empty", ch.name, ch.c)
 		}
 	}
 }
@@ -136,25 +137,25 @@ func TestLoad_ForcedVariant_UnknownFallsThrough(t *testing.T) {
 func TestLoad_AccentOverride_HexSix(t *testing.T) {
 	p := Load(Options{AccentOverride: "#ff0000", Env: fakeEnv(nil)})
 	if p.Accent != lipgloss.Color("#ff0000") {
-		t.Errorf("AccentOverride=#ff0000: Accent = %q, want #ff0000", string(p.Accent))
+		t.Errorf("AccentOverride=#ff0000: Accent = %v, want #ff0000", p.Accent)
 	}
 	// Other slots untouched.
 	if p.Muted != darkPalette().Muted {
-		t.Errorf("AccentOverride must not change Muted; got %q", string(p.Muted))
+		t.Errorf("AccentOverride must not change Muted; got %v", p.Muted)
 	}
 }
 
 func TestLoad_AccentOverride_HexThree(t *testing.T) {
 	p := Load(Options{AccentOverride: "#f0a", Env: fakeEnv(nil)})
 	if p.Accent != lipgloss.Color("#f0a") {
-		t.Errorf("AccentOverride=#f0a: Accent = %q, want #f0a", string(p.Accent))
+		t.Errorf("AccentOverride=#f0a: Accent = %v, want #f0a", p.Accent)
 	}
 }
 
 func TestLoad_AccentOverride_AnsiIndex(t *testing.T) {
 	p := Load(Options{AccentOverride: "129", Env: fakeEnv(nil)})
 	if p.Accent != lipgloss.Color("129") {
-		t.Errorf("AccentOverride=129: Accent = %q, want 129", string(p.Accent))
+		t.Errorf("AccentOverride=129: Accent = %v, want 129", p.Accent)
 	}
 }
 
@@ -163,7 +164,7 @@ func TestLoad_AccentOverride_Malformed_KeepsDefault(t *testing.T) {
 	for _, raw := range []string{"#zz", "#1234", "#abcd", "999", "blue", "-3"} {
 		p := Load(Options{AccentOverride: raw, Env: fakeEnv(nil)})
 		if p.Accent != def {
-			t.Errorf("AccentOverride=%q: Accent = %q, want default %q", raw, string(p.Accent), string(def))
+			t.Errorf("AccentOverride=%q: Accent = %v, want default %v", raw, p.Accent, def)
 		}
 	}
 }
@@ -173,25 +174,25 @@ func TestLoad_DarkDefault_MatchesLegacyLiterals(t *testing.T) {
 	// palettes used these exact literals; the dark default must keep
 	// matching so centralization is a no-op for existing users.
 	p := Load(Options{Env: fakeEnv(nil)})
-	want := map[string]lipgloss.Color{
-		"Accent": "#4a6bd6",
-		"Muted":  "240",
-		"User":   "#7fb3ff",
-		"Agent":  "252",
-		"Tool":   "214",
-		"Warn":   "203",
-		"OK":     "34",
-		"Subtle": "244",
-		"Brand":  "#1d2a4d",
+	want := map[string]color.Color{
+		"Accent": lipgloss.Color("#4a6bd6"),
+		"Muted":  lipgloss.Color("240"),
+		"User":   lipgloss.Color("#7fb3ff"),
+		"Agent":  lipgloss.Color("252"),
+		"Tool":   lipgloss.Color("214"),
+		"Warn":   lipgloss.Color("203"),
+		"OK":     lipgloss.Color("34"),
+		"Subtle": lipgloss.Color("244"),
+		"Brand":  lipgloss.Color("#1d2a4d"),
 	}
-	got := map[string]lipgloss.Color{
+	got := map[string]color.Color{
 		"Accent": p.Accent, "Muted": p.Muted, "User": p.User,
 		"Agent": p.Agent, "Tool": p.Tool, "Warn": p.Warn,
 		"OK": p.OK, "Subtle": p.Subtle, "Brand": p.Brand,
 	}
 	for k, w := range want {
 		if got[k] != w {
-			t.Errorf("dark default %s = %q, want %q", k, string(got[k]), string(w))
+			t.Errorf("dark default %s = %v, want %v", k, got[k], w)
 		}
 	}
 }

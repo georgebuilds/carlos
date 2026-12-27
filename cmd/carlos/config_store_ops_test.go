@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/config"
@@ -49,15 +49,15 @@ func seedRuntimeStore(t *testing.T) (*config.Store, string, *config.Config) {
 func typeKeys(m *chat.Model, text string) {
 	for _, r := range text {
 		if r == ' ' {
-			_, _ = m.Update(tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}})
+			_, _ = m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 			continue
 		}
-		_, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		_, _ = m.Update(tea.KeyPressMsg{Text: string(r)})
 	}
 }
 
-func pressKey(m *chat.Model, k tea.KeyType) tea.Cmd {
-	_, cmd := m.Update(tea.KeyMsg{Type: k})
+func pressKey(m *chat.Model, k rune) tea.Cmd {
+	_, cmd := m.Update(tea.KeyPressMsg{Code: k})
 	return cmd
 }
 
@@ -108,8 +108,8 @@ func TestConfigStoreOps_PreservesChatEditsAcrossRuntimeMutations(t *testing.T) {
 
 	// 1. User opens /config overlay, edits "your name" ("Boss" -> "George"), and closes with Esc.
 	submitChatLine(t, m, "/config")
-	if !strings.Contains(m.View(), "settings") {
-		t.Fatalf("expected /config overlay to open, view:\n%s", m.View())
+	if !strings.Contains(m.View().Content, "settings") {
+		t.Fatalf("expected /config overlay to open, view:\n%s", m.View().Content)
 	}
 	_ = pressKey(m, tea.KeyEnter) // start editing first focusable row ("name")
 	for range 10 {

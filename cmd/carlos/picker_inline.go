@@ -47,8 +47,8 @@ import (
 	"os"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	xterm "github.com/charmbracelet/x/term"
 
 	"github.com/georgebuilds/carlos/internal/frame"
@@ -212,13 +212,13 @@ func (m inlinePickerModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		return m, nil
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		return m.handleKey(msg)
 	}
 	return m, nil
 }
 
-func (m inlinePickerModel) handleKey(k tea.KeyMsg) (tea.Model, tea.Cmd) {
+func (m inlinePickerModel) handleKey(k tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch k.String() {
 	case "ctrl+c", "esc":
 		m.cancelled = true
@@ -282,7 +282,12 @@ func (m inlinePickerModel) perRow() int {
 	return cardsPerRow(w, len(m.frames))
 }
 
-func (m inlinePickerModel) View() string {
+func (m inlinePickerModel) View() tea.View {
+	view := tea.NewView(m.renderView())
+	return view
+}
+
+func (m inlinePickerModel) renderView() string {
 	w := m.width
 	if w <= 0 {
 		w = 80
@@ -386,7 +391,7 @@ func (m inlinePickerModel) renderCard(i int) string {
 		glyph = frame.DefaultGlyphFor(f.Name)
 	}
 	glyphStyle := lipgloss.NewStyle()
-	if col := frame.AccentColor(f.Accent); col != "" {
+	if col := frame.AccentColor(f.Accent); col != nil {
 		glyphStyle = glyphStyle.Foreground(col)
 	}
 	glyphStyle = glyphStyle.Bold(true)
@@ -457,7 +462,7 @@ func (m inlinePickerModel) renderVertical(w int) string {
 		}
 		col := frame.AccentColor(f.Accent)
 		glyphStyle := lipgloss.NewStyle()
-		if col != "" {
+		if col != nil {
 			glyphStyle = glyphStyle.Foreground(col)
 		}
 		marker := "  "

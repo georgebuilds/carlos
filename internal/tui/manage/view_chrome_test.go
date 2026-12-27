@@ -18,7 +18,7 @@ func TestView_OuterBorderPresent(t *testing.T) {
 	m := New(src, log, nil)
 	m = driveModel(t, m, 160, 40)
 
-	rendered := m.View()
+	rendered := m.View().Content
 	rows := strings.Split(rendered, "\n")
 	if len(rows) < 4 {
 		t.Fatalf("view too short: %d rows", len(rows))

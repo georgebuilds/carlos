@@ -5,16 +5,15 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/theme"
 )
 
-// pasteMsg builds the KeyMsg bubbletea v1 delivers for one bracketed
-// paste: the entire body in a single KeyRunes message, Paste=true.
-func pasteMsg(s string) tea.KeyMsg {
-	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s), Paste: true}
+// pasteMsg builds the single message Bubble Tea delivers for a bracketed paste.
+func pasteMsg(s string) tea.PasteMsg {
+	return tea.PasteMsg{Content: s}
 }
 
 // sendPaste routes one paste through the real Model.Update so the
@@ -113,7 +112,7 @@ func TestUpdate_PasteCRLFNormalized(t *testing.T) {
 func TestUpdate_PasteMidTextInsertsChipAtCursor(t *testing.T) {
 	m := newPasteModel(t, "01HV00000000000000000I2015")
 	m.ta.SetValue("hello world")
-	m.ta.SetCursor(5)
+	m.ta.SetCursorColumn(5)
 	m = sendPaste(t, m, "x\ny\nz")
 	chips := m.composer.Chips()
 	if len(chips) != 1 {
@@ -131,7 +130,7 @@ func TestUpdate_PasteMidTextInsertsChipAtCursor(t *testing.T) {
 func TestUpdate_MultiplePastesMakeMultipleChips(t *testing.T) {
 	m := newPasteModel(t, "01HV00000000000000000I2016")
 	m = sendPaste(t, m, "1\n2\n3")
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(" and ")})
+	updated, _ := m.Update(tea.KeyPressMsg{Text: " and "})
 	m = updated.(*Model)
 	m = sendPaste(t, m, strings.Repeat("b", 300))
 
@@ -153,7 +152,7 @@ func TestUpdate_MultiplePastesMakeMultipleChips(t *testing.T) {
 // instead of corrupting it.
 func TestUpdate_PasteWhileSlashSuggestOpen(t *testing.T) {
 	m := newPasteModel(t, "01HV00000000000000000I2017")
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("/mo")})
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "/mo"})
 	m = updated.(*Model)
 	if !m.slashSuggest.open {
 		t.Fatal("precondition: slash band should be open after typing /mo")
@@ -168,7 +167,7 @@ func TestUpdate_PasteWhileSlashSuggestOpen(t *testing.T) {
 		t.Errorf("value = %q, want %q", got, want)
 	}
 	// View still renders without panicking, whatever the band decided.
-	_ = m.View()
+	_ = m.View().Content
 }
 
 // TestUpdate_NonPasteRunesNeverClip: a big KeyRunes burst WITHOUT the
@@ -177,7 +176,7 @@ func TestUpdate_PasteWhileSlashSuggestOpen(t *testing.T) {
 func TestUpdate_NonPasteRunesNeverClip(t *testing.T) {
 	m := newPasteModel(t, "01HV00000000000000000I2018")
 	body := strings.Repeat("c", 300)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(body)})
+	updated, _ := m.Update(tea.KeyPressMsg{Text: body})
 	m = updated.(*Model)
 	if m.composer.HasChips() {
 		t.Error("non-paste runes must never clip")
@@ -198,7 +197,7 @@ func TestModel_ClippedPasteSubmitAndReplay(t *testing.T) {
 	m := New(log, agentID, NewMemTextSource())
 	m = drive(t, m, 120, 30)
 
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("logs: ")})
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "logs: "})
 	m = updated.(*Model)
 	m = sendPaste(t, m, "panic: boom\n\ngoroutine 1 [running]:\nmain.main()")
 	cmd := m.submit()
@@ -213,7 +212,7 @@ func TestModel_ClippedPasteSubmitAndReplay(t *testing.T) {
 
 	fresh := New(log, agentID, NewMemTextSource())
 	fresh = drive(t, fresh, 120, 30)
-	view := stripANSI(fresh.View())
+	view := stripANSI(fresh.View().Content)
 	if strings.Contains(view, "‹p:") {
 		t.Errorf("raw marker leaked into replayed transcript:\n%s", view)
 	}

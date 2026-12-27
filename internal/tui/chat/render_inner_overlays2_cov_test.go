@@ -16,7 +16,7 @@ func TestRenderInner_FrameSwitcherInView(t *testing.T) {
 		Available: []string{"personal", "work", "research"},
 	})
 	m.openFrameSwitcher()
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "frames") {
 		t.Errorf("View with the switcher open should render the frames header; got:\n%s", out)
 	}
@@ -34,7 +34,7 @@ func TestRenderInner_ModeSwitcherInView(t *testing.T) {
 		Mode:      frame.ModeSolo,
 	})
 	m.openModeSwitcher()
-	out := m.View()
+	out := m.View().Content
 	// The mode switcher labels the three orchestrator modes.
 	if !strings.Contains(out, "solo") && !strings.Contains(out, "tight") {
 		t.Errorf("View with the mode switcher open should render mode cards; got:\n%s", out)
@@ -50,7 +50,7 @@ func TestRenderInner_NewFrameWizardInView(t *testing.T) {
 		AddFrame:  func(frame.Frame) error { return nil },
 	})
 	m.openNewFrameWizard("")
-	out := m.View()
+	out := m.View().Content
 	for _, want := range []string{"name", "glyph", "accent"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("View with the wizard open should render the %q field; got:\n%s", want, out)
@@ -71,7 +71,7 @@ func TestRenderInner_ChildrenSplitWideTerminal(t *testing.T) {
 	m.childrenSnap = []ChildSnapshot{
 		{AgentID: "child-1", LastEvent: "running glob", LastTool: "glob"},
 	}
-	out := m.View()
+	out := m.View().Content
 	// The roster separator bar should appear in a split layout.
 	if !strings.Contains(out, "│") {
 		t.Errorf("wide terminal with a live child should render the split panel separator; got:\n%s", out)
@@ -93,7 +93,7 @@ func TestRenderInner_ChildrenFallbackNarrowTerminal(t *testing.T) {
 	}
 	// Should render without panicking and without the split separator
 	// running the full height (the fallback is a single line).
-	out := m.View()
+	out := m.View().Content
 	if out == "" {
 		t.Error("narrow terminal with a child should still render a view")
 	}
@@ -114,7 +114,7 @@ func TestRenderInner_ResumeOverlayInView(t *testing.T) {
 		},
 	}
 	m.overlays.Push(&m.resumeOv)
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "earlier conversation about frames") {
 		t.Errorf("View with /resume open should render the session preview; got:\n%s", out)
 	}

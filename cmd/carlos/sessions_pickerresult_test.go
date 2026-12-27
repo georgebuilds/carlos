@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // wrongModel is any tea.Model that is NOT a sessionPickerModel, used to
@@ -14,7 +14,7 @@ type wrongModel struct{}
 
 func (wrongModel) Init() tea.Cmd                       { return nil }
 func (wrongModel) Update(tea.Msg) (tea.Model, tea.Cmd) { return wrongModel{}, nil }
-func (wrongModel) View() string                        { return "" }
+func (wrongModel) View() tea.View                      { return tea.View{} }
 
 func TestPickerResult_ReturnsChosen(t *testing.T) {
 	got, err := pickerResult(sessionPickerModel{chosen: "sess-123"})

@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/frame"
 	"github.com/georgebuilds/carlos/internal/theme"
@@ -42,7 +42,7 @@ func eightFrames(active string) *frame.Config {
 func TestInlinePicker_RenderThreeFrames_CardLayout(t *testing.T) {
 	m := newInlinePickerModel("carlos research", "what's on my calendar tomorrow?", threeFrames(), theme.Palette{})
 	m.width = 80
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "carlos research") {
 		t.Errorf("missing command name in view:\n%s", out)
 	}
@@ -87,7 +87,7 @@ func TestInlinePicker_EightFrames_ActiveSortsLeft(t *testing.T) {
 		t.Errorf("cursor should land on the active (now leftmost) frame; got %d", m.cursor)
 	}
 	m.width = 80
-	out := m.View()
+	out := m.View().Content
 	// Spot-check that the floated frame is in the rendered row.
 	if !strings.Contains(out, "research") {
 		t.Errorf("missing research frame in view:\n%s", out)
@@ -97,7 +97,7 @@ func TestInlinePicker_EightFrames_ActiveSortsLeft(t *testing.T) {
 func TestInlinePicker_WidthFallbackVertical(t *testing.T) {
 	m := newInlinePickerModel("carlos please", "ok", threeFrames(), theme.Palette{})
 	m.width = 50
-	out := m.View()
+	out := m.View().Content
 	for _, want := range []string{"personal", "work", "ludus"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing frame %q in vertical view:\n%s", want, out)
@@ -112,7 +112,7 @@ func TestInlinePicker_WidthFallbackVertical(t *testing.T) {
 
 func TestInlinePicker_OneKeyPicksFirstFrame(t *testing.T) {
 	m := newInlinePickerModel("carlos research", "q", threeFrames(), theme.Palette{})
-	upd, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'1'}})
+	upd, cmd := m.Update(tea.KeyPressMsg{Text: "1"})
 	mm := upd.(inlinePickerModel)
 	if cmd == nil {
 		t.Fatal("expected tea.Quit cmd on digit press")
@@ -130,12 +130,12 @@ func TestInlinePicker_OneKeyPicksFirstFrame(t *testing.T) {
 
 func TestInlinePicker_EnterAfterDownPicksSecond(t *testing.T) {
 	m := newInlinePickerModel("carlos research", "q", threeFrames(), theme.Palette{})
-	upd, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	upd, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = upd.(inlinePickerModel)
 	if m.cursor != 1 {
 		t.Fatalf("cursor after down: got %d want 1", m.cursor)
 	}
-	upd, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	upd, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = upd.(inlinePickerModel)
 	if cmd == nil {
 		t.Fatal("expected tea.Quit cmd on enter")
@@ -150,7 +150,7 @@ func TestInlinePicker_EnterAfterDownPicksSecond(t *testing.T) {
 
 func TestInlinePicker_EscCancels(t *testing.T) {
 	m := newInlinePickerModel("carlos please", "q", threeFrames(), theme.Palette{})
-	upd, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	upd, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = upd.(inlinePickerModel)
 	if cmd == nil {
 		t.Fatal("expected tea.Quit cmd on esc")
@@ -162,7 +162,7 @@ func TestInlinePicker_EscCancels(t *testing.T) {
 
 func TestInlinePicker_CtrlCCancels(t *testing.T) {
 	m := newInlinePickerModel("carlos please", "q", threeFrames(), theme.Palette{})
-	upd, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	upd, cmd := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	m = upd.(inlinePickerModel)
 	if cmd == nil {
 		t.Fatal("expected tea.Quit cmd on ctrl+c")
@@ -175,14 +175,14 @@ func TestInlinePicker_CtrlCCancels(t *testing.T) {
 func TestInlinePicker_UpDownClampsToBounds(t *testing.T) {
 	m := newInlinePickerModel("carlos research", "q", threeFrames(), theme.Palette{})
 	// At cursor 0, pressing up should stay at 0.
-	upd, _ := m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	upd, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	m = upd.(inlinePickerModel)
 	if m.cursor != 0 {
 		t.Errorf("cursor clamped at top: got %d want 0", m.cursor)
 	}
 	// Walk to the end and try to overshoot.
 	for i := 0; i < len(m.frames)+2; i++ {
-		upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+		upd, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 		m = upd.(inlinePickerModel)
 	}
 	if m.cursor != len(m.frames)-1 {
@@ -200,7 +200,7 @@ func TestInlinePicker_SingleFrameEnterReturnsIt(t *testing.T) {
 	if m.cursor != 0 || len(m.frames) != 1 {
 		t.Fatalf("unexpected init state: cursor=%d frames=%d", m.cursor, len(m.frames))
 	}
-	upd, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	upd, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	mm := upd.(inlinePickerModel)
 	if cmd == nil {
 		t.Fatal("expected tea.Quit cmd")
@@ -215,7 +215,7 @@ func TestInlinePicker_SingleFrameEnterReturnsIt(t *testing.T) {
 
 func TestInlinePicker_DigitBeyondFramesIgnored(t *testing.T) {
 	m := newInlinePickerModel("carlos please", "q", threeFrames(), theme.Palette{})
-	upd, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'7'}})
+	upd, cmd := m.Update(tea.KeyPressMsg{Text: "7"})
 	m = upd.(inlinePickerModel)
 	if cmd != nil {
 		t.Error("digit beyond frame count should not quit")
@@ -291,36 +291,36 @@ func TestInlinePicker_LeftRightNavigatesCards(t *testing.T) {
 	m.width = 80
 
 	// → from cursor 0 lands on cursor 1.
-	upd, _ := m.Update(tea.KeyMsg{Type: tea.KeyRight})
+	upd, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 	m = upd.(inlinePickerModel)
 	if m.cursor != 1 {
 		t.Errorf("→ from 0: got cursor=%d, want 1", m.cursor)
 	}
 	// → again → 2.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyRight})
+	upd, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 	m = upd.(inlinePickerModel)
 	if m.cursor != 2 {
 		t.Errorf("→ from 1: got cursor=%d, want 2", m.cursor)
 	}
 	// → past end clamps.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyRight})
+	upd, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyRight})
 	m = upd.(inlinePickerModel)
 	if m.cursor != 2 {
 		t.Errorf("→ past end should clamp; got cursor=%d, want 2", m.cursor)
 	}
 	// ← walks back.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	upd, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
 	m = upd.(inlinePickerModel)
 	if m.cursor != 1 {
 		t.Errorf("← from 2: got cursor=%d, want 1", m.cursor)
 	}
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	upd, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
 	m = upd.(inlinePickerModel)
 	if m.cursor != 0 {
 		t.Errorf("← from 1: got cursor=%d, want 0", m.cursor)
 	}
 	// ← past start clamps.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyLeft})
+	upd, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyLeft})
 	m = upd.(inlinePickerModel)
 	if m.cursor != 0 {
 		t.Errorf("← past start should clamp; got cursor=%d, want 0", m.cursor)
@@ -332,12 +332,12 @@ func TestInlinePicker_LeftRightNavigatesCards(t *testing.T) {
 func TestInlinePicker_VimHLBindingsMirror(t *testing.T) {
 	m := newInlinePickerModel("carlos", "q", threeFrames(), theme.Palette{})
 	m.width = 80
-	upd, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}})
+	upd, _ := m.Update(tea.KeyPressMsg{Text: "l"})
 	m = upd.(inlinePickerModel)
 	if m.cursor != 1 {
 		t.Errorf("l from 0: got cursor=%d, want 1", m.cursor)
 	}
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'h'}})
+	upd, _ = m.Update(tea.KeyPressMsg{Text: "h"})
 	m = upd.(inlinePickerModel)
 	if m.cursor != 0 {
 		t.Errorf("h from 1: got cursor=%d, want 0", m.cursor)
@@ -353,12 +353,12 @@ func TestInlinePicker_UpDownFallsBackToLeftRightOnSingleRow(t *testing.T) {
 	m := newInlinePickerModel("carlos", "q", threeFrames(), theme.Palette{})
 	m.width = 80 // 3 frames fit one row
 	// ↓ behaves like →
-	upd, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	upd, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = upd.(inlinePickerModel)
 	if m.cursor != 1 {
 		t.Errorf("↓ single-row fallback: got cursor=%d, want 1", m.cursor)
 	}
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	upd, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	m = upd.(inlinePickerModel)
 	if m.cursor != 0 {
 		t.Errorf("↑ single-row fallback: got cursor=%d, want 0", m.cursor)
@@ -378,13 +378,13 @@ func TestInlinePicker_UpDownJumpsRowsOnMultiRow(t *testing.T) {
 		t.Fatalf("test setup expected wrap-inducing perRow; got %d for %d frames", per, len(m.frames))
 	}
 	// ↓ from 0 lands on first card of the second row.
-	upd, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	upd, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = upd.(inlinePickerModel)
 	if m.cursor != per {
 		t.Errorf("↓ should jump %d cards (perRow); got cursor=%d", per, m.cursor)
 	}
 	// ↑ returns to row 0.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	upd, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	m = upd.(inlinePickerModel)
 	if m.cursor != 0 {
 		t.Errorf("↑ should return to row 0; got cursor=%d", m.cursor)
@@ -399,7 +399,7 @@ func TestInlinePicker_UpDownJumpsRowsOnMultiRow(t *testing.T) {
 func TestInlinePicker_RenderManyFramesWrapsToMultipleRows(t *testing.T) {
 	m := newInlinePickerModel("carlos please", "q", eightFrames("personal"), theme.Palette{})
 	m.width = 80
-	out := m.View()
+	out := m.View().Content
 	corners := strings.Count(out, "╭")
 	if corners != 8 {
 		t.Errorf("expected 8 cards, got %d top-corner glyphs", corners)
@@ -425,7 +425,7 @@ func TestInlinePicker_VerticalCapsWithOverflowSentinel(t *testing.T) {
 	}
 	m := newInlinePickerModel("carlos please", "q", cfg, theme.Palette{})
 	m.width = 40
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "… 3 more") {
 		t.Errorf("expected overflow sentinel for 10 frames at vertical width:\n%s", out)
 	}

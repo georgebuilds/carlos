@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/workspace"
 )
@@ -118,7 +118,7 @@ func TestPermsUntrustHighlighted_EmptyRowsNoOp(t *testing.T) {
 func TestPermsKey_DTriggersUntrustOnWorkspaceTab(t *testing.T) {
 	m, _ := permsModel(t, true)
 	m.permsOv.cursor = 0
-	_, cmd, handled := m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	_, cmd, handled := m.handlePermsOverlayKey(tea.KeyPressMsg{Text: "d"})
 	if !handled || cmd == nil {
 		t.Fatal("'d' on Workspace tab should trigger untrust command")
 	}
@@ -127,7 +127,7 @@ func TestPermsKey_DTriggersUntrustOnWorkspaceTab(t *testing.T) {
 func TestPermsKey_DIsNoOpOnBuiltinTab(t *testing.T) {
 	m, _ := permsModel(t, true)
 	m.permsOv.tab = permsTabBuiltin
-	_, cmd, handled := m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'d'}})
+	_, cmd, handled := m.handlePermsOverlayKey(tea.KeyPressMsg{Text: "d"})
 	if !handled || cmd != nil {
 		t.Errorf("'d' on Built-in tab should be a no-op; cmd=%v", cmd)
 	}
@@ -135,7 +135,7 @@ func TestPermsKey_DIsNoOpOnBuiltinTab(t *testing.T) {
 
 func TestPermsKey_TTriggersTrustOnWorkspaceTab(t *testing.T) {
 	m, _ := permsModel(t, false)
-	_, cmd, handled := m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}})
+	_, cmd, handled := m.handlePermsOverlayKey(tea.KeyPressMsg{Text: "t"})
 	if !handled || cmd == nil {
 		t.Fatal("'t' on Workspace tab should trigger trust command")
 	}
@@ -144,7 +144,7 @@ func TestPermsKey_TTriggersTrustOnWorkspaceTab(t *testing.T) {
 func TestPermsKey_TIsNoOpOnBuiltinTab(t *testing.T) {
 	m, _ := permsModel(t, false)
 	m.permsOv.tab = permsTabBuiltin
-	_, cmd, handled := m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'t'}})
+	_, cmd, handled := m.handlePermsOverlayKey(tea.KeyPressMsg{Text: "t"})
 	if !handled || cmd != nil {
 		t.Errorf("'t' on Built-in tab should be a no-op; cmd=%v", cmd)
 	}
@@ -153,11 +153,11 @@ func TestPermsKey_TIsNoOpOnBuiltinTab(t *testing.T) {
 func TestPermsKey_GAndShiftGJump(t *testing.T) {
 	m, _ := permsModel(t, true)
 	m.permsOv.tab = permsTabBuiltin
-	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'G'}})
+	_, _, _ = m.handlePermsOverlayKey(tea.KeyPressMsg{Text: "G"})
 	if m.permsOv.cursor != len(builtinRows)-1 {
 		t.Errorf("G should jump to last builtin row; got %d", m.permsOv.cursor)
 	}
-	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'g'}})
+	_, _, _ = m.handlePermsOverlayKey(tea.KeyPressMsg{Text: "g"})
 	if m.permsOv.cursor != 0 {
 		t.Errorf("g should jump to top; got %d", m.permsOv.cursor)
 	}
@@ -167,20 +167,20 @@ func TestPermsKey_FilterBackspaceEscEnterSpace(t *testing.T) {
 	m, _ := permsModel(t, true)
 	m.permsOv.tab = permsTabBuiltin
 	// Enter filter mode and type "no tes".
-	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
-	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("no")})
-	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeySpace})
-	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("tes")})
+	_, _, _ = m.handlePermsOverlayKey(tea.KeyPressMsg{Text: "/"})
+	_, _, _ = m.handlePermsOverlayKey(tea.KeyPressMsg{Text: "no"})
+	_, _, _ = m.handlePermsOverlayKey(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
+	_, _, _ = m.handlePermsOverlayKey(tea.KeyPressMsg{Text: "tes"})
 	if m.permsOv.filter != "no tes" {
 		t.Fatalf("filter buffer = %q want 'no tes'", m.permsOv.filter)
 	}
 	// Backspace trims.
-	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	_, _, _ = m.handlePermsOverlayKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	if m.permsOv.filter != "no te" {
 		t.Errorf("backspace failed; got %q", m.permsOv.filter)
 	}
 	// Enter exits filter mode but keeps the overlay + filter.
-	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyEnter})
+	_, _, _ = m.handlePermsOverlayKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if m.permsOv.filterMode {
 		t.Error("enter should exit filter mode")
 	}
@@ -188,8 +188,8 @@ func TestPermsKey_FilterBackspaceEscEnterSpace(t *testing.T) {
 		t.Error("enter in filter mode must NOT close the overlay")
 	}
 	// Re-enter and esc out of filter mode (overlay stays open).
-	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
-	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyEsc})
+	_, _, _ = m.handlePermsOverlayKey(tea.KeyPressMsg{Text: "/"})
+	_, _, _ = m.handlePermsOverlayKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if m.permsOv.filterMode {
 		t.Error("esc in filter mode should leave filter mode")
 	}
@@ -200,7 +200,7 @@ func TestPermsKey_FilterBackspaceEscEnterSpace(t *testing.T) {
 
 func TestPermsKey_CtrlCFallsThrough(t *testing.T) {
 	m, _ := permsModel(t, true)
-	_, _, handled := m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyCtrlC})
+	_, _, handled := m.handlePermsOverlayKey(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	if handled {
 		t.Error("ctrl+c must fall through so the user can still quit")
 	}

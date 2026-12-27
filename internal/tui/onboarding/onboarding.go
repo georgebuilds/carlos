@@ -3,11 +3,12 @@ package onboarding
 import (
 	"errors"
 	"fmt"
+	"image/color"
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/config"
 	"github.com/georgebuilds/carlos/internal/frame"
@@ -75,11 +76,11 @@ var ErrAborted = errors.New("onboarding: aborted by user")
 // stays in lockstep. init() seeds with the autodetect default;
 // cmd/carlos overrides at startup.
 var (
-	colorBrand   lipgloss.Color
-	colorAccent  lipgloss.Color
-	colorMuted   lipgloss.Color
-	colorWarn    lipgloss.Color
-	colorSuccess lipgloss.Color
+	colorBrand   color.Color
+	colorAccent  color.Color
+	colorMuted   color.Color
+	colorWarn    color.Color
+	colorSuccess color.Color
 )
 
 func init() {
@@ -184,7 +185,7 @@ func rebuildStyles() {
 // time. We recompute per-frame from the latest WindowSizeMsg so the
 // border always hugs the screen edge.
 //
-// Height(height - 4) + a two-row leading margin in View leaves enough
+// Height(height - 2) + a two-row leading margin in View leaves enough
 // breathing room for terminals with overlaid tab bars (Ghostty's
 // tabbed mode is the empirical motivator - its tab chrome overlaps
 // the first two cell rows; iTerm2 tabs + tmux status lines fit too).
@@ -195,8 +196,8 @@ func outerBorderStyle(width, height int) lipgloss.Style {
 	return lipgloss.NewStyle().
 		Border(lipgloss.ThickBorder()).
 		BorderForeground(colorAccent).
-		Width(width-2).
-		Height(height-4).
+		Width(width).
+		Height(height-2).
 		Padding(1, 2)
 }
 
@@ -350,7 +351,7 @@ func rememberRail(cols, rows int) string {
 // Returns the populated config on completion, or (nil, ErrAborted) if
 // the user ctrl-c'd at any screen.
 func (f *Flow) Run() (*config.Config, error) {
-	p := tea.NewProgram(f, tea.WithAltScreen(), tea.WithFilter(termscrub.FilterTerminalLeaks))
+	p := tea.NewProgram(f, tea.WithFilter(termscrub.FilterTerminalLeaks))
 	final, err := p.Run()
 	if err != nil {
 		return nil, err
@@ -434,7 +435,7 @@ func (f *Flow) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	// Global key handling. ctrl-c is the most important: it MUST abort
 	// cleanly without writing config, on every screen.
-	if k, ok := msg.(tea.KeyMsg); ok {
+	if k, ok := msg.(tea.KeyPressMsg); ok {
 		switch k.String() {
 		case "ctrl+c":
 			f.aborted = true
@@ -545,7 +546,13 @@ func (f *Flow) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return f, nil
 }
 
-func (f *Flow) View() string {
+func (f *Flow) View() tea.View {
+	view := tea.NewView(f.renderView())
+	view.AltScreen = true
+	return view
+}
+
+func (f *Flow) renderView() string {
 	w, h := f.width, f.height
 	if w == 0 || h == 0 {
 		// Before the first WindowSizeMsg, render defensively; bubbletea
@@ -559,10 +566,10 @@ func (f *Flow) View() string {
 	}
 
 	border := outerBorderStyle(w, h)
-	inner := f.renderInner(border.GetWidth(), border.GetHeight())
+	inner := f.renderInner(w-border.GetHorizontalFrameSize(), h-2-border.GetVerticalFrameSize())
 	// Leading "\n\n" pushes the border down by two rows so terminals
 	// with tab bars (Ghostty especially) don't eat the top edge. See
-	// outerBorderStyle for the matching Height(h - 4).
+	// outerBorderStyle for the matching Height(h - 2).
 	return "\n\n" + border.Render(inner)
 }
 
@@ -619,7 +626,7 @@ func (f *Flow) renderLeftRail(w, h int) string {
 		dots,
 	)
 	return lipgloss.NewStyle().
-		Width(innerW).
+		Width(innerW + 2).
 		Height(h).
 		BorderStyle(lipgloss.NormalBorder()).
 		BorderRight(true).
@@ -653,26 +660,26 @@ func (f *Flow) renderRightPane(w, _ int) string {
 	switch f.current {
 	case ScreenName:
 		f.name.setWidth(w)
-		body = f.name.View()
+		body = f.name.View().Content
 	case ScreenProvider:
 		f.provider.setWidth(w)
-		body = f.provider.View()
+		body = f.provider.View().Content
 	case ScreenModel:
 		f.model.syncFromConfig(f.cfg)
 		f.model.setWidth(w)
-		body = f.model.View()
+		body = f.model.View().Content
 	case ScreenSkills:
-		body = f.skills.View()
+		body = f.skills.View().Content
 	case ScreenVault:
 		f.vault.setWidth(w)
-		body = f.vault.View()
+		body = f.vault.View().Content
 	case ScreenDaemon:
-		body = f.daemon.View()
+		body = f.daemon.View().Content
 	case ScreenGateway:
 		f.gateway.setWidth(w)
-		body = f.gateway.View()
+		body = f.gateway.View().Content
 	case ScreenMCPImport:
-		body = f.mcpImport.View()
+		body = f.mcpImport.View().Content
 	case ScreenDone:
 		body = f.done.renderName(f.cfg.UserName, config.DefaultPath())
 	}

@@ -5,9 +5,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/georgebuilds/carlos/internal/notes"
 )
 
@@ -60,7 +60,7 @@ func newVaultModelWithInitial(initial string) vaultModel {
 	ti.Placeholder = def
 	ti.SetValue(val)
 	ti.CharLimit = 256
-	ti.Width = vaultInputMax
+	ti.SetWidth(vaultInputMax)
 	ti.Prompt = "> "
 	ti.Focus()
 	m := vaultModel{input: ti}
@@ -88,13 +88,13 @@ const vaultInputMax = 48
 // setWidth re-fits the input to the current right-pane width so the field
 // tracks terminal resizes instead of overflowing at its constructed size.
 func (m *vaultModel) setWidth(paneW int) {
-	m.input.Width = fitInputWidth(paneW, vaultInputMax)
+	m.input.SetWidth(fitInputWidth(paneW, vaultInputMax))
 }
 
 func (m vaultModel) Init() tea.Cmd { return textinput.Blink }
 
 func (m vaultModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if k, ok := msg.(tea.KeyMsg); ok {
+	if k, ok := msg.(tea.KeyPressMsg); ok {
 		if k.String() == "enter" {
 			raw := strings.TrimSpace(m.input.Value())
 			if raw == "" {
@@ -129,7 +129,9 @@ func (m vaultModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // View renders the body only - Flow.renderRightPane owns the title.
-func (m vaultModel) View() string {
+func (m vaultModel) View() tea.View { return tea.NewView(m.renderView()) }
+
+func (m vaultModel) renderView() string {
 	var sb strings.Builder
 	sb.WriteString(styleHint.Render(
 		"Where should carlos store notes the notes_* tools read and write?"))

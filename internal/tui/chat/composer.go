@@ -26,13 +26,14 @@
 package chat
 
 import (
+	"image/color"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
-	"github.com/charmbracelet/bubbles/textarea"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textarea"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/theme"
@@ -142,7 +143,7 @@ func (c *Composer) newID() string {
 //
 // The alias keys mirror the textarea's DefaultKeyMap so emacs-style
 // bindings get the same atomicity as the arrow/edit keys.
-func (c *Composer) HandleKey(msg tea.KeyMsg) bool {
+func (c *Composer) HandleKey(msg tea.KeyPressMsg) bool {
 	if c == nil || len(c.atts) == 0 {
 		return false
 	}
@@ -200,7 +201,7 @@ func (c *Composer) deleteChipBackward() bool {
 	spans, col := c.lineSpans()
 	for _, sp := range spans {
 		if col > sp.start && col <= sp.end {
-			c.ta.SetCursor(sp.end)
+			c.ta.SetCursorColumn(sp.end)
 			c.replayKey(tea.KeyBackspace, sp.end-sp.start)
 			delete(c.atts, sp.id)
 			c.Sync()
@@ -216,7 +217,7 @@ func (c *Composer) deleteChipForward() bool {
 	spans, col := c.lineSpans()
 	for _, sp := range spans {
 		if col >= sp.start && col < sp.end {
-			c.ta.SetCursor(sp.start)
+			c.ta.SetCursorColumn(sp.start)
 			c.replayKey(tea.KeyDelete, sp.end-sp.start)
 			delete(c.atts, sp.id)
 			c.Sync()
@@ -233,7 +234,7 @@ func (c *Composer) skipChipLeft() bool {
 	spans, col := c.lineSpans()
 	for _, sp := range spans {
 		if col > sp.start && col <= sp.end {
-			c.ta.SetCursor(sp.start)
+			c.ta.SetCursorColumn(sp.start)
 			return true
 		}
 	}
@@ -245,7 +246,7 @@ func (c *Composer) skipChipRight() bool {
 	spans, col := c.lineSpans()
 	for _, sp := range spans {
 		if col >= sp.start && col < sp.end {
-			c.ta.SetCursor(sp.end)
+			c.ta.SetCursorColumn(sp.end)
 			return true
 		}
 	}
@@ -257,9 +258,9 @@ func (c *Composer) skipChipRight() bool {
 // immune to desync: the textarea applies its own editing rules, so we
 // never have to reimplement them. Returned blink commands are dropped;
 // the chat's own textarea.Blink keeps the cursor pulsing.
-func (c *Composer) replayKey(t tea.KeyType, n int) {
+func (c *Composer) replayKey(t rune, n int) {
 	for i := 0; i < n; i++ {
-		*c.ta, _ = c.ta.Update(tea.KeyMsg{Type: t})
+		*c.ta, _ = c.ta.Update(tea.KeyPressMsg{Code: t})
 	}
 }
 
@@ -356,7 +357,7 @@ func (c *Composer) snapCursor() {
 	spans, col := c.lineSpans()
 	for _, sp := range spans {
 		if col > sp.start && col < sp.end {
-			c.ta.SetCursor(sp.end)
+			c.ta.SetCursorColumn(sp.end)
 			return
 		}
 	}
@@ -404,7 +405,7 @@ func (c *Composer) Reset() {
 
 // chipSigil maps a chip kind to its theme sigil + accent color. The
 // sigil alone encodes the kind (NO_COLOR-safe); color is reinforcement.
-func chipSigil(kind agent.AttachmentKind) (string, lipgloss.Color) {
+func chipSigil(kind agent.AttachmentKind) (string, color.Color) {
 	switch kind {
 	case agent.AttachmentImage:
 		return theme.ChipSigilImage, colorOK
@@ -498,30 +499,14 @@ func (m *Model) renderComposerInput(w int) string {
 
 	prompt := m.ta.Prompt
 	lines := strings.Split(m.ta.Value(), "\n")
-	row := m.ta.Line()
-	li := m.ta.LineInfo()
-	col := li.StartColumn + li.ColumnOffset
-	// Capability gate, resolved once per render: when the live
-	// provider can't read images, every image chip on every row gets
-	// the warn treatment in the same frame.
 	visionWarn := m.imageVisionWarn()
-
-	rendered := make([]string, len(lines))
-	for i, ln := range lines {
-		body := c.renderLine(ln, visionWarn)
-		if i == row {
-			body = c.renderLineWithCursor(m, ln, col, visionWarn)
-		}
-		rendered[i] = padRight(prompt+body, w)
-	}
-
-	// Slide a taHeight-row window so the cursor row is always visible;
-	// pad with empty prompt rows so the band height never jitters.
 	h := taHeight(m)
-	start := 0
-	if row >= h {
-		start = row - h + 1
+	start := max(0, m.ta.Line()-h+1)
+	rendered := make([]string, len(lines))
+	for i, line := range lines {
+		rendered[i] = padRight(prompt+c.renderLine(line, visionWarn), w)
 	}
+
 	rows := make([]string, 0, h)
 	for i := start; i < len(rendered) && len(rows) < h; i++ {
 		rows = append(rows, rendered[i])
@@ -555,30 +540,25 @@ func (c *Composer) renderLine(ln string, visionWarn bool) string {
 	return b.String()
 }
 
-// renderLineWithCursor renders the cursor's line with the textarea's
-// own cursor model drawn at the cursor column, so the blink stays in
-// sync with the existing textarea.Blink command. When the rune under
-// the cursor opens a marker the cursor renders as a block LEFT of the
-// chip instead of splitting it - a chip is one grapheme on screen too.
-func (c *Composer) renderLineWithCursor(m *Model, ln string, col int, visionWarn bool) string {
-	runes := []rune(ln)
-	if col < 0 {
-		col = 0
+// composerCursor maps the textarea cursor onto the text actually displayed.
+// Slash suggestions add text after the input and chips replace marker cells.
+func (m *Model) composerCursor() *tea.Cursor {
+	cursor := m.ta.Cursor()
+	if cursor == nil {
+		return nil
 	}
-	if col > len(runes) {
-		col = len(runes)
+	if m.slashSuggest.open {
+		cursor.Y = 0
+		return cursor
 	}
-	before := string(runes[:col])
-	after := string(runes[col:])
-
-	curChar := " "
-	rest := after
-	if after != "" && !strings.HasPrefix(after, "‹") {
-		r, size := utf8.DecodeRuneInString(after)
-		curChar = string(r)
-		rest = after[size:]
+	if m.composer.HasChips() {
+		row := m.ta.Line()
+		line := []rune(strings.Split(m.ta.Value(), "\n")[row])
+		info := m.ta.LineInfo()
+		column := min(len(line), info.StartColumn+info.ColumnOffset)
+		before := m.composer.renderLine(string(line[:column]), m.imageVisionWarn())
+		cursor.X = lipgloss.Width(m.ta.Prompt) + lipgloss.Width(before)
+		cursor.Y = min(row, taHeight(m)-1)
 	}
-	cur := m.ta.Cursor
-	cur.SetChar(curChar)
-	return c.renderLine(before, visionWarn) + cur.View() + c.renderLine(rest, visionWarn)
+	return cursor
 }

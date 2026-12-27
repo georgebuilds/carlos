@@ -5,8 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/charmbracelet/lipgloss"
-	"github.com/muesli/termenv"
+	"charm.land/lipgloss/v2"
 )
 
 // TestMain pins the lipgloss default renderer to truecolor so the
@@ -15,7 +14,6 @@ import (
 // Production callers run inside bubbletea where the profile is set
 // from the real terminal — this only affects the test harness.
 func TestMain(m *testing.M) {
-	lipgloss.SetColorProfile(termenv.TrueColor)
 	os.Exit(m.Run())
 }
 

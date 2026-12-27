@@ -5,8 +5,8 @@ import (
 	"os"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/mcp"
 	"github.com/georgebuilds/carlos/internal/mcp/ccimport"
@@ -51,7 +51,7 @@ func newMCPImportModelFromItems(items []ccimport.Discovered) mcpImportModel {
 func (m mcpImportModel) Init() tea.Cmd { return nil }
 
 func (m mcpImportModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	k, ok := msg.(tea.KeyMsg)
+	k, ok := msg.(tea.KeyPressMsg)
 	if !ok {
 		return m, nil
 	}
@@ -68,7 +68,7 @@ func (m mcpImportModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.cursor < len(m.items)-1 {
 			m.cursor++
 		}
-	case " ", "x":
+	case "space", "x":
 		if len(m.items) > 0 {
 			m.selected[m.cursor] = !m.selected[m.cursor]
 		}
@@ -112,7 +112,9 @@ func (m mcpImportModel) allSelected() bool {
 }
 
 // View renders the body only - Flow.renderRightPane owns the title.
-func (m mcpImportModel) View() string {
+func (m mcpImportModel) View() tea.View { return tea.NewView(m.renderView()) }
+
+func (m mcpImportModel) renderView() string {
 	var sb strings.Builder
 	if len(m.items) == 0 {
 		sb.WriteString(styleHint.Render(

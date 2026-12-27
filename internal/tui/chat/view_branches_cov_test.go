@@ -135,7 +135,7 @@ func TestView_TooSmallTerminalRefuses(t *testing.T) {
 	m := innerModel(t)
 	m.width = 10
 	m.height = 4
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "at least") {
 		t.Errorf("undersized terminal should print the minimum-size notice; got %q", out)
 	}
@@ -146,7 +146,7 @@ func TestView_TooSmallTerminalRefuses(t *testing.T) {
 func TestView_QuittingRendersBlank(t *testing.T) {
 	m := innerModel(t)
 	m.quitting = true
-	if out := m.View(); out != "" {
+	if out := m.View().Content; out != "" {
 		t.Errorf("quitting View should be blank; got %q", out)
 	}
 }
@@ -157,7 +157,7 @@ func TestView_ZeroSizeFallsBackToDefault(t *testing.T) {
 	m := innerModel(t)
 	m.width = 0
 	m.height = 0
-	out := m.View()
+	out := m.View().Content
 	// 100x30 is above the minimum, so we render the box, not the notice.
 	if strings.Contains(out, "at least") {
 		t.Errorf("zero-size should fall back to 100x30 and render the box; got:\n%s", out)

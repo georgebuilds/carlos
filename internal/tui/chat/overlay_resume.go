@@ -23,8 +23,8 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 )
@@ -54,7 +54,7 @@ func (o *resumeOverlay) ID() OverlayID             { return OverlayResume }
 func (o *resumeOverlay) Priority() OverlayPriority { return PriorityModal }
 func (o *resumeOverlay) Active(_ *Model) bool      { return o.active }
 
-func (o *resumeOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+func (o *resumeOverlay) HandleKey(m *Model, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	_, cmd, handled := m.handleResumeKey(msg)
 	return cmd, handled
 }
@@ -138,7 +138,7 @@ func (m *Model) closeResumePicker() {
 // picked session id by stashing it on m.resumeOv.selected + quitting
 // the chat program so the outer runtime loop (cmd/carlos/runtime_tui)
 // can swap in a new chat.New(...) against the chosen agent id.
-func (m *Model) handleResumeKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+func (m *Model) handleResumeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	switch msg.String() {
 	case "ctrl+c":
 		return m, nil, false

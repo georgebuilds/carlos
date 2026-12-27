@@ -29,10 +29,11 @@ package chat
 import (
 	"encoding/json"
 	"fmt"
+	"image/color"
 	"strconv"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 // skillUseToolName is the canonical name of the tool a model calls to
@@ -180,7 +181,7 @@ func segmentLabel(e transcriptEntry) string {
 // failure inside an otherwise-successful run does NOT flip the whole
 // strip to ✗, because the failed segment already paints itself in
 // warn color.
-func stripGlyph(es []transcriptEntry) (string, lipgloss.Color) {
+func stripGlyph(es []transcriptEntry) (string, color.Color) {
 	if len(es) == 0 {
 		return stripGlyphTool, colorTool
 	}

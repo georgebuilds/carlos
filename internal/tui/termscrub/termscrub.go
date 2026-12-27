@@ -16,8 +16,9 @@ package termscrub
 
 import (
 	"regexp"
+	"unicode/utf8"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // leakRE matches the printable form (with or without a leading ESC) of every
@@ -59,21 +60,19 @@ func Scrub(s string) string {
 // FilterTerminalLeaks is a tea.WithFilter callback that intercepts leaked
 // terminal sequences before they reach the model.
 //
-// Gating rationale: real keyboard input arrives as one rune per KeyMsg, so a
-// non-paste KeyRunes message carrying more than one rune is the signature of a
-// buffered escape sequence being delivered as a single burst. Pastes
-// (m.Paste == true) must pass untouched so users can paste text that legitimately
-// contains brackets and other characters our patterns key on.
+// Inspect multi-rune key presses for buffered escape sequences. Bracketed
+// pastes arrive as their own message type and pass through this filter.
 func FilterTerminalLeaks(_ tea.Model, msg tea.Msg) tea.Msg {
-	if m, ok := msg.(tea.KeyMsg); ok && m.Type == tea.KeyRunes && !m.Paste && len(m.Runes) > 1 {
-		cleaned := Scrub(string(m.Runes))
+	if m, ok := msg.(tea.KeyPressMsg); ok && utf8.RuneCountInString(m.Text) > 1 {
+		cleaned := Scrub(m.Text)
 		switch {
 		case cleaned == "":
 			// The whole burst was a leak; drop it entirely.
 			return nil
-		case cleaned != string(m.Runes):
+		case cleaned != m.Text:
 			// Mixed real text + leak; forward only the real text.
-			return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(cleaned)}
+			m.Text = cleaned
+			return m
 		default:
 			return msg
 		}

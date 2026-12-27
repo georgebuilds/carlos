@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/config"
@@ -23,7 +23,7 @@ type overlayHarness struct {
 	id         OverlayID
 	marker     string
 	open       func(t *testing.T, m *Model)
-	probeKey   tea.KeyMsg
+	probeKey   tea.KeyPressMsg
 	verifyOpen func(t *testing.T, m *Model)
 }
 
@@ -92,7 +92,7 @@ func overlayCatalog() []overlayHarness {
 			id:       OverlayHelp,
 			marker:   "slash commands",
 			open:     func(_ *testing.T, m *Model) { m.openHelp() },
-			probeKey: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}},
+			probeKey: tea.KeyPressMsg{Text: "j"},
 			verifyOpen: func(t *testing.T, m *Model) {
 				t.Helper()
 				if !m.helpOv.active {
@@ -109,7 +109,7 @@ func overlayCatalog() []overlayHarness {
 					t.Fatalf("openConfig returned unexpected cmd: %v", cmd())
 				}
 			},
-			probeKey: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}},
+			probeKey: tea.KeyPressMsg{Text: "j"},
 			verifyOpen: func(t *testing.T, m *Model) {
 				t.Helper()
 				if !m.configOv.active {
@@ -121,7 +121,7 @@ func overlayCatalog() []overlayHarness {
 			id:       OverlayNewFrame,
 			marker:   "compose + create",
 			open:     func(_ *testing.T, m *Model) { m.openNewFrameWizard("myframe") },
-			probeKey: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}},
+			probeKey: tea.KeyPressMsg{Text: "z"},
 			verifyOpen: func(t *testing.T, m *Model) {
 				t.Helper()
 				if !m.newFrameOv.active || m.newFrameOv.draft.Name != "myframe" {
@@ -134,7 +134,7 @@ func overlayCatalog() []overlayHarness {
 			id:       OverlayFrameSwitcher,
 			marker:   "frames",
 			open:     func(_ *testing.T, m *Model) { m.openFrameSwitcher() },
-			probeKey: tea.KeyMsg{Type: tea.KeyRight},
+			probeKey: tea.KeyPressMsg{Code: tea.KeyRight},
 			verifyOpen: func(t *testing.T, m *Model) {
 				t.Helper()
 				if !m.frameSwitcherOv.active || m.frameSwitcherOv.cursor != 1 {
@@ -147,7 +147,7 @@ func overlayCatalog() []overlayHarness {
 			id:       OverlayModeSwitcher,
 			marker:   "ORCHESTRATOR",
 			open:     func(_ *testing.T, m *Model) { m.openModeSwitcher() },
-			probeKey: tea.KeyMsg{Type: tea.KeyRight},
+			probeKey: tea.KeyPressMsg{Code: tea.KeyRight},
 			verifyOpen: func(t *testing.T, m *Model) {
 				t.Helper()
 				if !m.modeSwitcherOv.active || m.modeSwitcherOv.cursor != 1 {
@@ -168,7 +168,7 @@ func overlayCatalog() []overlayHarness {
 				m.resumeOv.cursor = 0
 				m.overlays.Push(&m.resumeOv)
 			},
-			probeKey: tea.KeyMsg{Type: tea.KeyDown},
+			probeKey: tea.KeyPressMsg{Code: tea.KeyDown},
 			verifyOpen: func(t *testing.T, m *Model) {
 				t.Helper()
 				if !m.resumeOv.active || m.resumeOv.cursor != 0 {
@@ -181,7 +181,7 @@ func overlayCatalog() []overlayHarness {
 			id:       OverlayPalette,
 			marker:   "type to filter",
 			open:     func(_ *testing.T, m *Model) { m.openCommandPalette() },
-			probeKey: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}},
+			probeKey: tea.KeyPressMsg{Text: "q"},
 			verifyOpen: func(t *testing.T, m *Model) {
 				t.Helper()
 				if !m.paletteOv.active || m.paletteOv.query != "" {
@@ -201,7 +201,7 @@ func overlayCatalog() []overlayHarness {
 				m.preflightOv.index = 0
 				m.overlays.Push(&m.preflightOv)
 			},
-			probeKey: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}},
+			probeKey: tea.KeyPressMsg{Text: "x"},
 			verifyOpen: func(t *testing.T, m *Model) {
 				t.Helper()
 				if !m.preflightActive() || m.ta.Value() != "" {
@@ -214,7 +214,7 @@ func overlayCatalog() []overlayHarness {
 			id:       OverlayJobs,
 			marker:   "Shell jobs",
 			open:     func(_ *testing.T, m *Model) { m.openJobsOverlay() },
-			probeKey: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}},
+			probeKey: tea.KeyPressMsg{Text: "/"},
 			verifyOpen: func(t *testing.T, m *Model) {
 				t.Helper()
 				if !m.jobsOv.active || m.jobsOv.filterMode {
@@ -227,7 +227,7 @@ func overlayCatalog() []overlayHarness {
 			id:       OverlayPerms,
 			marker:   "Permissions",
 			open:     func(_ *testing.T, m *Model) { m.openPermsOverlay() },
-			probeKey: tea.KeyMsg{Type: tea.KeyTab},
+			probeKey: tea.KeyPressMsg{Code: tea.KeyTab},
 			verifyOpen: func(t *testing.T, m *Model) {
 				t.Helper()
 				if !m.permsOv.active || m.permsOv.tab != permsTabBuiltin {
@@ -245,7 +245,7 @@ func overlayCatalog() []overlayHarness {
 					t.Fatalf("openMCPOverlay returned unexpected cmd: %v", cmd())
 				}
 			},
-			probeKey: tea.KeyMsg{Type: tea.KeyEnter},
+			probeKey: tea.KeyPressMsg{Code: tea.KeyEnter},
 			verifyOpen: func(t *testing.T, m *Model) {
 				t.Helper()
 				if !m.mcpOv.active || m.mcpOv.level != 0 {
@@ -258,7 +258,7 @@ func overlayCatalog() []overlayHarness {
 			id:       OverlayFirstTrust,
 			marker:   "trust this workspace?",
 			open:     func(_ *testing.T, m *Model) { m.openFirstTrustPrompt() },
-			probeKey: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}},
+			probeKey: tea.KeyPressMsg{Text: "z"},
 			verifyOpen: func(t *testing.T, m *Model) {
 				t.Helper()
 				if !m.firstTrustOv.active || m.workspace.IsTrusted() {
@@ -288,7 +288,7 @@ func TestOverlayStack_PrecedenceParityAcrossAllOverlays(t *testing.T) {
 			if top := m.overlays.Top(m); top == nil || top.ID() != tc.id {
 				t.Fatalf("expected %s on top after open, got %v", tc.id, top)
 			}
-			if view := m.View(); !strings.Contains(view, tc.marker) {
+			if view := m.View().Content; !strings.Contains(view, tc.marker) {
 				t.Fatalf("expected %s view to contain %q, got:\n%s", tc.id, tc.marker, view)
 			}
 
@@ -305,7 +305,7 @@ func TestOverlayStack_PrecedenceParityAcrossAllOverlays(t *testing.T) {
 			if top := m.overlays.Top(m); top == nil || top.ID() != OverlayApproval {
 				t.Fatalf("expected approval on top of %s, got %v", tc.id, top)
 			}
-			viewWithApproval := m.View()
+			viewWithApproval := m.View().Content
 			if !strings.Contains(viewWithApproval, "wants to run") {
 				t.Fatalf("expected approval prompt in View over %s, got:\n%s", tc.id, viewWithApproval)
 			}
@@ -322,7 +322,7 @@ func TestOverlayStack_PrecedenceParityAcrossAllOverlays(t *testing.T) {
 
 			// Pressing 'y' must approve the tool (not dismiss help or trigger
 			// firstTrust) and restore the underlying overlay on top.
-			updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+			updated, _ = m.Update(tea.KeyPressMsg{Text: "y"})
 			m = updated.(*Model)
 			select {
 			case dec := <-reply:
@@ -337,7 +337,7 @@ func TestOverlayStack_PrecedenceParityAcrossAllOverlays(t *testing.T) {
 			if top := m.overlays.Top(m); top == nil || top.ID() != tc.id {
 				t.Fatalf("expected %s back on top after approval resolved, got %v", tc.id, top)
 			}
-			if restored := m.View(); !strings.Contains(restored, tc.marker) {
+			if restored := m.View().Content; !strings.Contains(restored, tc.marker) {
 				t.Fatalf("expected %s view (%q) restored after approval resolved, got:\n%s",
 					tc.id, tc.marker, restored)
 			}
@@ -359,12 +359,12 @@ func TestOverlayStack_ApprovalOpenedFirstStillWinsOverNewModal(t *testing.T) {
 	if top := m.overlays.Top(m); top == nil || top.ID() != OverlayApproval {
 		t.Fatalf("approval must stay on top when modal pushed after it; got %v", top)
 	}
-	if !strings.Contains(m.View(), "wants to run") {
+	if !strings.Contains(m.View().Content, "wants to run") {
 		t.Fatal("approval must continue rendering on top")
 	}
 
 	// 'n' denies approval and reveals frameSwitcher underneath.
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+	updated, _ = m.Update(tea.KeyPressMsg{Text: "n"})
 	m = updated.(*Model)
 	if <-reply != ApprovalDeny {
 		t.Fatal("expected ApprovalDeny")
@@ -372,7 +372,7 @@ func TestOverlayStack_ApprovalOpenedFirstStillWinsOverNewModal(t *testing.T) {
 	if top := m.overlays.Top(m); top == nil || top.ID() != OverlayFrameSwitcher {
 		t.Fatalf("expected frameSwitcher on top after approval resolved; got %v", top)
 	}
-	if !strings.Contains(m.View(), "frames") {
+	if !strings.Contains(m.View().Content, "frames") {
 		t.Fatal("expected frameSwitcher to render after approval resolved")
 	}
 }
@@ -407,12 +407,12 @@ func TestOverlayStack_OrderingAndLifecycle(t *testing.T) {
 	}
 
 	// Unrelated key passes through firstTrust when it becomes top.
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}}) // dismisses help
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "x"}) // dismisses help
 	m = updated.(*Model)
 	if top := m.overlays.Top(m); top == nil || top.ID() != OverlayFirstTrust {
 		t.Fatalf("expected firstTrust on top after help closed; got %v", top)
 	}
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	updated, _ = m.Update(tea.KeyPressMsg{Text: "a"})
 	m = updated.(*Model)
 	if m.ta.Value() != "a" {
 		t.Errorf("unrelated key should pass through firstTrust to textarea; got %q", m.ta.Value())
@@ -424,12 +424,12 @@ func TestOverlayStack_OrderingAndLifecycle(t *testing.T) {
 	if top := m.overlays.Top(m); top == nil || top.ID() != OverlayNewFrame {
 		t.Fatalf("expected newFrame on top; got %v", top)
 	}
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = updated.(*Model)
 	if top := m.overlays.Top(m); top == nil || top.ID() != OverlayFrameSwitcher {
 		t.Fatalf("expected frameSwitcher back on top after newFrame Esc; got %v", top)
 	}
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = updated.(*Model)
 	if top := m.overlays.Top(m); top == nil || top.ID() != OverlayFirstTrust {
 		t.Fatalf("expected firstTrust back on top after switcher Esc; got %v", top)
@@ -582,13 +582,13 @@ func TestOverlayStack_NonKeyMessagesAndResizeWhileOpen(t *testing.T) {
 	}
 
 	// Resolving approval reveals preflight already transitioned to clarify!
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	updated, _ = m.Update(tea.KeyPressMsg{Text: "y"})
 	m = updated.(*Model)
 	if <-reply != ApprovalAllow {
 		t.Fatal("expected ApprovalAllow")
 	}
-	if !strings.Contains(m.View(), "Which package?") {
-		t.Fatalf("expected preflight clarify question after approval resolved, got:\n%s", m.View())
+	if !strings.Contains(m.View().Content, "Which package?") {
+		t.Fatalf("expected preflight clarify question after approval resolved, got:\n%s", m.View().Content)
 	}
 }
 
@@ -604,7 +604,7 @@ type stubMsgOverlay struct {
 func (s *stubMsgOverlay) ID() OverlayID             { return s.id }
 func (s *stubMsgOverlay) Priority() OverlayPriority { return s.priority }
 func (s *stubMsgOverlay) Active(_ *Model) bool      { return s.active }
-func (s *stubMsgOverlay) HandleKey(_ *Model, _ tea.KeyMsg) (tea.Cmd, bool) {
+func (s *stubMsgOverlay) HandleKey(_ *Model, _ tea.KeyPressMsg) (tea.Cmd, bool) {
 	return nil, false
 }
 func (s *stubMsgOverlay) View(_ *Model, _, _ int) string { return "" }
@@ -688,21 +688,21 @@ func TestOverlayStack_NilApproverApprovalDismissesCleanly(t *testing.T) {
 		{
 			name: "key_y",
 			act: func(t *testing.T, m *Model) *Model {
-				updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+				updated, _ := m.Update(tea.KeyPressMsg{Text: "y"})
 				return updated.(*Model)
 			},
 		},
 		{
 			name: "key_n",
 			act: func(t *testing.T, m *Model) *Model {
-				updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
+				updated, _ := m.Update(tea.KeyPressMsg{Text: "n"})
 				return updated.(*Model)
 			},
 		},
 		{
 			name: "key_esc",
 			act: func(t *testing.T, m *Model) *Model {
-				updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+				updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 				return updated.(*Model)
 			},
 		},
@@ -755,7 +755,7 @@ func TestOverlayStack_CtrlCQuitsFromModalOverlays(t *testing.T) {
 		t.Run(string(tc.id), func(t *testing.T) {
 			m, _, _ := newFullOverlayTestModel(t)
 			tc.open(t, m)
-			updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+			updated, cmd := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 			mm := updated.(*Model)
 			if !mm.quitting || cmd == nil {
 				t.Errorf("ctrl+c while %s is open should quit (quitting=%v cmd=%v)",

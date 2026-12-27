@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 )
@@ -41,8 +41,8 @@ func TestThinking_ShowsAfterUserMessageWhileRunning(t *testing.T) {
 	if !m.isThinking() {
 		t.Fatal("expected isThinking after user msg + running transition")
 	}
-	if !strings.Contains(m.View(), "thinking") {
-		t.Errorf("View did not include the 'thinking' label:\n%s", m.View())
+	if !strings.Contains(m.View().Content, "thinking") {
+		t.Errorf("View did not include the 'thinking' label:\n%s", m.View().Content)
 	}
 }
 
@@ -214,4 +214,4 @@ func forceRunning(t *testing.T, m *Model) {
 }
 
 // ensure tea import stays used even if Update drops it later.
-var _ = tea.KeyMsg{}
+var _ = tea.KeyPressMsg{}

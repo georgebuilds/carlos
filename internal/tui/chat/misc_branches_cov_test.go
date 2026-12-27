@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/frame"
 	"github.com/georgebuilds/carlos/internal/usershell"
@@ -15,7 +15,7 @@ import (
 // returns handled=false so the global quit path can fire.
 func TestHandleResumeKey_CtrlCFallsThrough(t *testing.T) {
 	m := &Model{resumeOv: resumeOverlay{active: true, sessions: []resumeSession{{ID: "a"}}}}
-	_, _, handled := m.handleResumeKey(tea.KeyMsg{Type: tea.KeyCtrlC})
+	_, _, handled := m.handleResumeKey(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	if handled {
 		t.Error("ctrl+c should fall through (handled=false) so the quit path runs")
 	}
@@ -25,10 +25,10 @@ func TestHandleResumeKey_CtrlCFallsThrough(t *testing.T) {
 // guards.
 func TestHandleResumeKey_EmptyListNavIsNoOp(t *testing.T) {
 	m := &Model{resumeOv: resumeOverlay{active: true}}
-	if _, _, handled := m.handleResumeKey(tea.KeyMsg{Type: tea.KeyUp}); !handled {
+	if _, _, handled := m.handleResumeKey(tea.KeyPressMsg{Code: tea.KeyUp}); !handled {
 		t.Error("up on an empty list should still be handled")
 	}
-	if _, _, handled := m.handleResumeKey(tea.KeyMsg{Type: tea.KeyDown}); !handled {
+	if _, _, handled := m.handleResumeKey(tea.KeyPressMsg{Code: tea.KeyDown}); !handled {
 		t.Error("down on an empty list should still be handled")
 	}
 	if m.resumeOv.cursor != 0 {
@@ -40,7 +40,7 @@ func TestHandleResumeKey_EmptyListNavIsNoOp(t *testing.T) {
 // that closes the picker when there's nothing to pick.
 func TestHandleResumeKey_EnterEmptyClosesPicker(t *testing.T) {
 	m := &Model{resumeOv: resumeOverlay{active: true}}
-	_, _, handled := m.handleResumeKey(tea.KeyMsg{Type: tea.KeyEnter})
+	_, _, handled := m.handleResumeKey(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if !handled {
 		t.Error("enter on an empty picker should be handled")
 	}

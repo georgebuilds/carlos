@@ -3,7 +3,7 @@ package termscrub
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestScrub(t *testing.T) {
@@ -70,28 +70,28 @@ func TestFilterTerminalLeaks(t *testing.T) {
 	}{
 		{
 			name: "single-rune KeyRunes passes unchanged",
-			in:   tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")},
-			want: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("a")},
+			in:   tea.KeyPressMsg{Text: "a"},
+			want: tea.KeyPressMsg{Text: "a"},
 		},
 		{
 			name: "paste with bracket passes unchanged",
-			in:   tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("[<1;2;3M paste"), Paste: true},
-			want: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("[<1;2;3M paste"), Paste: true},
+			in:   tea.PasteMsg{Content: "[<1;2;3M paste"},
+			want: tea.PasteMsg{Content: "[<1;2;3M paste"},
 		},
 		{
 			name: "pure leak burst dropped",
-			in:   tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("[<64;96;7M")},
+			in:   tea.KeyPressMsg{Text: "[<64;96;7M"},
 			want: nil,
 		},
 		{
 			name: "mixed text + leak keeps only real text",
-			in:   tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("ab[<1;2;3Mcd")},
-			want: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("abcd")},
+			in:   tea.KeyPressMsg{Text: "ab[<1;2;3Mcd"},
+			want: tea.KeyPressMsg{Text: "abcd"},
 		},
 		{
 			name: "multi-rune non-leak passes unchanged",
-			in:   tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("hello")},
-			want: tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("hello")},
+			in:   tea.KeyPressMsg{Text: "hello"},
+			want: tea.KeyPressMsg{Text: "hello"},
 		},
 		{
 			name: "non-KeyMsg passes through",
@@ -100,39 +100,16 @@ func TestFilterTerminalLeaks(t *testing.T) {
 		},
 		{
 			name: "non-KeyRunes key passes unchanged",
-			in:   tea.KeyMsg{Type: tea.KeyEnter},
-			want: tea.KeyMsg{Type: tea.KeyEnter},
+			in:   tea.KeyPressMsg{Code: tea.KeyEnter},
+			want: tea.KeyPressMsg{Code: tea.KeyEnter},
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			got := FilterTerminalLeaks(nil, tt.in)
-			if !msgEqual(got, tt.want) {
+			if got != tt.want {
 				t.Errorf("FilterTerminalLeaks(%#v) = %#v, want %#v", tt.in, got, tt.want)
 			}
 		})
-	}
-}
-
-// msgEqual compares the tea.Msg values our filter can return. KeyMsg holds a
-// []rune slice, so it is not directly comparable with ==; compare field-wise.
-func msgEqual(a, b tea.Msg) bool {
-	if a == nil || b == nil {
-		return a == nil && b == nil
-	}
-	switch av := a.(type) {
-	case tea.KeyMsg:
-		bv, ok := b.(tea.KeyMsg)
-		if !ok || av.Type != bv.Type || av.Paste != bv.Paste || len(av.Runes) != len(bv.Runes) {
-			return false
-		}
-		for i := range av.Runes {
-			if av.Runes[i] != bv.Runes[i] {
-				return false
-			}
-		}
-		return true
-	default:
-		return a == b
 	}
 }

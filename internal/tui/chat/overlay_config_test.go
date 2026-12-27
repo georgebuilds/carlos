@@ -6,14 +6,14 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/config"
 	"github.com/georgebuilds/carlos/internal/frame"
 )
 
-func keyRune(r rune) tea.KeyMsg        { return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}} }
-func keyType(t tea.KeyType) tea.KeyMsg { return tea.KeyMsg{Type: t} }
+func keyRune(r rune) tea.KeyPressMsg { return tea.KeyPressMsg{Text: string(r)} }
+func keyType(t rune) tea.KeyPressMsg { return tea.KeyPressMsg{Code: t} }
 
 // openedConfigModel seeds a config file and opens the overlay against it,
 // returning a Model ready to drive through handleConfigKey.
@@ -310,7 +310,7 @@ func TestHandleConfigKey_NavAndClose(t *testing.T) {
 		t.Error("k did not move the cursor back")
 	}
 	// ctrl+c must fall through (handled=false)
-	if _, _, handled := m.handleConfigKey(tea.KeyMsg{Type: tea.KeyCtrlC}); handled {
+	if _, _, handled := m.handleConfigKey(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl}); handled {
 		t.Error("ctrl+c should not be consumed by the overlay")
 	}
 	// esc closes

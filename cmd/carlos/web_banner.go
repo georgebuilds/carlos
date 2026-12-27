@@ -40,7 +40,7 @@
 package main
 
 import (
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/config"
 	"github.com/georgebuilds/carlos/internal/theme"
@@ -90,8 +90,7 @@ func webBannerPalette(cfg *config.Config) theme.Palette {
 // banner printed.
 func webBanner(url, mode string, termWidth int, isTTY bool, pal theme.Palette) string {
 	// Width behavior mirrors the please/research panels: unknown
-	// widths assume 90, cap at 100, box leaves a 2-column margin,
-	// floor at 50.
+	// widths assume 90. The box, including borders, is 52–100 columns.
 	w := termWidth
 	if w <= 0 {
 		w = 90
@@ -99,16 +98,17 @@ func webBanner(url, mode string, termWidth int, isTTY bool, pal theme.Palette) s
 	if w > 100 {
 		w = 100
 	}
-	boxW := w - 2
-	if boxW < 50 {
-		boxW = 50
-	}
+	boxW := max(52, w)
+	box := lipgloss.NewStyle().
+		Border(lipgloss.RoundedBorder()).
+		BorderForeground(pal.Accent).
+		Padding(0, 1).
+		Width(boxW)
 
 	// The URL line must fit inside the box without wrapping (indent +
-	// URL within the content width, which is boxW minus Padding(0,1)
-	// on each side). A wrapped URL cannot be copied in one motion, and
+	// URL within the content width). A wrapped URL cannot be copied in one motion, and
 	// copyability outranks the border.
-	if !isTTY || len(webBannerURLIndent)+lipgloss.Width(url) > boxW-2 {
+	if !isTTY || len(webBannerURLIndent)+lipgloss.Width(url) > boxW-box.GetHorizontalFrameSize() {
 		return plainWebBanner(url, mode)
 	}
 
@@ -119,9 +119,9 @@ func webBanner(url, mode string, termWidth int, isTTY bool, pal theme.Palette) s
 
 	line1 := "🧢 " + bold.Render(webBannerHeadline) + muted.Render(" · "+mode)
 
-	urlText := link.Render(url)
+	urlText := url
 	if !pal.NoColor {
-		urlText = webOSC8(url, urlText)
+		urlText = webOSC8(url, link.Render(url))
 	}
 	line2 := webBannerURLIndent + urlText
 
@@ -129,13 +129,7 @@ func webBanner(url, mode string, termWidth int, isTTY bool, pal theme.Palette) s
 		subtle.Render("the token lives only in this URL; relaunch reprints it · ctrl-c to stop")
 
 	body := lipgloss.JoinVertical(lipgloss.Left, line1, line2, line3)
-	box := lipgloss.NewStyle().
-		Border(lipgloss.RoundedBorder()).
-		BorderForeground(pal.Accent).
-		Padding(0, 1).
-		Width(boxW).
-		Render(body)
-	return "\n" + box
+	return "\n" + box.Render(body)
 }
 
 // plainWebBanner is the non-TTY / narrow-terminal fallback - the exact

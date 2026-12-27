@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 )
@@ -24,8 +24,8 @@ func (s sliceSnapshot) Snapshot(context.Context) ([]agent.AgentRow, error) {
 }
 
 // key is a tiny helper for the common single-rune keypress.
-func key(r rune) tea.KeyMsg {
-	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}}
+func key(r rune) tea.KeyPressMsg {
+	return tea.KeyPressMsg{Text: string(r)}
 }
 
 // --- sort.go: pure comparison logic --------------------------------
@@ -357,18 +357,18 @@ func TestView_HeaderShowsFilterChip(t *testing.T) {
 	if len(m.rosterRows) != 1 {
 		t.Errorf("filter should narrow to 1 row, got %d", len(m.rosterRows))
 	}
-	view := m.View()
+	view := m.View().Content
 	if !strings.Contains(view, "filter: alpha") {
 		t.Errorf("header missing filter chip; view:\n%s", view)
 	}
 	// ESC inside overlay closes it but the live filter persists.
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = updated.(*Model)
 	if m.overlay != overlayNone {
 		t.Errorf("esc should close overlay")
 	}
 	// ESC again (outside overlay) clears the filter.
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = updated.(*Model)
 	if m.filter.Active() {
 		t.Errorf("second esc should clear the filter")
@@ -385,7 +385,7 @@ func TestView_FooterShowsStatusLine(t *testing.T) {
 		{ID: "01HVaaa0000000000000000001", Title: "x", State: agent.StateRunning},
 	}, 160, 60)
 	m.status = "no supervisor wired"
-	view := m.View()
+	view := m.View().Content
 	if !strings.Contains(view, "no supervisor wired") {
 		t.Errorf("footer missing status echo; view:\n%s", view)
 	}
@@ -396,7 +396,7 @@ func TestView_FooterShowsStatusLine(t *testing.T) {
 func TestView_SnapshotErrChipInHeader(t *testing.T) {
 	m := mkModelWithRows(nil, 160, 60)
 	m.rosterRefreshErr = "db locked"
-	view := m.View()
+	view := m.View().Content
 	if !strings.Contains(view, "snapshot err") || !strings.Contains(view, "db locked") {
 		t.Errorf("header missing snapshot-err chip; view:\n%s", view)
 	}
@@ -407,7 +407,7 @@ func TestView_SnapshotErrChipInHeader(t *testing.T) {
 func TestView_TooSmallTerminal(t *testing.T) {
 	m := New(staticSnapshot{}, nil, nil)
 	m.width, m.height = 10, 5
-	if got := m.View(); !strings.Contains(got, "needs at least") {
+	if got := m.View().Content; !strings.Contains(got, "needs at least") {
 		t.Errorf("tiny terminal should show min-size prose, got %q", got)
 	}
 }
@@ -425,7 +425,7 @@ func TestView_FocusPaneDetailHeader(t *testing.T) {
 	}
 	m := mkModelWithRows(rows, 160, 60)
 	m.focus.Bind("01HVaaa0000000000000000001")
-	view := m.View()
+	view := m.View().Content
 	for _, want := range []string{"tokens", "cost", "model", "parent", "build the thing"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("focus detail header missing %q; view:\n%s", want, view)
@@ -439,7 +439,7 @@ func TestView_FocusPaneUnboundHint(t *testing.T) {
 	m := mkModelWithRows([]agent.AgentRow{
 		{ID: "01HVaaa0000000000000000001", Title: "x", State: agent.StateRunning},
 	}, 160, 60)
-	view := m.View()
+	view := m.View().Content
 	if !strings.Contains(view, "select an agent") {
 		t.Errorf("unbound focus pane missing hint; view:\n%s", view)
 	}
@@ -454,7 +454,7 @@ func TestRenderOverlay_SteerInput(t *testing.T) {
 	m.cursor = 0
 	updated, _ := m.Update(key('s'))
 	m = updated.(*Model)
-	view := m.View()
+	view := m.View().Content
 	if !strings.Contains(view, "steer:") {
 		t.Errorf("steer overlay prompt missing; view:\n%s", view)
 	}
@@ -469,7 +469,7 @@ func TestRenderOverlay_ConfirmPrompt(t *testing.T) {
 	m.cursor = 0
 	updated, _ := m.Update(key('i'))
 	m = updated.(*Model)
-	view := m.View()
+	view := m.View().Content
 	if !strings.Contains(view, "interrupt") || !strings.Contains(view, "esc to cancel") {
 		t.Errorf("interrupt confirm overlay missing prompt; view:\n%s", view)
 	}
@@ -525,7 +525,7 @@ func TestHandleKey_Navigation(t *testing.T) {
 	m := mkModelWithRows(rows, 160, 40)
 	m.win.Visible = 3
 
-	step := func(k tea.KeyMsg) {
+	step := func(k tea.KeyPressMsg) {
 		updated, _ := m.Update(k)
 		m = updated.(*Model)
 	}
@@ -538,8 +538,8 @@ func TestHandleKey_Navigation(t *testing.T) {
 	if m.cursor != 0 {
 		t.Fatalf("after k cursor=%d, want 0", m.cursor)
 	}
-	step(tea.KeyMsg{Type: tea.KeyDown})
-	step(tea.KeyMsg{Type: tea.KeyDown})
+	step(tea.KeyPressMsg{Code: tea.KeyDown})
+	step(tea.KeyPressMsg{Code: tea.KeyDown})
 	if m.cursor != 2 {
 		t.Fatalf("after 2x down cursor=%d, want 2", m.cursor)
 	}
@@ -551,11 +551,11 @@ func TestHandleKey_Navigation(t *testing.T) {
 	if m.cursor != 0 {
 		t.Fatalf("after g cursor=%d, want 0", m.cursor)
 	}
-	step(tea.KeyMsg{Type: tea.KeyPgDown})
+	step(tea.KeyPressMsg{Code: tea.KeyPgDown})
 	if m.cursor != m.win.Visible {
 		t.Fatalf("after pgdown cursor=%d, want %d", m.cursor, m.win.Visible)
 	}
-	step(tea.KeyMsg{Type: tea.KeyPgUp})
+	step(tea.KeyPressMsg{Code: tea.KeyPgUp})
 	if m.cursor != 0 {
 		t.Fatalf("after pgup cursor=%d, want 0", m.cursor)
 	}
@@ -600,7 +600,7 @@ func TestOverlay_SteerCancelByEsc(t *testing.T) {
 
 	updated, _ := m.Update(key('s'))
 	m = updated.(*Model)
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = updated.(*Model)
 	if m.overlay != overlayNone {
 		t.Errorf("esc should close steer overlay")
@@ -625,7 +625,7 @@ func TestOverlay_SteerEmptyDoesNotDispatch(t *testing.T) {
 
 	updated, _ := m.Update(key('s'))
 	m = updated.(*Model)
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = updated.(*Model)
 	if cmd != nil {
 		if _, ok := cmd().(VerbResult); ok {
@@ -653,7 +653,7 @@ func TestOverlay_InterruptConfirmEnterDefaultsNo(t *testing.T) {
 
 	updated, _ := m.Update(key('i'))
 	m = updated.(*Model)
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = updated.(*Model)
 	if m.overlay != overlayNone {
 		t.Errorf("enter should close the confirm overlay")
@@ -828,7 +828,7 @@ func TestApprovalsKey_Navigation(t *testing.T) {
 	}
 	m := mkApprovalsModel(pending, nil)
 
-	step := func(k tea.KeyMsg) {
+	step := func(k tea.KeyPressMsg) {
 		updated, _ := m.Update(k)
 		m = updated.(*Model)
 	}
@@ -837,7 +837,7 @@ func TestApprovalsKey_Navigation(t *testing.T) {
 	if m.approvals.cursor != 1 {
 		t.Fatalf("j → cursor %d, want 1", m.approvals.cursor)
 	}
-	step(tea.KeyMsg{Type: tea.KeyDown})
+	step(tea.KeyPressMsg{Code: tea.KeyDown})
 	if m.approvals.cursor != 2 {
 		t.Fatalf("down → cursor %d, want 2", m.approvals.cursor)
 	}
@@ -853,11 +853,11 @@ func TestApprovalsKey_Navigation(t *testing.T) {
 	if m.approvals.cursor != 0 {
 		t.Fatalf("g → cursor %d, want 0", m.approvals.cursor)
 	}
-	step(tea.KeyMsg{Type: tea.KeyPgDown})
+	step(tea.KeyPressMsg{Code: tea.KeyPgDown})
 	if m.approvals.cursor != 5 {
 		t.Fatalf("pgdown → cursor %d, want 5", m.approvals.cursor)
 	}
-	step(tea.KeyMsg{Type: tea.KeyPgUp})
+	step(tea.KeyPressMsg{Code: tea.KeyPgUp})
 	if m.approvals.cursor != 0 {
 		t.Fatalf("pgup → cursor %d, want 0", m.approvals.cursor)
 	}
@@ -894,7 +894,7 @@ func TestApprovalsKey_RefreshRefetches(t *testing.T) {
 // within the approvals pane.
 func TestApprovalsKey_QuitsOnCtrlC(t *testing.T) {
 	m := mkApprovalsModel(nil, nil)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	m = updated.(*Model)
 	if !m.Quitting() {
 		t.Errorf("ctrl+c in approvals view didn't set quitting")
@@ -987,7 +987,7 @@ func TestRejectReason_CommitDispatches(t *testing.T) {
 		t.Fatalf("r didn't open reject overlay: %v", m.overlay)
 	}
 	m.input.SetValue("scope creep")
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = updated.(*Model)
 	if cmd == nil {
 		t.Fatal("reject commit returned nil cmd")
@@ -1014,7 +1014,7 @@ func TestRejectReason_EmptyCancels(t *testing.T) {
 	}, res)
 	updated, _ := m.Update(key('r'))
 	m = updated.(*Model)
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter}) // empty reason
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter}) // empty reason
 	m = updated.(*Model)
 	if !strings.Contains(m.status, "reject cancelled") {
 		t.Errorf("empty reason should cancel with a status, got %q", m.status)
@@ -1034,7 +1034,7 @@ func TestRejectReason_ResolverError(t *testing.T) {
 	updated, _ := m.Update(key('r'))
 	m = updated.(*Model)
 	m.input.SetValue("reason")
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = updated.(*Model)
 	if cmd == nil {
 		t.Fatal("reject commit returned nil cmd")

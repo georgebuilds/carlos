@@ -25,6 +25,8 @@ carlos
 
 Or grab a tarball from [Releases](https://github.com/georgebuilds/carlos/releases) and drop `carlos` into your `$PATH`.
 
+Building the current source requires Go 1.27.5. Binaries built with Go 1.27 require macOS 13 Ventura or later.
+
 ### First run
 
 Onboarding takes ~30 seconds:

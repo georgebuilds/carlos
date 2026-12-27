@@ -1,6 +1,7 @@
 package chat
 
 import (
+	"image/color"
 	"testing"
 	"time"
 
@@ -140,18 +141,18 @@ func TestChildStateGlyph_AllStates(t *testing.T) {
 }
 
 func TestChildStateColor_AllBranches(t *testing.T) {
-	cases := map[agent.State]string{
-		agent.StateAwaitingInput: string(colorWarn),
-		agent.StateBlocked:       string(colorWarn),
-		agent.StateOrphaned:      string(colorWarn),
-		agent.StateFailed:        string(colorWarn),
-		agent.StateRunning:       string(colorAgent),
-		agent.StateCompacting:    string(colorAgent),
-		agent.StateDone:          string(colorOK),
-		agent.StateSpawning:      string(colorMuted),
+	cases := map[agent.State]color.Color{
+		agent.StateAwaitingInput: colorWarn,
+		agent.StateBlocked:       colorWarn,
+		agent.StateOrphaned:      colorWarn,
+		agent.StateFailed:        colorWarn,
+		agent.StateRunning:       colorAgent,
+		agent.StateCompacting:    colorAgent,
+		agent.StateDone:          colorOK,
+		agent.StateSpawning:      colorMuted,
 	}
 	for st, want := range cases {
-		if got := string(childStateColor(st)); got != want {
+		if got := childStateColor(st); got != want {
 			t.Errorf("childStateColor(%v) = %q want %q", st, got, want)
 		}
 	}

@@ -20,10 +20,11 @@
 package chat
 
 import (
+	"image/color"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/frame"
 )
@@ -118,7 +119,7 @@ func modeIndexFromName(name string) int {
 // orchestrator uses the ok color (expansive, capability-on). Reads as
 // a temperature scale across the three cards even in monochrome
 // because the cards are still positional.
-func modeCardAccent(name string) lipgloss.Color {
+func modeCardAccent(name string) color.Color {
 	switch name {
 	case frame.ModeTight:
 		return colorWarn
@@ -280,7 +281,7 @@ func (o *modeSwitcherOverlay) ID() OverlayID             { return OverlayModeSwi
 func (o *modeSwitcherOverlay) Priority() OverlayPriority { return PriorityModal }
 func (o *modeSwitcherOverlay) Active(_ *Model) bool      { return o.active }
 
-func (o *modeSwitcherOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+func (o *modeSwitcherOverlay) HandleKey(m *Model, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	_, cmd, handled := m.handleModeSwitcherKey(msg)
 	return cmd, handled
 }
@@ -300,7 +301,7 @@ func (o *modeSwitcherOverlay) Close(m *Model) tea.Cmd {
 // handleModeSwitcherKey routes one key while the takeover is open.
 // Same shape as handleFrameSwitcherKey so the Update routing pattern
 // stays uniform across overlays.
-func (m *Model) handleModeSwitcherKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+func (m *Model) handleModeSwitcherKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	switch msg.String() {
 	case "ctrl+c":
 		return m, nil, false

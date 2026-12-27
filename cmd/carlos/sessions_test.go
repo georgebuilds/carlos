@@ -166,7 +166,7 @@ func TestPickerModel_ViewEmpty(t *testing.T) {
 	m := newSessionPickerModel(nil, theme.Palette{})
 	m.width = 80
 	m.height = 24
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "Resume") {
 		t.Errorf("missing header: %q", out)
 	}

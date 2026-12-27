@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // enableProvider drives the provider screen to configure the named
@@ -12,13 +12,13 @@ import (
 // typing the secret and enter. Returns the resulting model.
 func enableCurrentProvider(t *testing.T, m providerModel, secret string) providerModel {
 	t.Helper()
-	next, _ := m.Update(tea.KeyMsg{Runes: []rune{'y'}, Type: tea.KeyRunes})
+	next, _ := m.Update(tea.KeyPressMsg{Text: "y"})
 	m = next.(providerModel)
 	if m.stage != stageEntering {
 		t.Fatalf("y should enter the secret stage; got %v", m.stage)
 	}
 	m.input.SetValue(secret)
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	return next.(providerModel)
 }
 
@@ -30,7 +30,7 @@ func TestProviderScreen_ConfiguredAPIKeyProducesResult(t *testing.T) {
 	m = enableCurrentProvider(t, m, "sk-test-123")
 	// Skip the remaining providers.
 	for m.stage == stageAsking {
-		next, _ := m.Update(tea.KeyMsg{Runes: []rune{'n'}, Type: tea.KeyRunes})
+		next, _ := m.Update(tea.KeyPressMsg{Text: "n"})
 		m = next.(providerModel)
 	}
 	res := m.toResult()
@@ -52,16 +52,16 @@ func TestProviderScreen_OllamaURLPath(t *testing.T) {
 	m := newProviderModel()
 	// Walk to ollama (the only isURL entry, last in the list).
 	for providerEntries[m.idx].name != "ollama" {
-		next, _ := m.Update(tea.KeyMsg{Runes: []rune{'n'}, Type: tea.KeyRunes})
+		next, _ := m.Update(tea.KeyPressMsg{Text: "n"})
 		m = next.(providerModel)
 	}
 	// Press y: URL providers pre-fill the default and use plain echo.
-	next, _ := m.Update(tea.KeyMsg{Runes: []rune{'y'}, Type: tea.KeyRunes})
+	next, _ := m.Update(tea.KeyPressMsg{Text: "y"})
 	m = next.(providerModel)
 	if m.input.Value() != "http://localhost:11434" {
 		t.Errorf("ollama should pre-fill the default URL; got %q", m.input.Value())
 	}
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(providerModel)
 	res := m.toResult()
 	pc, ok := res.providers["ollama"]
@@ -80,10 +80,10 @@ func TestProviderScreen_OllamaURLPath(t *testing.T) {
 // returns from secret entry to the y/n prompt without advancing.
 func TestProviderScreen_EscBacksOutOfEntering(t *testing.T) {
 	m := newProviderModel()
-	next, _ := m.Update(tea.KeyMsg{Runes: []rune{'y'}, Type: tea.KeyRunes})
+	next, _ := m.Update(tea.KeyPressMsg{Text: "y"})
 	m = next.(providerModel)
 	idxBefore := m.idx
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = next.(providerModel)
 	if m.stage != stageAsking {
 		t.Errorf("esc should return to asking stage; got %v", m.stage)
@@ -97,10 +97,10 @@ func TestProviderScreen_EscBacksOutOfEntering(t *testing.T) {
 // tail of the stageEntering arm (non-enter/esc keys go to the textinput).
 func TestProviderScreen_EnteringTypingRoutesToInput(t *testing.T) {
 	m := newProviderModel()
-	next, _ := m.Update(tea.KeyMsg{Runes: []rune{'y'}, Type: tea.KeyRunes})
+	next, _ := m.Update(tea.KeyPressMsg{Text: "y"})
 	m = next.(providerModel)
 	m.input.SetValue("")
-	next, _ = m.Update(tea.KeyMsg{Runes: []rune{'k'}, Type: tea.KeyRunes})
+	next, _ = m.Update(tea.KeyPressMsg{Text: "k"})
 	m = next.(providerModel)
 	if m.input.Value() != "k" {
 		t.Errorf("typed key should route to input; got %q", m.input.Value())
@@ -114,7 +114,7 @@ func TestProviderScreen_ReviewReconfigureLoops(t *testing.T) {
 	m.stage = stageReviewing
 	m.warn = "stale"
 	m.idx = 4
-	next, cmd := m.Update(tea.KeyMsg{Runes: []rune{'r'}, Type: tea.KeyRunes})
+	next, cmd := m.Update(tea.KeyPressMsg{Text: "r"})
 	if cmd != nil {
 		t.Error("[r] should loop in place, not advance")
 	}
@@ -130,7 +130,7 @@ func TestProviderScreen_ReviewReconfigureLoops(t *testing.T) {
 func TestProviderScreen_ReviewEnterNothingConfiguredLoops(t *testing.T) {
 	m := newProviderModel()
 	m.stage = stageReviewing // nothing enabled
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd != nil {
 		t.Error("enter with nothing configured should not advance")
 	}
@@ -150,7 +150,7 @@ func TestProviderScreen_ReviewEnterAdvancesWhenConfigured(t *testing.T) {
 	m.enabled["anthropic"] = true
 	m.keys["anthropic"] = "sk-x"
 	m.stage = stageReviewing
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("enter with a configured provider should advance")
 	}
@@ -159,9 +159,9 @@ func TestProviderScreen_ReviewEnterAdvancesWhenConfigured(t *testing.T) {
 // TestProviderScreen_ViewEnteringStage covers the stageEntering View arm.
 func TestProviderScreen_ViewEnteringStage(t *testing.T) {
 	m := newProviderModel()
-	next, _ := m.Update(tea.KeyMsg{Runes: []rune{'y'}, Type: tea.KeyRunes})
+	next, _ := m.Update(tea.KeyPressMsg{Text: "y"})
 	m = next.(providerModel)
-	out := stripStyle(m.View())
+	out := stripStyle(m.View().Content)
 	for _, want := range []string{"API key", "[enter] save", "[esc] skip"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("entering-stage view missing %q; got:\n%s", want, out)
@@ -175,7 +175,7 @@ func TestProviderScreen_ViewReviewConfigured(t *testing.T) {
 	m := newProviderModel()
 	m.enabled["anthropic"] = true
 	m.stage = stageReviewing
-	out := stripStyle(m.View())
+	out := stripStyle(m.View().Content)
 	if !strings.Contains(out, "[enter] continue") || !strings.Contains(out, "[r] reconfigure") {
 		t.Errorf("review view (configured) missing continue/reconfigure; got:\n%s", out)
 	}
@@ -186,7 +186,7 @@ func TestProviderScreen_ViewReviewConfigured(t *testing.T) {
 func TestProviderScreen_ViewReviewEmpty(t *testing.T) {
 	m := newProviderModel()
 	m.stage = stageReviewing
-	out := stripStyle(m.View())
+	out := stripStyle(m.View().Content)
 	if !strings.Contains(out, "No providers configured") {
 		t.Errorf("review view (empty) should warn about no providers; got:\n%s", out)
 	}
@@ -201,7 +201,7 @@ func TestProviderScreen_ViewMarkers(t *testing.T) {
 	m.enabled["gemini"] = false   // [-] (skipped, past cursor)
 	m.idx = 4                     // cursor on the last entry
 	m.stage = stageAsking
-	out := stripStyle(m.View())
+	out := stripStyle(m.View().Content)
 	for _, want := range []string{"[x]", "[~]", "(set later)"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("provider summary missing marker %q; got:\n%s", want, out)

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 )
@@ -143,7 +143,7 @@ func TestModelView_RendersSplitWhenChildrenAndWideEnough(t *testing.T) {
 	m.height = 30
 	m.childrenSnap = cv.Snapshot()
 
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "sub-agents (2)") {
 		t.Errorf("split layout should include the right panel header; got:\n%s", out)
 	}
@@ -162,7 +162,7 @@ func TestModelView_FallsBackToFooterLineUnderSplitMinWidth(t *testing.T) {
 	m.height = 30
 	m.childrenSnap = cv.Snapshot()
 
-	out := m.View()
+	out := m.View().Content
 	if strings.Contains(out, "sub-agents (2)") {
 		t.Errorf("narrow terminal should suppress the split panel; got:\n%s", out)
 	}
@@ -177,7 +177,7 @@ func TestModelView_NoSnapshotKeepsLegacyLayout(t *testing.T) {
 	m.width = 160
 	m.height = 30
 	m.childrenSnap = cv.Snapshot()
-	out := m.View()
+	out := m.View().Content
 	if strings.Contains(out, "sub-agents") {
 		t.Errorf("empty snapshot must not paint the panel; got:\n%s", out)
 	}

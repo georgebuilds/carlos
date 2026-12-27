@@ -5,8 +5,10 @@ import (
 	"strings"
 	"sync"
 
+	"charm.land/lipgloss/v2"
+
 	"github.com/charmbracelet/glamour"
-	"github.com/charmbracelet/lipgloss"
+	"github.com/muesli/termenv"
 )
 
 // Markdown rendering for assistant messages.
@@ -86,11 +88,7 @@ const mdCacheMax = 2048
 // per-(width,text) cache. The nil-renderer / narrow-width fallback is
 // deterministic in the same inputs, so it is cached too.
 func renderAssistantMarkdownCached(text string, width int, md *glamour.TermRenderer) string {
-	// Key on the color profile too: glamour's ANSI output depends on it, so
-	// a profile change (theme toggle, or a sibling test flipping it) must not
-	// serve a stale render. In production the profile is fixed per run, so
-	// this is effectively a (width, text) key.
-	key := strconv.Itoa(int(lipgloss.ColorProfile())) + "\x00" + strconv.Itoa(width) + "\x00" + text
+	key := glamourStyle + "\x00" + strconv.Itoa(width) + "\x00" + text
 	mdCacheMu.Lock()
 	if v, ok := mdCache[key]; ok {
 		mdCacheMu.Unlock()
@@ -290,6 +288,7 @@ func newMarkdownRenderer(width int) (*glamour.TermRenderer, error) {
 	}
 	return glamour.NewTermRenderer(
 		glamour.WithStandardStyle(glamourStyle),
+		glamour.WithColorProfile(termenv.TrueColor),
 		glamour.WithWordWrap(width-2),
 		glamour.WithEmoji(),
 		glamour.WithPreservedNewLines(),

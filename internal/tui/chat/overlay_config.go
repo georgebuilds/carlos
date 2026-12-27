@@ -3,8 +3,8 @@ package chat
 import (
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/config"
 	"github.com/georgebuilds/carlos/internal/frame"
@@ -81,7 +81,14 @@ func (o *configOverlay) ID() OverlayID             { return OverlayConfig }
 func (o *configOverlay) Priority() OverlayPriority { return PriorityModal }
 func (o *configOverlay) Active(_ *Model) bool      { return o.active }
 
-func (o *configOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+func (*configOverlay) HandlePaste(m *Model, text string) {
+	if m.configOv.editing && text != "" {
+		m.configOv.editBuf += text
+		m.rerenderViewport()
+	}
+}
+
+func (o *configOverlay) HandleKey(m *Model, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	_, cmd, handled := m.handleConfigKey(msg)
 	return cmd, handled
 }
@@ -313,7 +320,7 @@ func resolveEffective(c *config.Config, fr *frame.Frame) effective {
 
 // handleConfigKey routes a keypress while the overlay is open. Returns
 // handled=false only for ctrl+c (so it reaches the global quit path).
-func (m *Model) handleConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+func (m *Model) handleConfigKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	if msg.String() == "ctrl+c" {
 		return m, nil, false
 	}
@@ -343,7 +350,7 @@ func (m *Model) handleConfigKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 
 // handleConfigEditKey drives inline text editing (hand-rolled, matching
 // the new-frame wizard) for cfgText / cfgSecret / cfgModel rows.
-func (m *Model) handleConfigEditKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+func (m *Model) handleConfigEditKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	switch msg.String() {
 	case "esc":
 		m.configOv.editing = false
@@ -361,16 +368,7 @@ func (m *Model) handleConfigEditKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 		}
 		return m, nil, true
 	}
-	if msg.Type == tea.KeyRunes && len(msg.Runes) > 0 {
-		m.configOv.editBuf += string(msg.Runes)
-		m.rerenderViewport()
-		return m, nil, true
-	}
-	if msg.String() == "space" {
-		m.configOv.editBuf += " "
-		m.rerenderViewport()
-		return m, nil, true
-	}
+	(&configOverlay{}).HandlePaste(m, msg.Text)
 	return m, nil, true
 }
 
