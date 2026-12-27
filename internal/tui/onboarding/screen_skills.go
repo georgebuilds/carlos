@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/config"
 )
@@ -26,7 +26,7 @@ func newSkillsModel() skillsModel { return skillsModel{choice: 0} }
 func (m skillsModel) Init() tea.Cmd { return nil }
 
 func (m skillsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	if k, ok := msg.(tea.KeyMsg); ok {
+	if k, ok := msg.(tea.KeyPressMsg); ok {
 		switch k.String() {
 		case "up", "k":
 			if m.choice > 0 {
@@ -56,7 +56,9 @@ func (m skillsModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // View body only - Flow.renderRightPane owns the title.
-func (m skillsModel) View() string {
+func (m skillsModel) View() tea.View { return tea.NewView(m.renderView()) }
+
+func (m skillsModel) renderView() string {
 	var sb strings.Builder
 	sb.WriteString(styleHint.Render(
 		"Carlos loads skills from BOTH .claude/skills/ and .agents/skills/."))

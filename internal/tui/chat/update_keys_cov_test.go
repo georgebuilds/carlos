@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/usershell"
 )
@@ -21,7 +21,7 @@ func updateModel(t *testing.T) *Model {
 
 func TestUpdate_CtrlCQuitsWhenNoFgJob(t *testing.T) {
 	m := updateModel(t)
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	if !m.quitting {
 		t.Error("ctrl+c with no fg job should quit")
 	}
@@ -41,7 +41,7 @@ func TestUpdate_CtrlCCancelsFgJob(t *testing.T) {
 	job, _ := mgr.Submit(context.Background(), "vim", usershell.Foreground)
 	waitForRunningState(t, mgr, job.ID)
 
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	if m.quitting {
 		t.Error("ctrl+c should cancel the fg job, NOT quit")
 	}
@@ -65,7 +65,7 @@ func TestUpdate_CtrlZBackgroundsFgJob(t *testing.T) {
 	job, _ := mgr.Submit(context.Background(), "vim", usershell.Foreground)
 	waitForRunningState(t, mgr, job.ID)
 
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlZ})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'z', Mod: tea.ModCtrl})
 	if cmd == nil {
 		t.Fatal("ctrl+z with a fg job should return the background command")
 	}
@@ -83,7 +83,7 @@ func TestUpdate_CtrlZNoFgIsNoOp(t *testing.T) {
 	seedAgent(t, log, agentID, "upd4", "claude-4.7-sonnet")
 	m := New(log, agentID, NewMemTextSource(), WithUserShell(mgr))
 	m = drive(t, m, 100, 30)
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlZ})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: 'z', Mod: tea.ModCtrl})
 	if cmd != nil {
 		t.Errorf("ctrl+z with no fg job should be a no-op; got %T", cmd)
 	}
@@ -93,7 +93,7 @@ func TestUpdate_EnterSubmitsUserMessage(t *testing.T) {
 	m := updateModel(t)
 	m.ta.SetValue("hello chat")
 	before := len(m.transcript)
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = updated.(*Model)
 	if cmd == nil {
 		t.Fatal("enter on non-empty input should return a submit command")
@@ -111,14 +111,14 @@ func TestUpdate_PageKeysScrollViewport(t *testing.T) {
 	m := updateModel(t)
 	// Should not panic and should return without quitting for each.
 	for _, k := range []string{"pgup", "pgdown", "home", "end"} {
-		updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(k)})
+		updated, _ := m.Update(tea.KeyPressMsg{Text: k})
 		// pgup etc. arrive as named keys, not runes; send the proper form.
 		_ = updated
 	}
 	// Named-key form.
-	keys := []tea.KeyType{tea.KeyPgUp, tea.KeyPgDown, tea.KeyHome, tea.KeyEnd}
+	keys := []rune{tea.KeyPgUp, tea.KeyPgDown, tea.KeyHome, tea.KeyEnd}
 	for _, kt := range keys {
-		updated, _ := m.Update(tea.KeyMsg{Type: kt})
+		updated, _ := m.Update(tea.KeyPressMsg{Code: kt})
 		m = updated.(*Model)
 		if m.quitting {
 			t.Errorf("page key %v should not quit", kt)

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 )
@@ -115,7 +115,7 @@ func TestApprovalsPane_FetchErrorSurfaces(t *testing.T) {
 func TestModel_AKeyOpensApprovalsView(t *testing.T) {
 	m := New(staticSnapshot{}, nil, nil)
 	// No lister wired — should surface a status line.
-	m, _ = updateModel(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'A'}})
+	m, _ = updateModel(m, tea.KeyPressMsg{Text: "A"})
 	if m.view == viewApprovals {
 		t.Error("should NOT have switched view without a lister")
 	}
@@ -130,7 +130,7 @@ func TestModel_AKeyOpensApprovalsView(t *testing.T) {
 		}, nil),
 		nil,
 	)
-	m, _ = updateModel(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'A'}})
+	m, _ = updateModel(m, tea.KeyPressMsg{Text: "A"})
 	if m.view != viewApprovals {
 		t.Errorf("view didn't switch to approvals: %v", m.view)
 	}
@@ -141,7 +141,7 @@ func TestModel_EscFromApprovalsReturnsToRoster(t *testing.T) {
 		fakeLister(nil, nil), nil,
 	)
 	m.view = viewApprovals
-	m, _ = updateModel(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m, _ = updateModel(m, tea.KeyPressMsg{Code: tea.KeyEsc})
 	if m.view != viewRoster {
 		t.Error("ESC didn't return to roster view")
 	}
@@ -159,7 +159,7 @@ func TestModel_ApprovalsView_YDispatchesAccept(t *testing.T) {
 	m.approvals.pending = []agent.PendingApproval{
 		mkPending("art-x", "needs review", "plan", "agent-a", time.Second),
 	}
-	_, cmd := updateModel(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	_, cmd := updateModel(m, tea.KeyPressMsg{Text: "y"})
 	if cmd == nil {
 		t.Fatal("y should have returned a tea.Cmd")
 	}
@@ -183,7 +183,7 @@ func TestModel_ApprovalsView_ROpensRejectOverlay(t *testing.T) {
 	m.approvals.pending = []agent.PendingApproval{
 		mkPending("art-y", "questionable", "plan", "agent-a", time.Second),
 	}
-	m, _ = updateModel(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	m, _ = updateModel(m, tea.KeyPressMsg{Text: "r"})
 	if m.overlay != overlayRejectReason {
 		t.Errorf("overlay didn't open: %v", m.overlay)
 	}

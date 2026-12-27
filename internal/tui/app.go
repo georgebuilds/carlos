@@ -3,7 +3,7 @@ package tui
 import (
 	"errors"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/tui/chat"
 	"github.com/georgebuilds/carlos/internal/tui/manage"
@@ -121,7 +121,7 @@ func (a *App) Run() error {
 	if a.mode == ModeManage && a.manage == nil {
 		return errors.New("tui: manage model is not wired")
 	}
-	p := tea.NewProgram(a, tea.WithAltScreen(), tea.WithMouseCellMotion(),
+	p := tea.NewProgram(a,
 		tea.WithFilter(termscrub.FilterTerminalLeaks))
 	_, err := p.Run()
 	return err
@@ -181,7 +181,7 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case sessionSwitchedMsg:
 		return a.finishSessionSwitch(msg)
 
-	case tea.KeyMsg, tea.MouseMsg:
+	case tea.KeyPressMsg, tea.PasteMsg, tea.MouseMsg:
 		return a.updateActiveInput(msg)
 
 	default:
@@ -210,18 +210,18 @@ func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // View renders the currently active surface, or an empty frame while quitting.
-func (a *App) View() string {
+func (a *App) View() tea.View {
 	if a.quitting {
-		return ""
+		return tea.View{AltScreen: true}
 	}
 	if a.mode == ModeManage {
 		if a.manage == nil {
-			return ""
+			return tea.View{AltScreen: true}
 		}
 		return a.manage.View()
 	}
 	if a.chat == nil {
-		return ""
+		return tea.View{AltScreen: true}
 	}
 	return a.chat.View()
 }

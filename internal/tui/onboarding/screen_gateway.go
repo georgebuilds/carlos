@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/config"
 )
@@ -100,7 +100,7 @@ type gatewayResult struct {
 func newGatewayModel() gatewayModel {
 	ti := textinput.New()
 	ti.CharLimit = 512
-	ti.Width = gatewayInputMax
+	ti.SetWidth(gatewayInputMax)
 	ti.Prompt = "> "
 	return gatewayModel{
 		stage: gwStageDecide,
@@ -115,7 +115,7 @@ const gatewayInputMax = 56
 // setWidth re-fits the input to the current right-pane width so the field
 // tracks terminal resizes instead of overflowing at its constructed size.
 func (m *gatewayModel) setWidth(paneW int) {
-	m.input.Width = fitInputWidth(paneW, gatewayInputMax)
+	m.input.SetWidth(fitInputWidth(paneW, gatewayInputMax))
 }
 
 // NewGatewayStandalone constructs a gatewayModel that bypasses the
@@ -210,7 +210,7 @@ func generateSigningKey() string {
 }
 
 func (m gatewayModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
-	k, isKey := msg.(tea.KeyMsg)
+	k, isKey := msg.(tea.KeyPressMsg)
 
 	switch m.stage {
 	case gwStageDecide:
@@ -417,7 +417,9 @@ func (m gatewayModel) buildResult() gatewayResult {
 	return res
 }
 
-func (m gatewayModel) View() string {
+func (m gatewayModel) View() tea.View { return tea.NewView(m.renderView()) }
+
+func (m gatewayModel) renderView() string {
 	var sb strings.Builder
 	switch m.stage {
 	case gwStageDecide:

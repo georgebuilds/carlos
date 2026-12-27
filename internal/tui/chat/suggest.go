@@ -3,8 +3,8 @@ package chat
 import (
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/tui/slash"
 )
@@ -552,9 +552,7 @@ func renderSlashKeyHints() string {
 //	│ /fr|ame                       ← /fr in accent, ame as dim ghost
 //	│ /frame |[list|switch ...]     ← args ghost after verb-complete
 //
-// The cursor is drawn using the textarea's own cursor.Model so the
-// blink stays in sync with the existing textarea.Blink command. We
-// pad to taHeight rows so the band height matches what ta.View()
+// Pad to taHeight rows so the band height matches what ta.View()
 // would have produced — otherwise the layout under us jitters as the
 // user types.
 func renderSlashInputRow(m *Model, w int) string {
@@ -571,10 +569,9 @@ func renderSlashInputRow(m *Model, w int) string {
 	// the dim ghost. The args portion (after the first space) stays
 	// in the default color since the user has already chosen.
 	valueRender := styleSlashValue(value)
-	cursorView := m.ta.Cursor.View()
 	ghostRender := styleSlashGhost(ghost)
 
-	firstRow := prompt + valueRender + cursorView + ghostRender
+	firstRow := prompt + valueRender + " " + ghostRender
 	// Pad to width with a no-op so background highlights from the
 	// underlying renderer don't extend past the row.
 	firstRow = padRight(firstRow, w)

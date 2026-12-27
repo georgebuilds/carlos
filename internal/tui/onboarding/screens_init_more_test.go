@@ -3,7 +3,7 @@ package onboarding
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // TestNameModel_InitReturnsBlinkCmd proves textinput.Blink is wired so
@@ -19,8 +19,8 @@ func TestNameModel_InitReturnsBlinkCmd(t *testing.T) {
 // driven by stray runes so typing actually changes the field.
 func TestNameModel_UpdateNonEnterRoutesToTextInput(t *testing.T) {
 	m := newNameModel("Boss")
-	// Type 'X' - the textinput's Update accepts runes via tea.KeyMsg.
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'X'}})
+	// Type 'X' - the textinput's Update accepts runes via tea.KeyPressMsg.
+	next, _ := m.Update(tea.KeyPressMsg{Text: "X"})
 	mm := next.(nameModel)
 	// We don't pin the resulting value (the input was pre-filled with
 	// "Boss" + cursor at end so it appends), but the model must remain
@@ -82,25 +82,25 @@ func TestSkillsModel_NavigationAndPick(t *testing.T) {
 		t.Fatalf("default choice should be 0 (agents), got %d", m.choice)
 	}
 	// Down moves to claude.
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = next.(skillsModel)
 	if m.choice != 1 {
 		t.Errorf("after down, choice = %d, want 1", m.choice)
 	}
 	// Up restores agents.
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	m = next.(skillsModel)
 	if m.choice != 0 {
 		t.Errorf("after up, choice = %d, want 0", m.choice)
 	}
 	// 2 jumps to claude.
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'2'}})
+	next, _ = m.Update(tea.KeyPressMsg{Text: "2"})
 	m = next.(skillsModel)
 	if m.choice != 1 {
 		t.Errorf("after '2', choice = %d, want 1", m.choice)
 	}
 	// 1 jumps back to agents.
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'1'}})
+	next, _ = m.Update(tea.KeyPressMsg{Text: "1"})
 	m = next.(skillsModel)
 	if m.choice != 0 {
 		t.Errorf("after '1', choice = %d, want 0", m.choice)
@@ -112,15 +112,15 @@ func TestSkillsModel_NavigationAndPick(t *testing.T) {
 func TestSkillsModel_BoundaryClamps(t *testing.T) {
 	m := newSkillsModel()
 	// Up at the top stays at 0.
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	m = next.(skillsModel)
 	if m.choice != 0 {
 		t.Errorf("up at top, choice = %d, want 0", m.choice)
 	}
 	// Down twice from 0 lands at 1 then clamps at 1.
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = next.(skillsModel)
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = next.(skillsModel)
 	if m.choice != 1 {
 		t.Errorf("down twice, choice = %d, want 1 (clamped)", m.choice)
@@ -131,7 +131,7 @@ func TestSkillsModel_BoundaryClamps(t *testing.T) {
 // message with a skillsResult payload (agents by default).
 func TestSkillsModel_EnterEmitsNextScreen(t *testing.T) {
 	m := newSkillsModel()
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("enter should produce a cmd")
 	}
@@ -152,7 +152,7 @@ func TestSkillsModel_EnterEmitsNextScreen(t *testing.T) {
 // TestSkillsModel_View covers the visible body content.
 func TestSkillsModel_View(t *testing.T) {
 	m := newSkillsModel()
-	out := stripStyle(m.View())
+	out := stripStyle(m.View().Content)
 	for _, want := range []string{
 		".agents/skills/",
 		".claude/skills/",
@@ -169,7 +169,7 @@ func TestSkillsModel_View(t *testing.T) {
 // rendered with the active marker when choice is 1.
 func TestSkillsModel_ViewChoiceClaude(t *testing.T) {
 	m := skillsModel{choice: 1}
-	out := stripStyle(m.View())
+	out := stripStyle(m.View().Content)
 	if !containsSubstr(out, ".claude/skills/") {
 		t.Errorf("skills view (claude choice) missing .claude/skills/; got:\n%s", out)
 	}

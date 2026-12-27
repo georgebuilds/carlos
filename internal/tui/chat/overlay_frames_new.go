@@ -18,8 +18,8 @@ package chat
 import (
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/frame"
 )
@@ -55,7 +55,11 @@ func (o *newFrameOverlay) ID() OverlayID             { return OverlayNewFrame }
 func (o *newFrameOverlay) Priority() OverlayPriority { return PriorityModal }
 func (o *newFrameOverlay) Active(_ *Model) bool      { return o.active }
 
-func (o *newFrameOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+func (*newFrameOverlay) HandlePaste(m *Model, text string) {
+	m.newFrameInsert(text)
+}
+
+func (o *newFrameOverlay) HandleKey(m *Model, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	_, cmd, handled := m.handleNewFrameKey(msg)
 	return cmd, handled
 }
@@ -106,7 +110,7 @@ func (m *Model) closeNewFrameWizard() {
 
 // handleNewFrameKey is the wizard's key router. Same shape as
 // handleFrameSwitcherKey so the Update routing pattern stays uniform.
-func (m *Model) handleNewFrameKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+func (m *Model) handleNewFrameKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	switch msg.String() {
 	case "ctrl+c":
 		return m, nil, false
@@ -145,7 +149,7 @@ func (m *Model) handleNewFrameKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 			m.rerenderViewport()
 			return m, nil, true
 		}
-	case " ":
+	case "space":
 		if m.newFrameOv.field == newFrameFieldStart {
 			m.newFrameOv.copyPersonal = !m.newFrameOv.copyPersonal
 			m.rerenderViewport()
@@ -156,9 +160,8 @@ func (m *Model) handleNewFrameKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 		return m, nil, true
 	}
 	// Printable text falls through to the focused field's inline edit.
-	if msg.Type == tea.KeyRunes && len(msg.Runes) > 0 {
-		m.newFrameInsert(string(msg.Runes))
-		return m, nil, true
+	if msg.Text != "" {
+		m.newFrameInsert(msg.Text)
 	}
 	return m, nil, true
 }

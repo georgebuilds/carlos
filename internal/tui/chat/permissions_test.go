@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/tui/slash"
@@ -179,11 +179,11 @@ func TestPermsRender_WorkspaceFooterHasRowActions(t *testing.T) {
 func TestPermsKey_TabCycles(t *testing.T) {
 	m := newTestModel(t)
 	m.openPermsOverlay()
-	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyTab})
+	_, _, _ = m.handlePermsOverlayKey(tea.KeyPressMsg{Code: tea.KeyTab})
 	if m.permsOv.tab != permsTabWorkspace {
 		t.Errorf("tab from Built-in: want Workspace got %v", m.permsOv.tab)
 	}
-	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyTab})
+	_, _, _ = m.handlePermsOverlayKey(tea.KeyPressMsg{Code: tea.KeyTab})
 	if m.permsOv.tab != permsTabBuiltin {
 		t.Errorf("tab wraparound: want Built-in got %v", m.permsOv.tab)
 	}
@@ -192,7 +192,7 @@ func TestPermsKey_TabCycles(t *testing.T) {
 func TestPermsKey_ShiftTabCycles(t *testing.T) {
 	m := newTestModel(t)
 	m.openPermsOverlay()
-	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyShiftTab})
+	_, _, _ = m.handlePermsOverlayKey(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
 	if m.permsOv.tab != permsTabWorkspace {
 		t.Errorf("shift+tab from Built-in: want Workspace got %v", m.permsOv.tab)
 	}
@@ -203,7 +203,7 @@ func TestPermsKey_EscClosesAndResets(t *testing.T) {
 	m.openPermsOverlay()
 	m.permsOv.cursor = 5
 	m.permsOv.filter = "foo"
-	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyEsc})
+	_, _, _ = m.handlePermsOverlayKey(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if m.permsOv.active {
 		t.Error("esc should close overlay")
 	}
@@ -216,12 +216,12 @@ func TestPermsKey_EscClosesAndResets(t *testing.T) {
 func TestPermsKey_FilterModeAccumulates(t *testing.T) {
 	m := newTestModel(t)
 	m.openPermsOverlay()
-	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	_, _, _ = m.handlePermsOverlayKey(tea.KeyPressMsg{Text: "/"})
 	if !m.permsOv.filterMode {
 		t.Fatal("'/' should enter filter mode")
 	}
-	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}})
-	_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+	_, _, _ = m.handlePermsOverlayKey(tea.KeyPressMsg{Text: "n"})
+	_, _, _ = m.handlePermsOverlayKey(tea.KeyPressMsg{Text: "o"})
 	if m.permsOv.filter != "no" {
 		t.Errorf("filter buffer: want \"no\" got %q", m.permsOv.filter)
 	}
@@ -232,7 +232,7 @@ func TestPermsKey_DownClampsToLastRow(t *testing.T) {
 	m.openPermsOverlay()
 	// Try to walk past the end.
 	for i := 0; i < len(builtinRows)+10; i++ {
-		_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+		_, _, _ = m.handlePermsOverlayKey(tea.KeyPressMsg{Text: "j"})
 	}
 	if m.permsOv.cursor != len(builtinRows)-1 {
 		t.Errorf("cursor should clamp at last row; got %d want %d",
@@ -244,7 +244,7 @@ func TestPermsKey_UpClampsAtZero(t *testing.T) {
 	m := newTestModel(t)
 	m.openPermsOverlay()
 	for i := 0; i < 5; i++ {
-		_, _, _ = m.handlePermsOverlayKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
+		_, _, _ = m.handlePermsOverlayKey(tea.KeyPressMsg{Text: "k"})
 	}
 	if m.permsOv.cursor != 0 {
 		t.Errorf("cursor should clamp at 0; got %d", m.permsOv.cursor)

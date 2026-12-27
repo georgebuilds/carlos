@@ -51,7 +51,7 @@ func TestReducedMotion_IndependentOfNoColor(t *testing.T) {
 	if p.NoColor {
 		t.Error("PREFERS_REDUCED_MOTION must not imply NO_COLOR")
 	}
-	if p.Accent == "" {
+	if p.Accent == nil {
 		t.Error("palette should stay colored under reduced motion")
 	}
 }

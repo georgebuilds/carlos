@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/providers"
 	"github.com/georgebuilds/carlos/internal/research"
@@ -437,7 +437,7 @@ func TestPreflight_CtrlCFallsThrough(t *testing.T) {
 	c, _ := slash.Parse("/research q")
 	cmd := m.dispatchSlash(c)
 	m = pumpPreflightCmd(t, m, cmd)
-	_, _, handled := m.handlePreflightKey(tea.KeyMsg{Type: tea.KeyCtrlC})
+	_, _, handled := m.handlePreflightKey(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	if handled {
 		t.Fatal("ctrl+c must fall through (handled=false) so quit stays reachable")
 	}
@@ -498,7 +498,7 @@ func TestPreflight_RenderClarifyIndexClamp(t *testing.T) {
 	m = pumpPreflightCmd(t, m, cmd)
 	// Force the index past the last question to hit the clamp branch.
 	m.preflightOv.index = len(m.preflightOv.questions)
-	mustContain(t, m.View(), "Only one?")
+	mustContain(t, m.View().Content, "Only one?")
 }
 
 // TestPreflight_View renders each face so the overlay code is exercised.
@@ -508,12 +508,12 @@ func TestPreflight_View(t *testing.T) {
 	c, _ := slash.Parse("/research q")
 	cmd := m.dispatchSlash(c)
 	// Awaiting face.
-	mustContain(t, m.View(), "research pre-flight")
-	mustContain(t, m.View(), "thinking")
+	mustContain(t, m.View().Content, "research pre-flight")
+	mustContain(t, m.View().Content, "thinking")
 
 	m = pumpPreflightCmd(t, m, cmd)
 	// Clarify face.
-	v := m.View()
+	v := m.View().Content
 	mustContain(t, v, "clarify")
 	mustContain(t, v, "Which version?")
 	mustContain(t, v, "question 1 of 2")
@@ -522,7 +522,7 @@ func TestPreflight_View(t *testing.T) {
 	m, _ = pfKey(t, m, "enter")
 	m, next := pfKey(t, m, "enter")
 	m = pumpPreflightCmd(t, m, next)
-	mustContain(t, m.View(), "brief")
+	mustContain(t, m.View().Content, "brief")
 }
 
 // --- test helpers ----------------------------------------------------------

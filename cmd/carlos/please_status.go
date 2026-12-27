@@ -42,8 +42,8 @@ import (
 	"sync"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/theme"
 )
@@ -175,7 +175,7 @@ func (m pleaseStatusModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.lastError = msg.errMsg
 		}
 		return m, tea.Quit
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
 			m.done = true
 			return m, tea.Quit
@@ -184,7 +184,12 @@ func (m pleaseStatusModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m pleaseStatusModel) View() string {
+func (m pleaseStatusModel) View() tea.View {
+	view := tea.NewView(m.renderView())
+	return view
+}
+
+func (m pleaseStatusModel) renderView() string {
 	w := m.width
 	if w <= 0 {
 		w = 90

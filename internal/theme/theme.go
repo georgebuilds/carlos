@@ -4,7 +4,7 @@
 // Why centralize:
 //
 //   - Before this package each TUI sub-package re-declared its own
-//     copy of the brand palette as local lipgloss.Color vars (see the
+//     copy of the brand palette as local color.Color vars (see the
 //     legacy "duplicated from onboarding" comments in
 //     chat/chat.go, manage/styles.go). Three copies drift independently;
 //     a one-character hex fix needed three edits.
@@ -39,11 +39,12 @@
 package theme
 
 import (
+	"image/color"
 	"os"
 	"strconv"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 // Variant selects between the two hand-tuned base palettes.
@@ -77,38 +78,38 @@ func (v Variant) String() string {
 // Slots are populated from [Load]; treat the struct as immutable once
 // returned.
 //
-// When NoColor is true every color slot holds the empty lipgloss.Color,
+// When NoColor is true every color slot holds a nil color,
 // which lipgloss treats as "no styling" - the output is plain text.
 // Bold / Italic still render in monochrome terminals, so emphasis
 // survives. Callers that want to distinguish "no color, but still
 // emphasize" can read NoColor and toggle Bold/Italic accordingly.
 type Palette struct {
 	// Accent is the brand color - borders, active highlights, key hints.
-	Accent lipgloss.Color
+	Accent color.Color
 	// Muted is the dim neutral - separators, hint text.
-	Muted lipgloss.Color
+	Muted color.Color
 	// User colors the human's chat messages.
-	User lipgloss.Color
+	User color.Color
 	// Agent colors the assistant's chat messages and the manage roster
 	// body text. Neutral-bright on dark; near-black on light.
-	Agent lipgloss.Color
+	Agent color.Color
 	// Tool colors tool-call markers and amber-coded statuses (e.g.
 	// "blocked" badges in manage).
-	Tool lipgloss.Color
+	Tool color.Color
 	// Warn colors error states and orphaned badges.
-	Warn lipgloss.Color
+	Warn color.Color
 	// OK colors success / done states.
-	OK lipgloss.Color
+	OK color.Color
 	// Subtle is a between-Muted-and-Agent neutral; tertiary text.
-	Subtle lipgloss.Color
+	Subtle color.Color
 	// Brand is the deep brand color (cap navy) used by onboarding +
 	// manage as a darker counterpart to Accent.
-	Brand lipgloss.Color
+	Brand color.Color
 	// Cyan is the paused-by-user signal in manage.
-	Cyan lipgloss.Color
+	Cyan color.Color
 	// ErrHi is the bright-red used for orphaned badges in manage (a
 	// louder Warn).
-	ErrHi lipgloss.Color
+	ErrHi color.Color
 
 	// Variant records which base palette was selected. Renderers can
 	// read this to make variant-aware decisions (e.g. choosing a darker
@@ -232,24 +233,24 @@ func ReducedMotion(env func(string) string) bool {
 }
 
 // parseColor accepts "#rrggbb", "#rgb", or a decimal 0-255 ANSI index
-// and returns the lipgloss.Color. Returns ok=false on any other input.
+// and returns the color.Color. Returns ok=false on any other input.
 //
 // We bias toward "permissive but never silently wrong": malformed
 // overrides are ignored (the caller keeps the variant default) rather
 // than producing a black-on-black surprise.
-func parseColor(s string) (lipgloss.Color, bool) {
+func parseColor(s string) (color.Color, bool) {
 	s = strings.TrimSpace(s)
 	if s == "" {
-		return "", false
+		return nil, false
 	}
 	if strings.HasPrefix(s, "#") {
 		hex := s[1:]
 		if len(hex) != 3 && len(hex) != 6 {
-			return "", false
+			return nil, false
 		}
 		for _, r := range hex {
 			if !((r >= '0' && r <= '9') || (r >= 'a' && r <= 'f') || (r >= 'A' && r <= 'F')) {
-				return "", false
+				return nil, false
 			}
 		}
 		return lipgloss.Color(s), true
@@ -258,7 +259,7 @@ func parseColor(s string) (lipgloss.Color, bool) {
 	if n, err := strconv.Atoi(s); err == nil && n >= 0 && n <= 255 {
 		return lipgloss.Color(s), true
 	}
-	return "", false
+	return nil, false
 }
 
 // darkPalette is the legacy literal set - the same hex values
@@ -304,7 +305,7 @@ func lightPalette() Palette {
 }
 
 // monochromePalette returns a Palette with every color slot empty.
-// lipgloss treats `Color("")` as "no styling" so the rendered output
+// Lip Gloss treats nil as "no styling" so the rendered output
 // is plain text. Bold/Italic still apply - callers that want emphasis
 // in NO_COLOR mode toggle those instead of color.
 //

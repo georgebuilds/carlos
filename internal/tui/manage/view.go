@@ -4,7 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/theme"
@@ -18,10 +19,17 @@ import (
 //     reverse-video fill so the cursor position is unmistakable.
 //   - Detail pane (right) is a structured info panel: title card,
 //     stats grid, then a scrollable activity transcript below.
-//   - The outer border math matches chat's recipe (Width(w-2) +
-//     Height(h-2)) so the top edge renders reliably across Ghostty,
+//   - The outer border includes its own width and height, so the frame
+//     fits the terminal across Ghostty,
 //     iTerm, and Kitty.
-func (m *Model) View() string {
+func (m *Model) View() tea.View {
+	view := tea.NewView(m.renderView())
+	view.AltScreen = true
+	view.MouseMode = tea.MouseModeCellMotion
+	return view
+}
+
+func (m *Model) renderView() string {
 	if m.quitting {
 		return ""
 	}
@@ -38,17 +46,18 @@ func (m *Model) View() string {
 	border := lipgloss.NewStyle().
 		Border(lipgloss.RoundedBorder()).
 		BorderForeground(colorAccent).
-		Width(w-2).
-		Height(h-2).
+		Width(w).
+		Height(h).
 		Padding(0, 1)
 
-	inner := m.renderInner(border.GetWidth()-2, border.GetHeight())
+	inner := m.renderInner(w-border.GetHorizontalFrameSize(), h-border.GetVerticalFrameSize())
 	return border.Render(inner)
 }
 
 func (m *Model) renderInner(innerW, innerH int) string {
 	header := m.renderHeader(innerW)
 	footer := m.renderFooter(innerW)
+	overlay := m.renderOverlay(innerW)
 	topRule := renderHRule(innerW)
 	bottomRule := renderHRule(innerW)
 
@@ -57,6 +66,9 @@ func (m *Model) renderInner(innerW, innerH int) string {
 	ruleH := lipgloss.Height(topRule)
 
 	bodyH := innerH - headerH - footerH - 2*ruleH
+	if overlay != "" {
+		bodyH -= lipgloss.Height(overlay)
+	}
 	if bodyH < cardLines {
 		bodyH = cardLines
 	}
@@ -64,7 +76,6 @@ func (m *Model) renderInner(innerW, innerH int) string {
 	// Slice 4h approval pane takes over the body when active.
 	if m.view == viewApprovals {
 		body := m.approvals.render(innerW, bodyH)
-		overlay := m.renderOverlay(innerW)
 		parts := []string{header, topRule, body, bottomRule}
 		if overlay != "" {
 			parts = append(parts, overlay)
@@ -120,7 +131,6 @@ func (m *Model) renderInner(innerW, innerH int) string {
 		lipgloss.NewStyle().Width(focusW).Render(focusPane),
 	)
 
-	overlay := m.renderOverlay(innerW)
 	parts := []string{header, topRule, body, bottomRule}
 	if overlay != "" {
 		parts = append(parts, overlay)
@@ -199,8 +209,8 @@ func (m *Model) renderFocusPane(w, h int) string {
 			Border(lipgloss.RoundedBorder()).
 			BorderForeground(colorSubtle).
 			Padding(1, 2).
-			Width(w-2).
-			Height(h-2).
+			Width(w).
+			Height(h).
 			Align(lipgloss.Center, lipgloss.Center).
 			Render(hint)
 		return card
@@ -395,9 +405,9 @@ func (m *Model) renderOverlay(w int) string {
 		return style.Render(prompt) +
 			lipgloss.NewStyle().Foreground(colorMuted).Render("(esc to cancel)")
 	default:
-		m.input.Width = w - lipgloss.Width(prompt) - 4
-		if m.input.Width < 10 {
-			m.input.Width = 10
+		m.input.SetWidth(w - lipgloss.Width(prompt) - 4)
+		if m.input.Width() < 10 {
+			m.input.SetWidth(10)
 		}
 		return style.Render(prompt) + m.input.View()
 	}

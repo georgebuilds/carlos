@@ -155,17 +155,17 @@ func TestModel_PeekAttachmentSticky(t *testing.T) {
 		t.Fatalf("peek after insert = %v/%v, want test paste", att, ok)
 	}
 	// Left edge (col == marker start) still peeks.
-	m.ta.SetCursor(4)
+	m.ta.SetCursorColumn(4)
 	if _, ok := m.peekAttachment(); !ok {
 		t.Error("peek should hold at the chip's left edge")
 	}
 	// Strictly inside the marker peeks too.
-	m.ta.SetCursor(4 + mlen/2)
+	m.ta.SetCursorColumn(4 + mlen/2)
 	if _, ok := m.peekAttachment(); !ok {
 		t.Error("peek should hold inside the marker")
 	}
 	// Cursor away from the chip: card gone.
-	m.ta.SetCursor(0)
+	m.ta.SetCursorColumn(0)
 	if _, ok := m.peekAttachment(); ok {
 		t.Error("peek must vanish when the cursor leaves the chip")
 	}
@@ -205,7 +205,7 @@ func TestModel_PeekFirstChipWinsAtBoundary(t *testing.T) {
 	idA := m.composer.InsertChip(agent.Attachment{Kind: agent.AttachmentPaste, Nickname: "first", Content: "a"})
 	m.composer.InsertChip(agent.Attachment{Kind: agent.AttachmentPaste, Nickname: "second", Content: "b"})
 	mlenA := len([]rune(agent.Marker(agent.AttachmentPaste, idA)))
-	m.ta.SetCursor(mlenA) // exactly between the two markers
+	m.ta.SetCursorColumn(mlenA) // exactly between the two markers
 	att, ok := m.peekAttachment()
 	if !ok || att.Nickname != "first" {
 		t.Errorf("boundary peek = %v/%v, want the left chip (first)", att, ok)
@@ -238,7 +238,7 @@ func TestRenderInput_PeekBandPlacement(t *testing.T) {
 		t.Errorf("peek card must render above the separator:\n%s", out)
 	}
 
-	m.ta.SetCursor(0)
+	m.ta.SetCursorColumn(0)
 	out = stripANSI(m.renderInput(100))
 	if strings.Contains(out, "┄") {
 		t.Errorf("peek card should vanish when the cursor leaves the chip:\n%s", out)

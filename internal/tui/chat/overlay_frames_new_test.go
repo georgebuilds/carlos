@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/frame"
 )
@@ -32,12 +32,12 @@ func newWizardModel(
 	return newFramedModel(t, ui)
 }
 
-func runeKey(s string) tea.KeyMsg {
-	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
+func runeKey(s string) tea.KeyPressMsg {
+	return tea.KeyPressMsg{Text: s}
 }
 
-func namedKey(typ tea.KeyType) tea.KeyMsg {
-	return tea.KeyMsg{Type: typ}
+func namedKey(typ rune) tea.KeyPressMsg {
+	return tea.KeyPressMsg{Code: typ}
 }
 
 func TestNewFrame_OpenSetsDefaults(t *testing.T) {
@@ -118,7 +118,7 @@ func TestNewFrame_TabCyclesFields(t *testing.T) {
 func TestNewFrame_ShiftTabPrev(t *testing.T) {
 	m := newWizardModel(t, []string{"personal"}, func(frame.Frame) error { return nil }, nil)
 	m.openNewFrameWizard("")
-	m.handleNewFrameKey(namedKey(tea.KeyShiftTab))
+	m.handleNewFrameKey(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
 	if m.newFrameOv.field != newFrameFieldCount-1 {
 		t.Errorf("shift-tab from name should wrap to last field; got %d", m.newFrameOv.field)
 	}
@@ -169,7 +169,7 @@ func TestNewFrame_GlyphEditStopsAutoTracking(t *testing.T) {
 		t.Errorf("glyph edit failed; got %q", m.newFrameOv.draft.Glyph)
 	}
 	// Now editing the name should NOT clobber the user's glyph.
-	m.handleNewFrameKey(namedKey(tea.KeyShiftTab))
+	m.handleNewFrameKey(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
 	m.handleNewFrameKey(runeKey("s"))
 	if m.newFrameOv.draft.Glyph != "X" {
 		t.Errorf("editing name after glyph touched should not auto-track; got %q", m.newFrameOv.draft.Glyph)
@@ -226,7 +226,7 @@ func TestNewFrame_StartFromToggle(t *testing.T) {
 	if m.newFrameOv.copyPersonal != startCopy {
 		t.Errorf("right should toggle back")
 	}
-	m.handleNewFrameKey(runeKey(" "))
+	m.handleNewFrameKey(key(" "))
 	if m.newFrameOv.copyPersonal == startCopy {
 		t.Errorf("space should toggle start-from")
 	}
@@ -416,7 +416,7 @@ func TestNewFrame_BlankToggleZeroes(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		m.handleNewFrameKey(namedKey(tea.KeyTab))
 	}
-	m.handleNewFrameKey(runeKey(" "))
+	m.handleNewFrameKey(key(" "))
 	if m.newFrameOv.copyPersonal {
 		t.Fatal("space should have flipped copy to blank")
 	}
@@ -454,7 +454,7 @@ func TestNewFrame_BlankShellDefaultsToOrchestratorMode(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		m.handleNewFrameKey(namedKey(tea.KeyTab))
 	}
-	m.handleNewFrameKey(runeKey(" "))
+	m.handleNewFrameKey(key(" "))
 	if m.newFrameOv.copyPersonal {
 		t.Fatal("space should have flipped copy to blank")
 	}

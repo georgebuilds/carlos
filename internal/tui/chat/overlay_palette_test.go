@@ -14,8 +14,8 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/tui/slash"
@@ -187,12 +187,12 @@ func TestOpenCommandPalette_ClosesSuggestBands(t *testing.T) {
 
 func TestCtrlP_OpensAndTogglesClosed(t *testing.T) {
 	m := newTestModel(t)
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
 	m = updated.(*Model)
 	if !m.paletteOv.active {
 		t.Fatal("ctrl+p should open the palette")
 	}
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
+	updated, _ = m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
 	m = updated.(*Model)
 	if m.paletteOv.active {
 		t.Error("second ctrl+p should close the palette")
@@ -202,7 +202,7 @@ func TestCtrlP_OpensAndTogglesClosed(t *testing.T) {
 func TestCtrlP_ReadOnlyNoOp(t *testing.T) {
 	m := newTestModel(t)
 	m.readOnly = true
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
 	m = updated.(*Model)
 	if m.paletteOv.active {
 		t.Error("read-only chats have no command surface; ctrl+p must not open")
@@ -227,7 +227,7 @@ func TestPaletteKey_EscCloses(t *testing.T) {
 func TestPaletteKey_CtrlCFallsThrough(t *testing.T) {
 	m := newTestModel(t)
 	m.openCommandPalette()
-	_, _, handled := m.handlePaletteKey(tea.KeyMsg{Type: tea.KeyCtrlC})
+	_, _, handled := m.handlePaletteKey(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	if handled {
 		t.Error("ctrl+c must fall through so the quit path stays reachable")
 	}
@@ -237,7 +237,7 @@ func TestPaletteKey_TypingFiltersAndBackspace(t *testing.T) {
 	m := newTestModel(t)
 	m.openCommandPalette()
 	for _, r := range "fra" {
-		m.handlePaletteKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m.handlePaletteKey(tea.KeyPressMsg{Text: string(r)})
 	}
 	if m.paletteOv.query != "fra" {
 		t.Fatalf("query should accumulate; got %q", m.paletteOv.query)
@@ -245,13 +245,13 @@ func TestPaletteKey_TypingFiltersAndBackspace(t *testing.T) {
 	if len(m.paletteOv.items) == 0 || m.paletteOv.items[0].spec.Name != "frame" {
 		t.Errorf("'fra' should rank /frame first; got %+v", m.paletteOv.items)
 	}
-	m.handlePaletteKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	m.handlePaletteKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	if m.paletteOv.query != "fr" {
 		t.Errorf("backspace should trim one rune; got %q", m.paletteOv.query)
 	}
 	// Backspace on an empty query is a safe no-op.
 	m.paletteOv.query = ""
-	m.handlePaletteKey(tea.KeyMsg{Type: tea.KeyBackspace})
+	m.handlePaletteKey(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	if m.paletteOv.query != "" {
 		t.Errorf("backspace on empty query should no-op; got %q", m.paletteOv.query)
 	}
@@ -260,7 +260,7 @@ func TestPaletteKey_TypingFiltersAndBackspace(t *testing.T) {
 func TestPaletteKey_SpaceExtendsQuery(t *testing.T) {
 	m := newTestModel(t)
 	m.openCommandPalette()
-	m.handlePaletteKey(tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}})
+	m.handlePaletteKey(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 	if m.paletteOv.query != " " {
 		t.Errorf("space should extend the query; got %q", m.paletteOv.query)
 	}
@@ -283,7 +283,7 @@ func TestPaletteKey_NavigationWraps(t *testing.T) {
 func TestPaletteKey_SwallowsOtherKeys(t *testing.T) {
 	m := newTestModel(t)
 	m.openCommandPalette()
-	_, _, handled := m.handlePaletteKey(tea.KeyMsg{Type: tea.KeyTab})
+	_, _, handled := m.handlePaletteKey(tea.KeyPressMsg{Code: tea.KeyTab})
 	if !handled {
 		t.Error("the palette should swallow unbound keys while open")
 	}
@@ -298,7 +298,7 @@ func TestPaletteCommit_BareVerbDispatchesThroughSlashPath(t *testing.T) {
 	m := newTestModel(t)
 	m.openCommandPalette()
 	for _, r := range "help" {
-		m.handlePaletteKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m.handlePaletteKey(tea.KeyPressMsg{Text: string(r)})
 	}
 	if m.paletteOv.items[0].spec.Name != "help" {
 		t.Fatalf("'help' should rank /help first; got %q", m.paletteOv.items[0].spec.Name)
@@ -319,7 +319,7 @@ func TestPaletteCommit_RequiredArgsPrefillsComposer(t *testing.T) {
 	m := newTestModel(t)
 	m.openCommandPalette()
 	for _, r := range "memory" {
-		m.handlePaletteKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m.handlePaletteKey(tea.KeyPressMsg{Text: string(r)})
 	}
 	if m.paletteOv.items[0].spec.Name != "memory" {
 		t.Fatalf("'memory' should rank /memory first; got %q", m.paletteOv.items[0].spec.Name)
@@ -387,7 +387,7 @@ func TestPaletteLaunch_EmitsCommandUsedThroughSameChokePoint(t *testing.T) {
 
 	m.openCommandPalette()
 	for _, r := range "whoami" {
-		m.handlePaletteKey(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m.handlePaletteKey(tea.KeyPressMsg{Text: string(r)})
 	}
 	_, _, _ = m.handlePaletteKey(key("enter"))
 
@@ -643,9 +643,9 @@ func TestPalette_RendersInTakeoverSlot(t *testing.T) {
 	m := New(log, agentID, NewMemTextSource())
 	m = drive(t, m, 100, 30)
 
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
 	m = updated.(*Model)
-	view := m.View()
+	view := m.View().Content
 	if !strings.Contains(view, "commands") {
 		t.Errorf("View should paint the palette corner tag:\n%s", view)
 	}
@@ -665,7 +665,7 @@ func TestPalette_OpenWhileStreamLiveStaysOpen(t *testing.T) {
 		t.Fatal("test setup: assistant should read as busy")
 	}
 
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyCtrlP})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: 'p', Mod: tea.ModCtrl})
 	m = updated.(*Model)
 	if !m.paletteOv.active {
 		t.Fatal("ctrl+p should open mid-stream")
@@ -684,7 +684,7 @@ func TestPalette_OpenWhileStreamLiveStaysOpen(t *testing.T) {
 	if !m.paletteOv.active {
 		t.Error("a streamed event must not close the palette")
 	}
-	if !strings.Contains(m.View(), "commands") {
+	if !strings.Contains(m.View().Content, "commands") {
 		t.Error("palette should still render after the event")
 	}
 }

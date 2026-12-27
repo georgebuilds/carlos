@@ -22,10 +22,11 @@ package chat
 import (
 	"encoding/json"
 	"fmt"
+	"image/color"
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 )
 
 // agentToolName is the canonical name of the sub-agent delegation tool
@@ -100,7 +101,7 @@ func formatAgentDuration(d time.Duration) string {
 // color. Running cards take their color from the brand-tool palette
 // (same hue the strip's neutral glyph uses), done cards take the muted
 // success-neutral muted color, failed cards take the warn palette.
-func agentCardState(e transcriptEntry) (state, dur string, color lipgloss.Color) {
+func agentCardState(e transcriptEntry) (state, dur string, color color.Color) {
 	if !e.hasResult {
 		// Still in flight. Compute elapsed against the call timestamp
 		// so the card's "running 12s" updates as the periodic text

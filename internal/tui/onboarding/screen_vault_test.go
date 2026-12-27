@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestDefaultVaultPath_UsesCarlosNotes(t *testing.T) {
@@ -22,7 +22,7 @@ func TestVaultScreen_EnterAcceptsDefault(t *testing.T) {
 	t.Setenv("HOME", tmp)
 
 	m := newVaultModel()
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("expected nextScreen cmd on enter")
 	}
@@ -50,7 +50,7 @@ func TestVaultScreen_EmptyInputUsesDefault(t *testing.T) {
 
 	m := newVaultModel()
 	m.input.SetValue("")
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("expected nextScreen cmd")
 	}
@@ -69,7 +69,7 @@ func TestVaultScreen_TildeExpansion(t *testing.T) {
 
 	m := newVaultModel()
 	m.input.SetValue("~/some/nested/path")
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("expected cmd")
 	}
@@ -95,7 +95,7 @@ func TestVaultScreen_AbsolutePathRespected(t *testing.T) {
 	custom := filepath.Join(tmp, "my-vault")
 	m := newVaultModel()
 	m.input.SetValue(custom)
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("expected cmd")
 	}
@@ -117,7 +117,7 @@ func TestVaultScreen_MkdirErrorKeepsScreen(t *testing.T) {
 	}
 	m := newVaultModel()
 	m.input.SetValue(filepath.Join(blockerPath, "child"))
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	mm := next.(vaultModel)
 	if cmd != nil {
 		t.Error("expected NO advance on mkdir error")
@@ -125,8 +125,8 @@ func TestVaultScreen_MkdirErrorKeepsScreen(t *testing.T) {
 	if mm.mkdirErr == nil {
 		t.Error("expected mkdirErr to be set")
 	}
-	if !strings.Contains(mm.View(), "couldn't create that path") {
-		t.Errorf("view should surface the mkdir error: %q", mm.View())
+	if !strings.Contains(mm.View().Content, "couldn't create that path") {
+		t.Errorf("view should surface the mkdir error: %q", mm.View().Content)
 	}
 }
 

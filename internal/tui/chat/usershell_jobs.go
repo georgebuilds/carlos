@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/usershell"
 )
@@ -114,10 +114,7 @@ func buildJobsRows(jobs []usershell.Snapshot, filter string) []jobsRow {
 // help overlay's shape (rounded border + accent foreground + padding)
 // for visual consistency.
 func renderJobsOverlay(jobs []usershell.Snapshot, filter string, filterMode bool, cursor, innerW int) string {
-	boxW := innerW - 2
-	if boxW < 40 {
-		boxW = 40
-	}
+	boxW := max(innerW, 42)
 
 	headerStyle := lipgloss.NewStyle().Foreground(colorAccent).Bold(true)
 	sectionStyle := lipgloss.NewStyle().Foreground(colorMuted).Bold(true)
@@ -287,7 +284,15 @@ func (o *jobsOverlay) ID() OverlayID             { return OverlayJobs }
 func (o *jobsOverlay) Priority() OverlayPriority { return PriorityModal }
 func (o *jobsOverlay) Active(m *Model) bool      { return o.active && m.usershell != nil }
 
-func (o *jobsOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+func (*jobsOverlay) HandlePaste(m *Model, text string) {
+	if m.jobsOv.filterMode && text != "" {
+		m.jobsOv.filter += text
+		m.jobsOv.cursor = 0
+		m.rerenderViewport()
+	}
+}
+
+func (o *jobsOverlay) HandleKey(m *Model, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	_, cmd, handled := m.handleJobsOverlayKey(msg)
 	return cmd, handled
 }
@@ -337,33 +342,25 @@ func (m *Model) toggleJobsOverlay() {
 // m.jobsOv.filter, esc exits filter without closing the overlay, enter
 // commits the highlighted match (same as enter outside filter mode),
 // backspace edits the filter buffer.
-func (m *Model) handleJobsOverlayKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+func (m *Model) handleJobsOverlayKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	if m.jobsOv.filterMode {
-		switch msg.Type {
-		case tea.KeyEsc:
+		switch msg.String() {
+		case "esc":
 			m.jobsOv.filterMode = false
 			m.rerenderViewport()
 			return m, nil, true
-		case tea.KeyEnter:
+		case "enter":
 			m.jobsOv.filterMode = false
 			return m.commitJobsOverlay()
-		case tea.KeyBackspace:
+		case "backspace":
 			if len(m.jobsOv.filter) > 0 {
 				m.jobsOv.filter = m.jobsOv.filter[:len(m.jobsOv.filter)-1]
 				m.jobsOv.cursor = 0
 				m.rerenderViewport()
 			}
 			return m, nil, true
-		case tea.KeyRunes:
-			m.jobsOv.filter += string(msg.Runes)
-			m.jobsOv.cursor = 0
-			m.rerenderViewport()
-			return m, nil, true
-		case tea.KeySpace:
-			m.jobsOv.filter += " "
-			m.jobsOv.cursor = 0
-			m.rerenderViewport()
-			return m, nil, true
+		default:
+			(&jobsOverlay{}).HandlePaste(m, msg.Text)
 		}
 		return m, nil, true
 	}

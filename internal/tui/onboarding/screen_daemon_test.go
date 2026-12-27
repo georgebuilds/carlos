@@ -4,14 +4,14 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // TestDaemonScreen_RendersNewCopy proves the consequence box copy from
 // the 2026-06-06 onboarding refinements proposal renders end-to-end.
 func TestDaemonScreen_RendersNewCopy(t *testing.T) {
 	m := newDaemonModel()
-	out := stripStyle(m.View())
+	out := stripStyle(m.View().Content)
 	for _, want := range []string{
 		"the daemon runs in the background",
 		"scheduled runs",
@@ -35,7 +35,7 @@ func TestDaemonScreen_RendersNewCopy(t *testing.T) {
 // tui for now".
 func TestDaemonScreen_EnterIsTheDefaultNo(t *testing.T) {
 	m := newDaemonModel()
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("enter should advance the flow")
 	}

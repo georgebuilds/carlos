@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 )
@@ -467,7 +467,7 @@ func TestWhoamiSlash_RenderedViewContainsEcho(t *testing.T) {
 	})
 	m.width, m.height = 120, 30
 	_ = m.whoamiSlash()
-	view := m.View()
+	view := m.View().Content
 	for _, want := range []string{"personal", "solo", "gemini-3.5-flash"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("rendered View missing %q from whoami echo", want)

@@ -3,7 +3,7 @@ package onboarding
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestFitInputWidth(t *testing.T) {
@@ -39,23 +39,23 @@ func TestInputModelsSetWidth(t *testing.T) {
 	}{
 		{"name", func() (widthSetter, func() int) {
 			m := newNameModel("Boss")
-			return &m, func() int { return m.input.Width }
+			return &m, func() int { return m.input.Width() }
 		}, nameInputMax},
 		{"provider", func() (widthSetter, func() int) {
 			m := newProviderModel()
-			return &m, func() int { return m.input.Width }
+			return &m, func() int { return m.input.Width() }
 		}, providerInputMax},
 		{"model", func() (widthSetter, func() int) {
 			m := newModelModel()
-			return &m, func() int { return m.input.Width }
+			return &m, func() int { return m.input.Width() }
 		}, modelInputMax},
 		{"vault", func() (widthSetter, func() int) {
 			m := newVaultModel()
-			return &m, func() int { return m.input.Width }
+			return &m, func() int { return m.input.Width() }
 		}, vaultInputMax},
 		{"gateway", func() (widthSetter, func() int) {
 			m := newGatewayModel()
-			return &m, func() int { return m.input.Width }
+			return &m, func() int { return m.input.Width() }
 		}, gatewayInputMax},
 	}
 	for _, tc := range cases {
@@ -85,12 +85,12 @@ func TestInputModelsSetWidth(t *testing.T) {
 func TestFlow_ResizeShrinksProviderInput(t *testing.T) {
 	f := NewWithOptions(Options{StartingScreen: ScreenProvider})
 	f, _ = updateFlow(f, tea.WindowSizeMsg{Width: 120, Height: 40})
-	_ = f.View()
-	wide := f.provider.input.Width
+	_ = f.View().Content
+	wide := f.provider.input.Width()
 
 	f, _ = updateFlow(f, tea.WindowSizeMsg{Width: minTerminalW, Height: minTerminalH})
-	_ = f.View()
-	narrow := f.provider.input.Width
+	_ = f.View().Content
+	narrow := f.provider.input.Width()
 
 	if narrow >= wide {
 		t.Errorf("provider input did not shrink on resize: wide=%d narrow=%d", wide, narrow)

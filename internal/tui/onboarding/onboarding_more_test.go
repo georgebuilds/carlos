@@ -4,7 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/config"
 )
@@ -48,7 +49,7 @@ func TestFlow_InitDefaultBranch(t *testing.T) {
 // empty string.
 func TestFlow_ViewBeforeWindowSize(t *testing.T) {
 	f := New()
-	out := f.View()
+	out := f.View().Content
 	if out == "" {
 		t.Error("View before WindowSizeMsg should still render something")
 	}
@@ -60,7 +61,7 @@ func TestFlow_ViewTooSmall(t *testing.T) {
 	f := New()
 	f.width = 40
 	f.height = 10
-	out := f.View()
+	out := f.View().Content
 	if !strings.Contains(out, "needs at least") {
 		t.Errorf("too-small view should say 'needs at least'; got:\n%s", out)
 	}
@@ -74,7 +75,7 @@ func TestFlow_ViewNormalSize(t *testing.T) {
 	f := New()
 	f.portrait = "[face]"
 	f, _ = updateFlow(f, tea.WindowSizeMsg{Width: 120, Height: 40})
-	out := f.View()
+	out := f.View().Content
 	if out == "" {
 		t.Fatal("normal-sized view should not be empty")
 	}
@@ -106,7 +107,7 @@ func TestFlow_ViewEachScreen(t *testing.T) {
 			})
 			f.portrait = "[face]"
 			f, _ = updateFlow(f, tea.WindowSizeMsg{Width: 120, Height: 40})
-			out := f.View()
+			out := f.View().Content
 			if out == "" {
 				t.Errorf("View for screen %v should not be empty", s)
 			}
@@ -148,15 +149,14 @@ func TestQuitCmd(t *testing.T) {
 	}
 }
 
-// TestOuterBorderStyle returns a lipgloss style sized to width-2 and
-// height-4 (matches the leading "\n\n" margin in View).
+// TestOuterBorderStyle checks the rendered dimensions with the two-row margin in View.
 func TestOuterBorderStyle(t *testing.T) {
 	s := outerBorderStyle(100, 30)
-	if w := s.GetWidth(); w != 98 {
-		t.Errorf("outer border width = %d, want 98", w)
+	if w := lipgloss.Width(s.Render("content")); w != 100 {
+		t.Errorf("outer border width = %d, want 100", w)
 	}
-	if h := s.GetHeight(); h != 26 {
-		t.Errorf("outer border height = %d, want 26", h)
+	if h := lipgloss.Height(s.Render("content")); h != 28 {
+		t.Errorf("outer border height = %d, want 28", h)
 	}
 }
 
@@ -278,7 +278,7 @@ func TestFlow_QuitMsgEndsRun(t *testing.T) {
 // aborted flag flips so Run() returns ErrAborted.
 func TestFlow_CtrlCSetsAbortFlag(t *testing.T) {
 	f := New()
-	next, cmd := f.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	next, cmd := f.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	ff := next.(*Flow)
 	if !ff.aborted {
 		t.Error("ctrl-c should set aborted=true")
@@ -292,7 +292,7 @@ func TestFlow_CtrlCSetsAbortFlag(t *testing.T) {
 // at the first screen cannot underflow into negative-screen-index.
 func TestFlow_ShiftTabAtNameIsNoop(t *testing.T) {
 	f := New() // starts at ScreenName
-	next, _ := f.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	next, _ := f.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
 	ff := next.(*Flow)
 	if ff.current != ScreenName {
 		t.Errorf("shift-tab at name should stay; got %v", ff.current)
@@ -312,7 +312,7 @@ func TestFlow_ShiftTabSkipsGatewayWhenDaemonDisabled(t *testing.T) {
 	})
 	// shift-tab from MCPImport with daemon disabled lands on Daemon (one
 	// extra step back past the skipped Gateway).
-	next, _ := f.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	next, _ := f.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
 	ff := next.(*Flow)
 	if ff.current != ScreenDaemon {
 		t.Errorf("shift-tab from MCPImport w/ daemon off should land at Daemon, got %v", ff.current)
@@ -329,7 +329,7 @@ func TestFlow_ShiftTabStopsAtGatewayWhenDaemonEnabled(t *testing.T) {
 			Daemon:   config.DaemonConfig{Enabled: true},
 		},
 	})
-	next, _ := f.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	next, _ := f.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
 	ff := next.(*Flow)
 	if ff.current != ScreenGateway {
 		t.Errorf("shift-tab from MCPImport w/ daemon on should land at Gateway, got %v", ff.current)

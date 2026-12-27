@@ -3,7 +3,7 @@ package chat
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestChatHistory_DownWalksForwardThenRestoresDraft(t *testing.T) {
@@ -11,8 +11,8 @@ func TestChatHistory_DownWalksForwardThenRestoresDraft(t *testing.T) {
 	// Type a draft, then walk up twice (→ "middle"), then down twice.
 	m.ta.SetValue("draft-text")
 
-	up := func() { u, _ := m.Update(tea.KeyMsg{Type: tea.KeyUp}); m = u.(*Model) }
-	down := func() { u, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown}); m = u.(*Model) }
+	up := func() { u, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyUp}); m = u.(*Model) }
+	down := func() { u, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown}); m = u.(*Model) }
 
 	up() // newest (cursor 0)
 	up() // middle (cursor 1)

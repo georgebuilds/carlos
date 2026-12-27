@@ -3,7 +3,7 @@ package onboarding
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/config"
 )
@@ -48,7 +48,7 @@ func TestOnlyBackNavBlockedAtEntry(t *testing.T) {
 		Only:           true,
 	})
 	// Simulate shift-tab.
-	next, _ := f.Update(tea.KeyMsg{Type: tea.KeyShiftTab})
+	next, _ := f.Update(tea.KeyPressMsg{Code: tea.KeyTab, Mod: tea.ModShift})
 	ff := next.(*Flow)
 	if ff.current != ScreenVault {
 		t.Errorf("shift-tab in only mode should stay put; got %v", ff.current)

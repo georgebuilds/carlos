@@ -28,6 +28,8 @@
 package clipboard
 
 import (
+	"bytes"
+	"image/png"
 	"sync"
 
 	xclipboard "golang.design/x/clipboard"
@@ -96,7 +98,9 @@ func (r *lazyReader) ReadImage() (data []byte, ok bool) {
 		}
 	}()
 	b := r.read()
-	if len(b) == 0 {
+	// Some X11 selection owners return their text for image/png requests.
+	// Check the header before consuming the key as an image paste.
+	if _, err := png.DecodeConfig(bytes.NewReader(b)); err != nil {
 		return nil, false
 	}
 	return b, true

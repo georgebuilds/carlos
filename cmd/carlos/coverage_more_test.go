@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/config"
 	"github.com/georgebuilds/carlos/internal/daemon"
@@ -70,7 +70,7 @@ func TestPleaseStatus_WindowSizeSetsWidth(t *testing.T) {
 // ctrl+c marks done and asks bubbletea to quit.
 func TestPleaseStatus_CtrlCQuits(t *testing.T) {
 	m := newPleaseStatusModel("x", "openrouter", "m", testPleasePalette())
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
 	m = next.(pleaseStatusModel)
 	if !m.done {
 		t.Error("ctrl+c should set done")
@@ -84,7 +84,7 @@ func TestPleaseStatus_CtrlCQuits(t *testing.T) {
 // (any key that isn't ctrl+c leaves the model untouched).
 func TestPleaseStatus_UnknownKeyIsNoop(t *testing.T) {
 	m := newPleaseStatusModel("x", "openrouter", "m", testPleasePalette())
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	next, cmd := m.Update(tea.KeyPressMsg{Text: "a"})
 	if cmd != nil {
 		t.Error("unknown key should not issue a cmd")
 	}
@@ -130,7 +130,7 @@ func TestPleaseStatus_ToolDoneForOtherToolKeepsFocus(t *testing.T) {
 func TestPleaseStatus_ViewNarrowWidthClamps(t *testing.T) {
 	m := newPleaseStatusModel(strings.Repeat("long prompt ", 10), "openrouter", "gemini", testPleasePalette())
 	m.width = 20 // below the boxW<50 floor
-	v := m.View()
+	v := m.View().Content
 	if !strings.Contains(v, "working on:") {
 		t.Errorf("narrow view should still render headline:\n%s", v)
 	}
@@ -141,7 +141,7 @@ func TestPleaseStatus_ViewNarrowWidthClamps(t *testing.T) {
 func TestPleaseStatus_ViewZeroWidthFallback(t *testing.T) {
 	m := newPleaseStatusModel("hi", "openrouter", "m", testPleasePalette())
 	// width left at 0
-	if !strings.Contains(m.View(), "working on:") {
+	if !strings.Contains(m.View().Content, "working on:") {
 		t.Error("zero-width view should fall back and still render")
 	}
 }
@@ -150,7 +150,7 @@ func TestPleaseStatus_ViewZeroWidthFallback(t *testing.T) {
 func TestPleaseStatus_ViewClampsWideWidth(t *testing.T) {
 	m := newPleaseStatusModel("hi", "openrouter", "m", testPleasePalette())
 	m.width = 400
-	v := m.View()
+	v := m.View().Content
 	// The rendered border width is capped at 100-2; assert no line
 	// runs absurdly long (sanity that the cap engaged).
 	for _, ln := range strings.Split(v, "\n") {

@@ -1,6 +1,10 @@
 package frame
 
-import "github.com/charmbracelet/lipgloss"
+import (
+	"image/color"
+
+	"charm.land/lipgloss/v2"
+)
 
 // AccentColor maps the curated palette name to a lipgloss color. Names
 // outside the palette return the empty color so callers naturally fall
@@ -11,7 +15,7 @@ import "github.com/charmbracelet/lipgloss"
 // Used by the chat header pill, the future 3x2 takeover-switcher tile
 // border, and the headless inline picker so the same accent renders
 // consistently across surfaces.
-func AccentColor(name string) lipgloss.Color {
+func AccentColor(name string) color.Color {
 	switch name {
 	case "rust":
 		return lipgloss.Color("#c14a3a")
@@ -30,7 +34,7 @@ func AccentColor(name string) lipgloss.Color {
 	case "navy":
 		return lipgloss.Color("#4a6a9a")
 	}
-	return lipgloss.Color("")
+	return nil
 }
 
 // Pill renders a compact frame label of the shape "●name" with the
@@ -50,7 +54,7 @@ func Pill(glyph, name, accent string, noColor bool) string {
 		return glyph + name
 	}
 	col := AccentColor(accent)
-	if col == "" {
+	if col == nil {
 		return glyph + " " + name
 	}
 	return lipgloss.NewStyle().Foreground(col).Render(glyph) + " " + name

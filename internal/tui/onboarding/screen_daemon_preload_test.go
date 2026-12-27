@@ -10,7 +10,7 @@ import (
 // know what `enter` will do.
 func TestDaemonScreen_PreloadedEnabledRendersKeepCurrent(t *testing.T) {
 	m := newDaemonModelWithInitial(true)
-	view := m.View()
+	view := m.View().Content
 	for _, want := range []string{"currently enabled", "keep current"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("preloaded-enabled view missing %q; got:\n%s", want, view)
@@ -20,7 +20,7 @@ func TestDaemonScreen_PreloadedEnabledRendersKeepCurrent(t *testing.T) {
 
 func TestDaemonScreen_PreloadedDisabledRendersKeepCurrent(t *testing.T) {
 	m := newDaemonModelWithInitial(false)
-	view := m.View()
+	view := m.View().Content
 	for _, want := range []string{"currently disabled", "keep current"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("preloaded-disabled view missing %q; got:\n%s", want, view)
@@ -30,7 +30,7 @@ func TestDaemonScreen_PreloadedDisabledRendersKeepCurrent(t *testing.T) {
 
 func TestDaemonScreen_FreshViewLacksPreloadLanguage(t *testing.T) {
 	m := newDaemonModel()
-	view := m.View()
+	view := m.View().Content
 	for _, no := range []string{"currently enabled", "currently disabled", "keep current"} {
 		if strings.Contains(view, no) {
 			t.Errorf("fresh view should not include preload language; found %q in:\n%s", no, view)

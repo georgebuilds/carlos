@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/theme"
@@ -96,7 +96,7 @@ func driveModel(t *testing.T, m *Model, w, h int) *Model {
 	updated, _ = m.Update(tea.WindowSizeMsg{Width: w, Height: h})
 	m = updated.(*Model)
 
-	_ = m.View()
+	_ = m.View().Content
 	return m
 }
 
@@ -125,7 +125,7 @@ func TestRoster_RendersAllStateBadges(t *testing.T) {
 	// virtualization window hiding the tail of the list.
 	m = driveModel(t, m, 160, 80)
 
-	view := m.View()
+	view := m.View().Content
 	for _, s := range states {
 		// Slice 9c: badge format is `[<glyph> <label>]`. Color is
 		// never the sole signal — assert both the unicode shape AND
@@ -176,7 +176,7 @@ func TestFilter_NarrowsRosterLive(t *testing.T) {
 	m = driveModel(t, m, 160, 60)
 
 	// Open filter overlay with `/`.
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "/"})
 	m = updated.(*Model)
 	if m.overlay != overlayFilter {
 		t.Fatalf("filter overlay didn't open: %d", m.overlay)
@@ -198,7 +198,7 @@ func TestFilter_NarrowsRosterLive(t *testing.T) {
 
 	// Clear filter via ESC outside overlay (close overlay first).
 	m.closeOverlay()
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = updated.(*Model)
 	if got := len(m.rosterRows); got != 3 {
 		t.Fatalf("ESC didn't clear filter: %d rows", got)
@@ -288,7 +288,7 @@ func TestHeader_ShowsModeChipWhenReporterWired(t *testing.T) {
 	m := New(src, log, rep)
 	m = driveModel(t, m, 160, 60)
 
-	view := m.View()
+	view := m.View().Content
 	if !strings.Contains(view, "mode=orchestrator") {
 		t.Errorf("header missing 'mode=orchestrator' chip; view:\n%s", view)
 	}
@@ -308,7 +308,7 @@ func TestHeader_SkipsModeChipWithoutReporter(t *testing.T) {
 	m := New(src, log, &recordingDispatcher{})
 	m = driveModel(t, m, 160, 60)
 
-	if view := m.View(); strings.Contains(view, "mode=") {
+	if view := m.View().Content; strings.Contains(view, "mode=") {
 		t.Errorf("plain dispatcher should not surface mode chip; view:\n%s", view)
 	}
 }
@@ -327,13 +327,13 @@ func TestVerbs_TriggerSupervisorCalls(t *testing.T) {
 	m = driveModel(t, m, 160, 60)
 
 	// --- Steer
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'s'}})
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "s"})
 	m = updated.(*Model)
 	if m.overlay != overlaySteer {
 		t.Fatalf("s didn't open steer overlay: %d", m.overlay)
 	}
 	m.input.SetValue("focus on the tests")
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = updated.(*Model)
 	if cmd == nil {
 		t.Fatalf("steer commit returned nil cmd")
@@ -354,12 +354,12 @@ func TestVerbs_TriggerSupervisorCalls(t *testing.T) {
 	}
 
 	// --- Interrupt (open + y)
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'i'}})
+	updated, _ = m.Update(tea.KeyPressMsg{Text: "i"})
 	m = updated.(*Model)
 	if m.overlay != overlayInterruptConfirm {
 		t.Fatalf("i didn't open interrupt overlay: %d", m.overlay)
 	}
-	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	updated, cmd = m.Update(tea.KeyPressMsg{Text: "y"})
 	m = updated.(*Model)
 	if cmd == nil {
 		t.Fatalf("interrupt y returned nil cmd")
@@ -370,12 +370,12 @@ func TestVerbs_TriggerSupervisorCalls(t *testing.T) {
 	}
 
 	// --- Stop (open + y)
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	updated, _ = m.Update(tea.KeyPressMsg{Text: "x"})
 	m = updated.(*Model)
 	if m.overlay != overlayStopConfirm {
 		t.Fatalf("x didn't open stop overlay: %d", m.overlay)
 	}
-	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	updated, cmd = m.Update(tea.KeyPressMsg{Text: "y"})
 	m = updated.(*Model)
 	if cmd == nil {
 		t.Fatalf("stop y returned nil cmd")
@@ -424,14 +424,14 @@ func TestFocus_SwitchesAgentsOnEnter(t *testing.T) {
 	m = driveModel(t, m, 160, 60)
 
 	// Move cursor down to row 1 (second agent).
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "j"})
 	m = updated.(*Model)
 	if m.cursor != 1 {
 		t.Fatalf("cursor after j = %d, want 1", m.cursor)
 	}
 
 	// Enter focuses the selected agent.
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = updated.(*Model)
 
 	got := m.focus.AgentID()
@@ -480,7 +480,7 @@ func TestSparkline_FocusedAgentTokenUsageEvent(t *testing.T) {
 	m = driveModel(t, m, 160, 60)
 
 	// Move cursor to the only row and focus.
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = updated.(*Model)
 
 	// Manually deliver a token_usage event into the focus pane.
@@ -535,7 +535,7 @@ func TestPerf_100Agents_RosterUnder50ms(t *testing.T) {
 
 	start := time.Now()
 	for i := 0; i < 5; i++ {
-		_ = m.View()
+		_ = m.View().Content
 	}
 	avg := time.Since(start) / 5
 	if avg > 50*time.Millisecond {
@@ -550,7 +550,7 @@ func TestTooSmallTerminal(t *testing.T) {
 	m := New(src, nil, nil)
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 60, Height: 20})
 	m = updated.(*Model)
-	view := m.View()
+	view := m.View().Content
 	if !strings.Contains(view, "at least") {
 		t.Errorf("too-small message missing:\n%s", view)
 	}
@@ -637,14 +637,14 @@ func TestSort_KeysShufflesRoster(t *testing.T) {
 	m = updated.(*Model)
 
 	// `1` sorts by id ascending.
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'1'}})
+	updated, _ = m.Update(tea.KeyPressMsg{Text: "1"})
 	m = updated.(*Model)
 	if m.rosterRows[0].row.ID != "aaa" {
 		t.Errorf("sort=id first row = %q, want aaa", m.rosterRows[0].row.ID)
 	}
 
 	// `3` sorts by cost (descending by default since big-cost matters).
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'3'}})
+	updated, _ = m.Update(tea.KeyPressMsg{Text: "3"})
 	m = updated.(*Model)
 	if m.rosterRows[0].row.ID != "aaa" {
 		t.Errorf("sort=cost first row = %q (cost 300), want aaa", m.rosterRows[0].row.ID)
@@ -664,9 +664,9 @@ func TestVerbResult_ConfirmDefaultIsNo(t *testing.T) {
 	m := New(src, log, rec)
 	m = driveModel(t, m, 160, 60)
 
-	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	updated, _ := m.Update(tea.KeyPressMsg{Text: "x"})
 	m = updated.(*Model)
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	updated, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = updated.(*Model)
 	if cmd != nil {
 		_ = cmd()

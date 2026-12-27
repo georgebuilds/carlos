@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/theme"
 )
@@ -31,13 +31,13 @@ func TestPleaseStatus_ToolStartSwitchesActivityLine(t *testing.T) {
 	m := newPleaseStatusModel("add a file", "openrouter", "gemini-3.5-flash", testPleasePalette())
 	m.width = 100
 
-	if !strings.Contains(m.View(), "thinking") {
-		t.Errorf("fresh model should render 'thinking':\n%s", m.View())
+	if !strings.Contains(m.View().Content, "thinking") {
+		t.Errorf("fresh model should render 'thinking':\n%s", m.View().Content)
 	}
 
 	next, _ := m.Update(pleaseToolStartMsg{name: "bash", inputJSON: `{"cmd":"touch x"}`, t: time.Now()})
 	m = next.(pleaseStatusModel)
-	v := m.View()
+	v := m.View().Content
 	if !strings.Contains(v, "bash") {
 		t.Errorf("View should show 'bash' after tool start:\n%s", v)
 	}
@@ -50,8 +50,8 @@ func TestPleaseStatus_ToolStartSwitchesActivityLine(t *testing.T) {
 	if m.toolsDone != 1 {
 		t.Errorf("toolsDone = %d, want 1", m.toolsDone)
 	}
-	if strings.Contains(m.View(), "bash") {
-		t.Errorf("View should not still show 'bash' after done:\n%s", m.View())
+	if strings.Contains(m.View().Content, "bash") {
+		t.Errorf("View should not still show 'bash' after done:\n%s", m.View().Content)
 	}
 }
 
@@ -67,8 +67,8 @@ func TestPleaseStatus_TextDeltaSetsWritingPreview(t *testing.T) {
 	if m.lastTextLine != "last meaningful line" {
 		t.Errorf("lastTextLine = %q, want 'last meaningful line'", m.lastTextLine)
 	}
-	if !strings.Contains(m.View(), "writing") {
-		t.Errorf("View should show 'writing' marker:\n%s", m.View())
+	if !strings.Contains(m.View().Content, "writing") {
+		t.Errorf("View should show 'writing' marker:\n%s", m.View().Content)
 	}
 }
 
@@ -84,8 +84,8 @@ func TestPleaseStatus_DoneSwitchesToCheck(t *testing.T) {
 	if !m.done {
 		t.Error("done flag not set on pleaseDoneMsg")
 	}
-	if !strings.Contains(m.View(), "✓") {
-		t.Errorf("done view should include check glyph:\n%s", m.View())
+	if !strings.Contains(m.View().Content, "✓") {
+		t.Errorf("done view should include check glyph:\n%s", m.View().Content)
 	}
 }
 
@@ -97,7 +97,7 @@ func TestPleaseStatus_DoneWithErrorSwitchesToCross(t *testing.T) {
 
 	next, _ := m.Update(pleaseDoneMsg{errMsg: "provider blew up"})
 	m = next.(pleaseStatusModel)
-	v := m.View()
+	v := m.View().Content
 	if !strings.Contains(v, "✗") {
 		t.Errorf("error done view should include cross glyph:\n%s", v)
 	}

@@ -131,7 +131,7 @@ func TestFocusPane_Scroll_TogglesAutoScroll(t *testing.T) {
 	f.PageDown()
 	f.PageDown()
 	if !f.vp.AtBottom() {
-		t.Fatalf("PageDown chain didn't reach bottom (vp height=%d)", f.vp.Height)
+		t.Fatalf("PageDown chain didn't reach bottom (vp height=%d)", f.vp.Height())
 	}
 	if !f.autoScroll {
 		t.Error("PageDown() at bottom should re-enable autoScroll")
@@ -154,7 +154,7 @@ func TestFocusPane_Resize_NoOpOnSameDims(t *testing.T) {
 	f.Resize(80, 24)
 	f.Resize(80, 24)
 	f.Resize(-1, -1) // clamps to 1x1
-	if f.vp.Width < 1 || f.vp.Height < 1 {
-		t.Errorf("Resize(-1, -1) didn't clamp: %dx%d", f.vp.Width, f.vp.Height)
+	if f.vp.Width() < 1 || f.vp.Height() < 1 {
+		t.Errorf("Resize(-1, -1) didn't clamp: %dx%d", f.vp.Width(), f.vp.Height())
 	}
 }

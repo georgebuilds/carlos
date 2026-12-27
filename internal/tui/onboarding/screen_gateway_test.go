@@ -4,14 +4,14 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestGatewayScreen_DefaultNoEnabledDeclinesAndExits(t *testing.T) {
 	m := newGatewayModel()
 	// Enter on the decide gate is the new default: "set up later" →
 	// gateway stays disabled and the flow lands at done.
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("expected nextScreen cmd on enter")
 	}
@@ -30,7 +30,7 @@ func TestGatewayScreen_DefaultNoEnabledDeclinesAndExits(t *testing.T) {
 // gateway add)".
 func TestGatewayScreen_DecideGateRenders(t *testing.T) {
 	m := newGatewayModel()
-	out := stripStyle(m.View())
+	out := stripStyle(m.View().Content)
 	for _, want := range []string{
 		"set up the gateway?",
 		"[enter]",
@@ -50,7 +50,7 @@ func TestGatewayScreen_DecideGateRenders(t *testing.T) {
 // instead of advancing.
 func TestGatewayScreen_StepThroughNowDropsIntoEnable(t *testing.T) {
 	m := newGatewayModel()
-	next, cmd := m.Update(tea.KeyMsg{Runes: []rune{'n'}, Type: tea.KeyRunes})
+	next, cmd := m.Update(tea.KeyPressMsg{Text: "n"})
 	if cmd != nil {
 		t.Errorf("step through now should NOT advance; want nil cmd")
 	}
@@ -73,7 +73,7 @@ func TestGatewayScreen_ExplicitNoExits(t *testing.T) {
 	// The legacy "enable y/N" prompt now lives behind the decide
 	// gate; tests that exercise it start from gwStageEnable directly.
 	m := NewGatewayStandalone()
-	next, cmd := m.Update(tea.KeyMsg{Runes: []rune{'n'}, Type: tea.KeyRunes})
+	next, cmd := m.Update(tea.KeyPressMsg{Text: "n"})
 	if cmd == nil {
 		t.Fatal("expected nextScreen cmd")
 	}
@@ -84,7 +84,7 @@ func TestGatewayScreen_ExplicitNoExits(t *testing.T) {
 
 func TestGatewayScreen_YesAdvancesToChannelPicker(t *testing.T) {
 	m := NewGatewayStandalone()
-	next, cmd := m.Update(tea.KeyMsg{Runes: []rune{'y'}, Type: tea.KeyRunes})
+	next, cmd := m.Update(tea.KeyPressMsg{Text: "y"})
 	if cmd != nil {
 		t.Error("y should NOT yet exit; we need channel selection next")
 	}
@@ -99,7 +99,7 @@ func TestGatewayScreen_NoneChannelChoiceExits(t *testing.T) {
 	m.stage = gwStageChannels
 	m.enabled = true
 	m.choice = 0 // None
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("expected nextScreen on None+enter")
 	}
@@ -117,7 +117,7 @@ func TestGatewayScreen_NtfyFullFlow(t *testing.T) {
 	m.stage = gwStageChannels
 	m.enabled = true
 	m.choice = 1 // ntfy only
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd != nil {
 		t.Fatal("channel select should advance internally, not exit")
 	}
@@ -130,7 +130,7 @@ func TestGatewayScreen_NtfyFullFlow(t *testing.T) {
 	}
 	// Advance through server → topic → key.
 	for range 3 {
-		next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		m = next.(gatewayModel)
 		if cmd != nil {
 			break
@@ -157,7 +157,7 @@ func TestGatewayScreen_NtfyEmptyTopicWarns(t *testing.T) {
 	m.ntfyField = ntfyFieldTopic
 	m.ntfyServer = "https://ntfy.sh"
 	m.input.SetValue("")
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd != nil {
 		t.Error("empty topic should not advance")
 	}
@@ -172,7 +172,7 @@ func TestGatewayScreen_NtfyShortKeyWarns(t *testing.T) {
 	m.stage = gwStageNtfy
 	m.ntfyField = ntfyFieldSigningKey
 	m.input.SetValue("tooshort")
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd != nil {
 		t.Error("short key should not advance")
 	}
@@ -186,13 +186,13 @@ func TestGatewayScreen_TelegramFullFlow(t *testing.T) {
 	m.stage = gwStageChannels
 	m.enabled = true
 	m.choice = 2 // telegram only
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(gatewayModel)
 	if m.stage != gwStageTelegram || m.tgField != tgFieldBotToken {
 		t.Fatalf("stage: %v field: %v", m.stage, m.tgField)
 	}
 	// Default value (env: indirection) is already in the input.
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(gatewayModel)
 	if cmd != nil {
 		t.Fatal("bot token submit should advance to chat_id, not exit")
@@ -202,7 +202,7 @@ func TestGatewayScreen_TelegramFullFlow(t *testing.T) {
 	}
 	// Empty chat_id rejected.
 	m.input.SetValue("")
-	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(gatewayModel)
 	if cmd != nil {
 		t.Error("empty chat_id should not advance")
@@ -212,14 +212,14 @@ func TestGatewayScreen_TelegramFullFlow(t *testing.T) {
 	}
 	// Non-numeric chat_id rejected.
 	m.input.SetValue("abc")
-	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(gatewayModel)
 	if cmd != nil {
 		t.Error("non-numeric chat_id should not advance")
 	}
 	// Valid numeric chat_id submits.
 	m.input.SetValue("123456789")
-	next, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("valid chat_id should advance")
 	}
@@ -237,7 +237,7 @@ func TestGatewayScreen_BothChannelsWalkBoth(t *testing.T) {
 	m.stage = gwStageChannels
 	m.enabled = true
 	m.choice = 3 // both
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	m = next.(gatewayModel)
 	if !m.pickNtfy || !m.pickTelegram {
 		t.Errorf("both should select both: ntfy=%v telegram=%v", m.pickNtfy, m.pickTelegram)
@@ -247,7 +247,7 @@ func TestGatewayScreen_BothChannelsWalkBoth(t *testing.T) {
 	}
 	// Walk through ntfy.
 	for range 3 {
-		next, _ = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+		next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 		m = next.(gatewayModel)
 	}
 	// Should now be in telegram stage, not exited.
@@ -261,20 +261,20 @@ func TestGatewayScreen_ChannelArrowKeys(t *testing.T) {
 	m.stage = gwStageChannels
 	m.choice = 0
 	for _, k := range []string{"down", "down", "down"} {
-		next, _ := m.Update(tea.KeyMsg{Runes: []rune(k), Type: tea.KeyRunes})
+		next, _ := m.Update(tea.KeyPressMsg{Text: k})
 		m = next.(gatewayModel)
 	}
 	// down works via key strings — but our Update uses k.String() which
 	// for KeyRunes wouldn't be "down". Let's instead use KeyDown.
 	m.choice = 0
 	for range 3 {
-		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyDown})
+		next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 		m = next.(gatewayModel)
 	}
 	if m.choice != 3 {
 		t.Errorf("after 3 downs choice should be 3, got %d", m.choice)
 	}
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	m = next.(gatewayModel)
 	if m.choice != 2 {
 		t.Errorf("up: want 2 got %d", m.choice)

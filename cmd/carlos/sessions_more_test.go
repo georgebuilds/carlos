@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/theme"
@@ -96,7 +96,7 @@ func TestSessionPickerModel_UpdateWindowSize(t *testing.T) {
 func TestSessionPickerModel_UpdateEscCancels(t *testing.T) {
 	sessions := []agent.Session{{ID: "a", Title: "x"}}
 	m := newSessionPickerModel(sessions, theme.Palette{})
-	upd, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	upd, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if cmd == nil {
 		t.Error("esc should return Quit cmd")
 	}
@@ -108,7 +108,7 @@ func TestSessionPickerModel_UpdateEscCancels(t *testing.T) {
 func TestSessionPickerModel_UpdateQCancels(t *testing.T) {
 	sessions := []agent.Session{{ID: "a", Title: "x"}}
 	m := newSessionPickerModel(sessions, theme.Palette{})
-	upd, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	upd, cmd := m.Update(tea.KeyPressMsg{Text: "q"})
 	if cmd == nil {
 		t.Error("q should return Quit cmd")
 	}
@@ -125,37 +125,37 @@ func TestSessionPickerModel_UpdateUpDown(t *testing.T) {
 	}
 	m := newSessionPickerModel(sessions, theme.Palette{})
 	// Down to 1.
-	upd, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}})
+	upd, _ := m.Update(tea.KeyPressMsg{Text: "j"})
 	m = upd.(sessionPickerModel)
 	if m.cursor != 1 {
 		t.Errorf("j: cursor = %d want 1", m.cursor)
 	}
 	// Down to 2.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	upd, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = upd.(sessionPickerModel)
 	if m.cursor != 2 {
 		t.Errorf("down: cursor = %d want 2", m.cursor)
 	}
 	// Overshoot -- clamp.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	upd, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	m = upd.(sessionPickerModel)
 	if m.cursor != 2 {
 		t.Errorf("down overshoot: cursor = %d want 2", m.cursor)
 	}
 	// Up to 1.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	upd, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	m = upd.(sessionPickerModel)
 	if m.cursor != 1 {
 		t.Errorf("up: cursor = %d want 1", m.cursor)
 	}
 	// Up via 'k'.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'k'}})
+	upd, _ = m.Update(tea.KeyPressMsg{Text: "k"})
 	m = upd.(sessionPickerModel)
 	if m.cursor != 0 {
 		t.Errorf("k: cursor = %d want 0", m.cursor)
 	}
 	// Up at top -- clamp.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	upd, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	m = upd.(sessionPickerModel)
 	if m.cursor != 0 {
 		t.Errorf("up at top: cursor = %d want 0", m.cursor)
@@ -170,13 +170,13 @@ func TestSessionPickerModel_UpdateHomeEnd(t *testing.T) {
 	}
 	m := newSessionPickerModel(sessions, theme.Palette{})
 	// G jumps to end.
-	upd, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'G'}})
+	upd, _ := m.Update(tea.KeyPressMsg{Text: "G"})
 	m = upd.(sessionPickerModel)
 	if m.cursor != 2 {
 		t.Errorf("G: cursor = %d want 2", m.cursor)
 	}
 	// g jumps to top.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'g'}})
+	upd, _ = m.Update(tea.KeyPressMsg{Text: "g"})
 	m = upd.(sessionPickerModel)
 	if m.cursor != 0 {
 		t.Errorf("g: cursor = %d want 0", m.cursor)
@@ -186,7 +186,7 @@ func TestSessionPickerModel_UpdateHomeEnd(t *testing.T) {
 func TestSessionPickerModel_UpdateSlashEntersFilter(t *testing.T) {
 	sessions := []agent.Session{{ID: "a", Title: "x"}}
 	m := newSessionPickerModel(sessions, theme.Palette{})
-	upd, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	upd, _ := m.Update(tea.KeyPressMsg{Text: "/"})
 	m = upd.(sessionPickerModel)
 	if !m.filterMode {
 		t.Error("'/' should enter filter mode")
@@ -197,7 +197,7 @@ func TestSessionPickerModel_UpdateEnterCommits(t *testing.T) {
 	sessions := []agent.Session{{ID: "01H", Title: "a"}, {ID: "02H", Title: "b"}}
 	m := newSessionPickerModel(sessions, theme.Palette{})
 	m.cursor = 1
-	upd, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	upd, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Error("enter should return Quit cmd")
 	}
@@ -214,13 +214,13 @@ func TestSessionPickerModel_FilterModeTypeChars(t *testing.T) {
 	}
 	m := newSessionPickerModel(sessions, theme.Palette{})
 	// Enter filter mode.
-	upd, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	upd, _ := m.Update(tea.KeyPressMsg{Text: "/"})
 	m = upd.(sessionPickerModel)
 	if !m.filterMode {
 		t.Fatal("should be in filter mode")
 	}
 	// Type 'a' -- both rows match.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	upd, _ = m.Update(tea.KeyPressMsg{Text: "a"})
 	m = upd.(sessionPickerModel)
 	if m.filter != "a" {
 		t.Errorf("filter = %q", m.filter)
@@ -229,7 +229,7 @@ func TestSessionPickerModel_FilterModeTypeChars(t *testing.T) {
 		t.Errorf("filtered = %v", m.filtered)
 	}
 	// Type 'l' -- only alpha matches.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}})
+	upd, _ = m.Update(tea.KeyPressMsg{Text: "l"})
 	m = upd.(sessionPickerModel)
 	if m.filter != "al" {
 		t.Errorf("filter = %q want al", m.filter)
@@ -238,19 +238,19 @@ func TestSessionPickerModel_FilterModeTypeChars(t *testing.T) {
 		t.Errorf("filtered = %v want 1", m.filtered)
 	}
 	// Backspace removes one char.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	upd, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	m = upd.(sessionPickerModel)
 	if m.filter != "a" {
 		t.Errorf("after backspace filter = %q want a", m.filter)
 	}
 	// Space adds a space.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	upd, _ = m.Update(tea.KeyPressMsg{Code: tea.KeySpace, Text: " "})
 	m = upd.(sessionPickerModel)
 	if m.filter != "a " {
 		t.Errorf("after space filter = %q want 'a '", m.filter)
 	}
 	// Esc exits filter mode without clearing.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	upd, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = upd.(sessionPickerModel)
 	if m.filterMode {
 		t.Error("esc should exit filter mode")
@@ -262,10 +262,10 @@ func TestSessionPickerModel_FilterModeTypeChars(t *testing.T) {
 
 func TestSessionPickerModel_FilterModeBackspaceAtEmpty(t *testing.T) {
 	m := newSessionPickerModel([]agent.Session{{ID: "a"}}, theme.Palette{})
-	upd, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	upd, _ := m.Update(tea.KeyPressMsg{Text: "/"})
 	m = upd.(sessionPickerModel)
 	// Backspace at empty filter is a no-op.
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+	upd, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyBackspace})
 	m = upd.(sessionPickerModel)
 	if m.filter != "" {
 		t.Errorf("filter should stay empty; got %q", m.filter)
@@ -275,13 +275,13 @@ func TestSessionPickerModel_FilterModeBackspaceAtEmpty(t *testing.T) {
 func TestSessionPickerModel_FilterModeEnterCommits(t *testing.T) {
 	sessions := []agent.Session{{ID: "01H", Title: "alpha"}, {ID: "02H", Title: "beta"}}
 	m := newSessionPickerModel(sessions, theme.Palette{})
-	upd, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'/'}})
+	upd, _ := m.Update(tea.KeyPressMsg{Text: "/"})
 	m = upd.(sessionPickerModel)
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}})
+	upd, _ = m.Update(tea.KeyPressMsg{Text: "a"})
 	m = upd.(sessionPickerModel)
-	upd, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'l'}})
+	upd, _ = m.Update(tea.KeyPressMsg{Text: "l"})
 	m = upd.(sessionPickerModel)
-	upd, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	upd, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Error("enter in filter mode should commit")
 	}
@@ -388,7 +388,7 @@ func TestSessionPickerModel_ViewZeroDimensionsFallback(t *testing.T) {
 	sessions := []agent.Session{{ID: "01", Title: "alpha"}}
 	m := newSessionPickerModel(sessions, theme.Palette{})
 	// Both default to 0.
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "Resume") {
 		t.Errorf("expected header: %s", out)
 	}
@@ -405,7 +405,7 @@ func TestSessionPickerModel_ViewWithFilterModeAndMatches(t *testing.T) {
 	m.filterMode = true
 	m.filter = "al"
 	m.refilter()
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "filter:") {
 		t.Errorf("expected filter row in view: %s", out)
 	}
@@ -423,7 +423,7 @@ func TestSessionPickerModel_ViewNoMatches(t *testing.T) {
 	m.height = 30
 	m.filter = "no-such-thing"
 	m.refilter()
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "no matches") {
 		t.Errorf("expected 'no matches' in view: %s", out)
 	}
@@ -433,7 +433,7 @@ func TestSessionPickerModel_FilterModeUnknownKeyIsNoop(t *testing.T) {
 	m := newSessionPickerModel([]agent.Session{{ID: "a"}}, theme.Palette{})
 	m.filterMode = true
 	// KeyTab is not handled in filter mode -- exercises the fallthrough.
-	upd, cmd := m.Update(tea.KeyMsg{Type: tea.KeyTab})
+	upd, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyTab})
 	if cmd != nil {
 		t.Errorf("unhandled filter key should not return a cmd; got %T", cmd)
 	}
@@ -458,7 +458,7 @@ func TestSessionPickerModel_UpdateUnknownMsgIsNoop(t *testing.T) {
 func TestSessionPickerModel_UpdateUnknownKeyIsNoop(t *testing.T) {
 	m := newSessionPickerModel([]agent.Session{{ID: "a"}}, theme.Palette{})
 	// 'z' is not in any case -- hits the silent fallthrough.
-	upd, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'z'}})
+	upd, cmd := m.Update(tea.KeyPressMsg{Text: "z"})
 	if cmd != nil {
 		t.Errorf("unknown key should not return a cmd; got %T", cmd)
 	}

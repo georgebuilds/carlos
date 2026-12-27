@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/research"
 	"github.com/georgebuilds/carlos/internal/theme"
@@ -48,7 +48,7 @@ func TestResearchStatusModel_TickAfterDoneStopsLoop(t *testing.T) {
 
 func TestResearchStatusModel_UnknownKeyIsNoop(t *testing.T) {
 	m := newResearchStatusModel("q", theme.Palette{})
-	upd, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'x'}})
+	upd, cmd := m.Update(tea.KeyPressMsg{Text: "x"})
 	if cmd != nil {
 		t.Error("unknown key should be a no-op")
 	}
@@ -60,7 +60,7 @@ func TestResearchStatusModel_UnknownKeyIsNoop(t *testing.T) {
 func TestResearchStatusModel_ViewNarrowWidthClamps(t *testing.T) {
 	m := newResearchStatusModel("q", theme.Palette{})
 	m.width = 30 // forces boxW < 50 → clamped to 50
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "researching") {
 		t.Errorf("narrow view should still render headline: %s", out)
 	}
@@ -69,7 +69,7 @@ func TestResearchStatusModel_ViewNarrowWidthClamps(t *testing.T) {
 func TestResearchStatusModel_ViewZeroWidthFallback(t *testing.T) {
 	m := newResearchStatusModel("q", theme.Palette{})
 	// width == 0 hits the w <= 0 branch (assigns w = 90).
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "researching") {
 		t.Errorf("zero-width view: %s", out)
 	}
@@ -78,7 +78,7 @@ func TestResearchStatusModel_ViewZeroWidthFallback(t *testing.T) {
 func TestResearchStatusModel_ViewWideWidthCaps(t *testing.T) {
 	m := newResearchStatusModel("q", theme.Palette{})
 	m.width = 200 // > 100, gets capped to 100
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "researching") {
 		t.Errorf("wide view: %s", out)
 	}
@@ -90,7 +90,7 @@ func TestResearchStatusModel_ViewWithCurrentPhase(t *testing.T) {
 	// Inject a running phase so the line 2 "current phase" branch fires.
 	upd, _ := m.Update(researchPhaseStartMsg{phase: "search", t: time.Now()})
 	m = upd.(researchStatusModel)
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "search") {
 		t.Errorf("expected current phase in view: %s", out)
 	}
@@ -100,7 +100,7 @@ func TestResearchStatusModel_ViewWhenDone(t *testing.T) {
 	m := newResearchStatusModel("q", theme.Palette{})
 	m.width = 80
 	m.done = true
-	out := m.View()
+	out := m.View().Content
 	if !strings.Contains(out, "done") || !strings.Contains(out, "rendering") {
 		t.Errorf("done view should mention rendering report: %s", out)
 	}

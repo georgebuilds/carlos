@@ -29,8 +29,8 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/research"
 )
@@ -72,7 +72,7 @@ func (o *preflightOverlay) ID() OverlayID             { return OverlayPreflight 
 func (o *preflightOverlay) Priority() OverlayPriority { return PriorityModal }
 func (o *preflightOverlay) Active(_ *Model) bool      { return o.mode != preflightOff || o.awaiting }
 
-func (o *preflightOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+func (o *preflightOverlay) HandleKey(m *Model, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	_, cmd, handled := m.handlePreflightKey(msg)
 	return cmd, handled
 }
@@ -303,7 +303,7 @@ func (m *Model) resetPreflight() {
 // quit path stays reachable, mirroring the other overlays. While a
 // model call is in flight (awaiting) every key except ctrl+c
 // is swallowed so stray input never leaks into the next stage.
-func (m *Model) handlePreflightKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+func (m *Model) handlePreflightKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	if msg.String() == "ctrl+c" {
 		return m, nil, false
 	}
@@ -329,7 +329,7 @@ func (m *Model) handlePreflightKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 // skips the question) and advances; after the last question it requests
 // the brief. All other keys feed the textarea so the user can type the
 // answer.
-func (m *Model) handleClarifyKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+func (m *Model) handleClarifyKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	if msg.String() == "enter" {
 		answer := strings.TrimSpace(m.ta.Value())
 		m.preflightOv.answers = append(m.preflightOv.answers, answer)
@@ -351,7 +351,7 @@ func (m *Model) handleClarifyKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
 // and launches research with the edited brief; an empty brief is
 // refused with a status nudge rather than launching a blank run. All
 // other keys feed the textarea.
-func (m *Model) handleBriefKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+func (m *Model) handleBriefKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	if msg.String() == "enter" {
 		brief := strings.TrimSpace(m.ta.Value())
 		if brief == "" {

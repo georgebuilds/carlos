@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 )
@@ -17,7 +17,7 @@ func TestHosted_EscAndQEmitCloseManageMsg(t *testing.T) {
 	m = driveModel(t, m, 120, 30)
 
 	// Footer advertises hosted back + open hints.
-	view := m.View()
+	view := m.View().Content
 	if !strings.Contains(view, "back") || !strings.Contains(view, "open") {
 		t.Errorf("hosted footer missing back/open hints:\n%s", view)
 	}
@@ -25,7 +25,7 @@ func TestHosted_EscAndQEmitCloseManageMsg(t *testing.T) {
 	// Active filter consumes the first ESC; second ESC emits CloseManageMsg.
 	m.filter.Query = "root"
 	m.rebuildRoster()
-	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	updated, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = updated.(*Model)
 	if m.filter.Active() {
 		t.Fatal("first esc should clear active filter")
@@ -34,7 +34,7 @@ func TestHosted_EscAndQEmitCloseManageMsg(t *testing.T) {
 		t.Fatal("clearing filter should not emit CloseManageMsg")
 	}
 
-	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	updated, cmd = m.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	m = updated.(*Model)
 	if cmd == nil {
 		t.Fatal("esc without filter in hosted mode should emit CloseManageMsg")
@@ -48,7 +48,7 @@ func TestHosted_EscAndQEmitCloseManageMsg(t *testing.T) {
 	}
 
 	// q in roster emits CloseManageMsg.
-	_, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	_, cmd = m.Update(tea.KeyPressMsg{Text: "q"})
 	if cmd == nil {
 		t.Fatal("hosted q should emit CloseManageMsg")
 	}
@@ -62,12 +62,12 @@ func TestHosted_EscAndQEmitCloseManageMsg(t *testing.T) {
 		nil,
 	)
 	m2 = driveModel(t, m2, 120, 30)
-	updated, _ = m2.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'A'}})
+	updated, _ = m2.Update(tea.KeyPressMsg{Text: "A"})
 	m2 = updated.(*Model)
-	if !strings.Contains(m2.View(), "back") {
+	if !strings.Contains(m2.View().Content, "back") {
 		t.Errorf("hosted approvals footer missing back hint")
 	}
-	_, cmd = m2.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	_, cmd = m2.Update(tea.KeyPressMsg{Text: "q"})
 	if cmd == nil || m2.Quitting() {
 		t.Fatalf("hosted approvals q failed: cmd=%v quitting=%v", cmd != nil, m2.Quitting())
 	}
@@ -88,7 +88,7 @@ func TestHosted_OpenKeyEmitsTargetRootSession(t *testing.T) {
 	m = driveModel(t, m, 120, 30)
 
 	// Cursor starts on index 0 (root or child); either way RootID is rootID.
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+	_, cmd := m.Update(tea.KeyPressMsg{Text: "o"})
 	if cmd == nil {
 		t.Fatal("expected cmd on 'o' in hosted mode")
 	}
@@ -102,14 +102,14 @@ func TestHosted_OpenKeyEmitsTargetRootSession(t *testing.T) {
 	// Standalone (non-hosted) 'o' is a no-op; hosted row with empty RootID falls back to ID.
 	standalone := New(NewSQLiteSnapshotSource(log), log, nil)
 	standalone = driveModel(t, standalone, 120, 30)
-	if _, cmd := standalone.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}}); cmd != nil {
+	if _, cmd := standalone.Update(tea.KeyPressMsg{Text: "o"}); cmd != nil {
 		t.Fatal("non-hosted 'o' must return nil cmd")
 	}
 
 	mEmptyRoot := New(staticSnapshotRows([]agent.AgentRow{{ID: "only-id", State: agent.StateRunning}}), log, nil).WithHosted()
 	mEmptyRoot = driveModel(t, mEmptyRoot, 60, 20)
-	_ = mEmptyRoot.View() // narrow footer gap clamp in roster view
-	_, cmd = mEmptyRoot.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'o'}})
+	_ = mEmptyRoot.View().Content // narrow footer gap clamp in roster view
+	_, cmd = mEmptyRoot.Update(tea.KeyPressMsg{Text: "o"})
 	if cmd == nil {
 		t.Fatal("expected cmd on 'o' with empty RootID")
 	}
@@ -123,8 +123,8 @@ func TestHosted_OpenKeyEmitsTargetRootSession(t *testing.T) {
 		nil,
 	)
 	mNarrowApp = driveModel(t, mNarrowApp, 60, 20)
-	_, _ = mNarrowApp.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'A'}})
-	_ = mNarrowApp.View()
+	_, _ = mNarrowApp.Update(tea.KeyPressMsg{Text: "A"})
+	_ = mNarrowApp.View().Content
 }
 
 type staticSnapshotRows []agent.AgentRow
@@ -141,7 +141,7 @@ func TestHosted_PauseStopsTicksAndCancelsLateFocusSub(t *testing.T) {
 	m = driveModel(t, m, 120, 30)
 
 	// Focus the agent before Pause().
-	_, focusCmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, focusCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if focusCmd == nil || m.focus.AgentID() != agentID {
 		t.Fatalf("expected focus on %q, got %q", agentID, m.focus.AgentID())
 	}
@@ -178,7 +178,7 @@ func TestHosted_PauseStopsTicksAndCancelsLateFocusSub(t *testing.T) {
 	if initCmd := m.Init(); initCmd == nil {
 		t.Fatal("re-Init() should return commands")
 	}
-	_, refocusCmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, refocusCmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if refocusCmd == nil || m.focus.AgentID() != agentID {
 		t.Fatalf("re-focusing %q after Pause() did not re-subscribe (cmd=%v focus=%q)", agentID, refocusCmd != nil, m.focus.AgentID())
 	}

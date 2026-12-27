@@ -4,14 +4,14 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // TestGatewayView_EnableStageRenders covers the legacy enable prompt's
 // View body (reached via the decide gate's [n] path).
 func TestGatewayView_EnableStageRenders(t *testing.T) {
 	m := NewGatewayStandalone() // seeded at gwStageEnable
-	out := stripStyle(m.View())
+	out := stripStyle(m.View().Content)
 	for _, want := range []string{"Enable the gateway?", "[y/N]", "daemon"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("enable-stage view missing %q; got:\n%s", want, out)
@@ -25,7 +25,7 @@ func TestGatewayView_ChannelsStageRendersAllOptions(t *testing.T) {
 	m := newGatewayModel()
 	m.stage = gwStageChannels
 	m.choice = 2 // Telegram only highlighted
-	out := stripStyle(m.View())
+	out := stripStyle(m.View().Content)
 	for _, want := range []string{"None", "ntfy only", "Telegram only", "Both", "1-4 to pick"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("channels view missing %q; got:\n%s", want, out)
@@ -52,7 +52,7 @@ func TestGatewayView_NtfyStageRendersEachField(t *testing.T) {
 		m := newGatewayModel()
 		m.stage = gwStageNtfy
 		m.ntfyField = c.field
-		out := stripStyle(m.View())
+		out := stripStyle(m.View().Content)
 		if !strings.Contains(out, "ntfy configuration") {
 			t.Errorf("field %v: missing ntfy header", c.field)
 		}
@@ -69,7 +69,7 @@ func TestGatewayView_NtfyStageShowsWarn(t *testing.T) {
 	m.stage = gwStageNtfy
 	m.ntfyField = ntfyFieldTopic
 	m.warn = "topic cannot be empty"
-	out := stripStyle(m.View())
+	out := stripStyle(m.View().Content)
 	if !strings.Contains(out, "topic cannot be empty") {
 		t.Errorf("ntfy view should render warn; got:\n%s", out)
 	}
@@ -89,7 +89,7 @@ func TestGatewayView_TelegramStageRendersEachField(t *testing.T) {
 		m := newGatewayModel()
 		m.stage = gwStageTelegram
 		m.tgField = c.field
-		out := stripStyle(m.View())
+		out := stripStyle(m.View().Content)
 		if !strings.Contains(out, "Telegram configuration") {
 			t.Errorf("field %v: missing telegram header", c.field)
 		}
@@ -106,7 +106,7 @@ func TestGatewayView_TelegramStageShowsWarn(t *testing.T) {
 	m.stage = gwStageTelegram
 	m.tgField = tgFieldChatID
 	m.warn = "chat_id required"
-	out := stripStyle(m.View())
+	out := stripStyle(m.View().Content)
 	if !strings.Contains(out, "chat_id required") {
 		t.Errorf("telegram view should render warn; got:\n%s", out)
 	}
@@ -119,7 +119,7 @@ func TestGatewayUpdate_ChannelsNumberKeys(t *testing.T) {
 	for key, want := range cases {
 		m := newGatewayModel()
 		m.stage = gwStageChannels
-		next, _ := m.Update(tea.KeyMsg{Runes: []rune(key), Type: tea.KeyRunes})
+		next, _ := m.Update(tea.KeyPressMsg{Text: key})
 		if got := next.(gatewayModel).choice; got != want {
 			t.Errorf("key %q: choice = %d want %d", key, got, want)
 		}
@@ -133,13 +133,13 @@ func TestGatewayUpdate_ChannelsArrowClamps(t *testing.T) {
 	m.stage = gwStageChannels
 	m.choice = 0
 	// Up from the top is a no-op (clamped at 0).
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyUp})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyUp})
 	if got := next.(gatewayModel).choice; got != 0 {
 		t.Errorf("up at top should clamp to 0; got %d", got)
 	}
 	// Down past the bottom (choice 3) is a no-op.
 	m.choice = 3
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyDown})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyDown})
 	if got := next.(gatewayModel).choice; got != 3 {
 		t.Errorf("down at bottom should clamp to 3; got %d", got)
 	}
@@ -149,7 +149,7 @@ func TestGatewayUpdate_ChannelsArrowClamps(t *testing.T) {
 // decide-gate key match (uppercase N should also drop into enable).
 func TestGatewayUpdate_DecideGateUppercaseN(t *testing.T) {
 	m := newGatewayModel()
-	next, cmd := m.Update(tea.KeyMsg{Runes: []rune{'N'}, Type: tea.KeyRunes})
+	next, cmd := m.Update(tea.KeyPressMsg{Text: "N"})
 	if cmd != nil {
 		t.Error("uppercase N on decide gate should not advance")
 	}
@@ -162,7 +162,7 @@ func TestGatewayUpdate_DecideGateUppercaseN(t *testing.T) {
 // the decide gate (distinct from [enter]).
 func TestGatewayUpdate_DecideGateL(t *testing.T) {
 	m := newGatewayModel()
-	next, cmd := m.Update(tea.KeyMsg{Runes: []rune{'l'}, Type: tea.KeyRunes})
+	next, cmd := m.Update(tea.KeyPressMsg{Text: "l"})
 	if cmd == nil {
 		t.Fatal("[l] on decide gate should advance (set up later)")
 	}
@@ -181,7 +181,7 @@ func TestGatewayUpdate_NtfyServerInputRouting(t *testing.T) {
 	m.seedForCurrentField("")
 	m.input.SetValue("")
 	// Type a character; it should land in the input value.
-	next, _ := m.Update(tea.KeyMsg{Runes: []rune{'x'}, Type: tea.KeyRunes})
+	next, _ := m.Update(tea.KeyPressMsg{Text: "x"})
 	if got := next.(gatewayModel).input.Value(); got != "x" {
 		t.Errorf("typed rune should route to textinput; value = %q", got)
 	}
@@ -194,7 +194,7 @@ func TestGatewayUpdate_NtfyServerEmptyDefaults(t *testing.T) {
 	m.stage = gwStageNtfy
 	m.ntfyField = ntfyFieldServer
 	m.input.SetValue("")
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	mm := next.(gatewayModel)
 	if mm.ntfyServer != "https://ntfy.sh" {
 		t.Errorf("empty server should default to https://ntfy.sh; got %q", mm.ntfyServer)
@@ -211,7 +211,7 @@ func TestGatewayUpdate_TelegramBotTokenEmptyWarns(t *testing.T) {
 	m.stage = gwStageTelegram
 	m.tgField = tgFieldBotToken
 	m.input.SetValue("")
-	next, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	next, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd != nil {
 		t.Error("empty bot token should not advance")
 	}

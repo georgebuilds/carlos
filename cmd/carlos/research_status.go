@@ -36,8 +36,8 @@ import (
 	"strings"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/research"
 	"github.com/georgebuilds/carlos/internal/theme"
@@ -220,7 +220,7 @@ func (m researchStatusModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case researchDoneMsg:
 		m.done = true
 		return m, tea.Quit
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		if msg.String() == "ctrl+c" {
 			m.done = true
 			return m, tea.Quit
@@ -229,7 +229,12 @@ func (m researchStatusModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-func (m researchStatusModel) View() string {
+func (m researchStatusModel) View() tea.View {
+	view := tea.NewView(m.renderView())
+	return view
+}
+
+func (m researchStatusModel) renderView() string {
 	w := m.width
 	if w <= 0 {
 		w = 90

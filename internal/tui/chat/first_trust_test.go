@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/workspace"
 )
@@ -80,7 +80,7 @@ func TestHandleFirstTrustKey_YTrustsAndDismisses(t *testing.T) {
 	if !m.firstTrustOv.active {
 		t.Fatal("prompt should be open before key")
 	}
-	cmd, consumed := m.firstTrustOv.HandleKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	cmd, consumed := m.firstTrustOv.HandleKey(m, tea.KeyPressMsg{Text: "y"})
 	if !consumed {
 		t.Error("y should be consumed")
 	}
@@ -102,7 +102,7 @@ func TestHandleFirstTrustKey_NDismissesWithoutTrusting(t *testing.T) {
 	}
 	m := newTrustModelInDir(t, dir)
 	m.initFirstTrustPrompt()
-	if _, consumed := m.firstTrustOv.HandleKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'n'}}); !consumed {
+	if _, consumed := m.firstTrustOv.HandleKey(m, tea.KeyPressMsg{Text: "n"}); !consumed {
 		t.Error("n should be consumed")
 	}
 	if m.workspace.IsTrusted() {
@@ -120,7 +120,7 @@ func TestHandleFirstTrustKey_EscDismisses(t *testing.T) {
 	}
 	m := newTrustModelInDir(t, dir)
 	m.initFirstTrustPrompt()
-	if _, consumed := m.firstTrustOv.HandleKey(m, tea.KeyMsg{Type: tea.KeyEsc}); !consumed {
+	if _, consumed := m.firstTrustOv.HandleKey(m, tea.KeyPressMsg{Code: tea.KeyEsc}); !consumed {
 		t.Error("esc should be consumed")
 	}
 	if !m.firstTrustOv.dismissed {
@@ -135,7 +135,7 @@ func TestHandleFirstTrustKey_UnrelatedKeyPassesThrough(t *testing.T) {
 	}
 	m := newTrustModelInDir(t, dir)
 	m.initFirstTrustPrompt()
-	if _, consumed := m.firstTrustOv.HandleKey(m, tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}}); consumed {
+	if _, consumed := m.firstTrustOv.HandleKey(m, tea.KeyPressMsg{Text: "a"}); consumed {
 		t.Error("unrelated key should not be consumed")
 	}
 	if !m.firstTrustOv.active {

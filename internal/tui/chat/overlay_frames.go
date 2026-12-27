@@ -29,8 +29,8 @@ import (
 	"fmt"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/frame"
 )
@@ -242,7 +242,7 @@ func renderSwitcherTile(name, activeGlyph string, isActive, isFocused bool, acti
 
 	accentName := name
 	col := frame.AccentColor(accentName)
-	if col == "" {
+	if col == nil {
 		col = colorAccent
 	}
 
@@ -395,7 +395,7 @@ func (o *frameSwitcherOverlay) ID() OverlayID             { return OverlayFrameS
 func (o *frameSwitcherOverlay) Priority() OverlayPriority { return PriorityModal }
 func (o *frameSwitcherOverlay) Active(_ *Model) bool      { return o.active }
 
-func (o *frameSwitcherOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+func (o *frameSwitcherOverlay) HandleKey(m *Model, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	_, cmd, handled := m.handleFrameSwitcherKey(msg)
 	return cmd, handled
 }
@@ -415,7 +415,7 @@ func (o *frameSwitcherOverlay) Close(m *Model) tea.Cmd {
 // handleFrameSwitcherKey routes one key while the takeover is open.
 // Returns (newModel, cmd, handled). When handled=false the caller
 // falls through to the normal Update routing (only ctrl+c today).
-func (m *Model) handleFrameSwitcherKey(msg tea.KeyMsg) (tea.Model, tea.Cmd, bool) {
+func (m *Model) handleFrameSwitcherKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd, bool) {
 	switch msg.String() {
 	case "ctrl+c":
 		return m, nil, false

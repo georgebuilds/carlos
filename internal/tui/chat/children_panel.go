@@ -2,10 +2,11 @@ package chat
 
 import (
 	"fmt"
+	"image/color"
 	"strings"
 	"time"
 
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 )
@@ -318,7 +319,7 @@ func childStateGlyph(s agent.State) string {
 	}
 }
 
-func childStateColor(s agent.State) lipgloss.Color {
+func childStateColor(s agent.State) color.Color {
 	switch s {
 	case agent.StateAwaitingInput, agent.StateBlocked, agent.StateOrphaned, agent.StateFailed:
 		return colorWarn

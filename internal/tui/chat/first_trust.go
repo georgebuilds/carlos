@@ -19,8 +19,8 @@ import (
 	"os"
 	"path/filepath"
 
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 )
 
 // projectMarkers are the directory entries that, when present, make a
@@ -75,7 +75,7 @@ func (o *firstTrustOverlay) ID() OverlayID             { return OverlayFirstTrus
 func (o *firstTrustOverlay) Priority() OverlayPriority { return PriorityLow }
 func (o *firstTrustOverlay) Active(_ *Model) bool      { return o.active }
 
-func (o *firstTrustOverlay) HandleKey(m *Model, msg tea.KeyMsg) (tea.Cmd, bool) {
+func (o *firstTrustOverlay) HandleKey(m *Model, msg tea.KeyPressMsg) (tea.Cmd, bool) {
 	if !o.active {
 		return nil, false
 	}

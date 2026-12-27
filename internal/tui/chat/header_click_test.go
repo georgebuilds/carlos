@@ -3,7 +3,7 @@ package chat
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/frame"
 )
@@ -22,7 +22,7 @@ func headerClickModel(t *testing.T, mode string) *Model {
 		Mode:      mode,
 	})
 	// View() runs renderHeader → populates *PillCol* fields.
-	_ = m.View()
+	_ = m.View().Content
 	return m
 }
 
@@ -55,7 +55,7 @@ func TestRenderHeader_PopulatesModePillBoundsEvenForSolo(t *testing.T) {
 
 func TestRenderHeader_HitboxesZeroWhenFrameUnwired(t *testing.T) {
 	m := newFramedModel(t, FrameUI{})
-	_ = m.View()
+	_ = m.View().Content
 	if m.framePillColStart != 0 || m.framePillColEnd != 0 {
 		t.Errorf("frame pill bounds should be 0/0 without a wired frame; got [%d, %d)",
 			m.framePillColStart, m.framePillColEnd)
@@ -69,11 +69,10 @@ func TestRenderHeader_HitboxesZeroWhenFrameUnwired(t *testing.T) {
 func TestMouseClick_OnFramePill_OpensFrameSwitcher(t *testing.T) {
 	m := headerClickModel(t, frame.ModeSolo)
 	x := (m.framePillColStart + m.framePillColEnd) / 2
-	msg := tea.MouseMsg{
+	msg := tea.MouseClickMsg{
 		Y:      1,
 		X:      x,
-		Button: tea.MouseButtonLeft,
-		Action: tea.MouseActionPress,
+		Button: tea.MouseLeft,
 	}
 	out, _ := m.Update(msg)
 	mm := out.(*Model)
@@ -86,11 +85,10 @@ func TestMouseClick_OnFramePill_OpensFrameSwitcher(t *testing.T) {
 func TestMouseClick_OnModePill_OpensModeSwitcher(t *testing.T) {
 	m := headerClickModel(t, frame.ModeSolo)
 	x := (m.modePillColStart + m.modePillColEnd) / 2
-	msg := tea.MouseMsg{
+	msg := tea.MouseClickMsg{
 		Y:      1,
 		X:      x,
-		Button: tea.MouseButtonLeft,
-		Action: tea.MouseActionPress,
+		Button: tea.MouseLeft,
 	}
 	out, _ := m.Update(msg)
 	mm := out.(*Model)
@@ -103,11 +101,10 @@ func TestMouseClick_OnModePill_OpensModeSwitcher(t *testing.T) {
 func TestMouseClick_OutsidePills_DoesNotOpenSwitchers(t *testing.T) {
 	m := headerClickModel(t, frame.ModeSolo)
 	// Click on row 1 but far past both hitboxes.
-	msg := tea.MouseMsg{
+	msg := tea.MouseClickMsg{
 		Y:      1,
 		X:      m.modePillColEnd + 20,
-		Button: tea.MouseButtonLeft,
-		Action: tea.MouseActionPress,
+		Button: tea.MouseLeft,
 	}
 	out, _ := m.Update(msg)
 	mm := out.(*Model)
@@ -122,11 +119,10 @@ func TestMouseClick_WrongRow_DoesNotOpenSwitchers(t *testing.T) {
 	// same X but a different Y must NOT trigger an open.
 	m := headerClickModel(t, frame.ModeSolo)
 	x := (m.framePillColStart + m.framePillColEnd) / 2
-	msg := tea.MouseMsg{
+	msg := tea.MouseClickMsg{
 		Y:      10,
 		X:      x,
-		Button: tea.MouseButtonLeft,
-		Action: tea.MouseActionPress,
+		Button: tea.MouseLeft,
 	}
 	out, _ := m.Update(msg)
 	mm := out.(*Model)
@@ -141,11 +137,10 @@ func TestMouseClick_NonLeftButton_IsForwardedNotConsumed(t *testing.T) {
 	// every other mouse event to the viewport (wheel-scroll, etc).
 	m := headerClickModel(t, frame.ModeSolo)
 	x := (m.framePillColStart + m.framePillColEnd) / 2
-	msg := tea.MouseMsg{
+	msg := tea.MouseClickMsg{
 		Y:      1,
 		X:      x,
-		Button: tea.MouseButtonRight,
-		Action: tea.MouseActionPress,
+		Button: tea.MouseRight,
 	}
 	out, _ := m.Update(msg)
 	mm := out.(*Model)

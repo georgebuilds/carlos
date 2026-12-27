@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/carlos/internal/agent"
 	"github.com/georgebuilds/carlos/internal/tui/chat"
@@ -96,7 +96,7 @@ func TestApp_BootChatAndManageModes(t *testing.T) {
 	if w, h := app.Size(); w != 110 || h != 32 {
 		t.Fatalf("Size() = (%d,%d), want (110,32)", w, h)
 	}
-	if view := app.View(); view == "" {
+	if view := app.View().Content; view == "" {
 		t.Fatal("expected non-empty chat View()")
 	}
 	app.shutdown()
@@ -118,7 +118,7 @@ func TestApp_BootChatAndManageModes(t *testing.T) {
 	}
 	updated, _ = appManage.Update(tea.WindowSizeMsg{Width: 120, Height: 36})
 	appManage = updated.(*App)
-	if view := appManage.View(); !strings.Contains(view, "agents") {
+	if view := appManage.View().Content; !strings.Contains(view, "agents") {
 		t.Fatalf("expected manage view header, got:\n%s", view)
 	}
 	appManage.shutdown()
@@ -141,8 +141,8 @@ func TestApp_ChatManageChatRoundTripAndResizeSync(t *testing.T) {
 	// Deliver WindowSizeMsg and seed a keystroke in chat composer so we can verify
 	// transient chat state survives the round-trip.
 	_, _ = app.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
-	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("draft msg")})
-	if !strings.Contains(app.View(), "draft msg") {
+	_, _ = app.Update(tea.KeyPressMsg{Text: "draft msg"})
+	if !strings.Contains(app.View().Content, "draft msg") {
 		t.Fatalf("expected draft in chat view before switching")
 	}
 
@@ -167,7 +167,7 @@ func TestApp_ChatManageChatRoundTripAndResizeSync(t *testing.T) {
 	}
 
 	// Verify manage immediately received WindowSizeMsg{100, 30} on entry.
-	if mView := app.View(); !strings.Contains(mView, "agents") {
+	if mView := app.View().Content; !strings.Contains(mView, "agents") {
 		t.Fatalf("manage View() missing agents header:\n%s", mView)
 	}
 
@@ -178,7 +178,7 @@ func TestApp_ChatManageChatRoundTripAndResizeSync(t *testing.T) {
 	}
 
 	// Return via ESC in manage (no active filter) -> CloseManageMsg{}.
-	_, escCmd := app.Update(tea.KeyMsg{Type: tea.KeyEsc})
+	_, escCmd := app.Update(tea.KeyPressMsg{Code: tea.KeyEsc})
 	if escCmd == nil {
 		t.Fatal("esc in hosted manage should return CloseManageMsg cmd")
 	}
@@ -192,7 +192,7 @@ func TestApp_ChatManageChatRoundTripAndResizeSync(t *testing.T) {
 		t.Fatal("exiting manage must not quit app or chat")
 	}
 	// Transient chat draft survived intact and chat renders cleanly at 140x40.
-	chatView := app.View()
+	chatView := app.View().Content
 	if !strings.Contains(chatView, "draft msg") {
 		t.Fatalf("transient chat composer draft was lost across manage round-trip:\n%s", chatView)
 	}
@@ -215,7 +215,7 @@ func TestApp_OpenManageUnwiredSurfacesWarning(t *testing.T) {
 	if app.Mode() != ModeChat {
 		t.Fatalf("Mode() = %v, want ModeChat when manage unwired", app.Mode())
 	}
-	if !strings.Contains(app.View(), "not wired") {
+	if !strings.Contains(app.View().Content, "not wired") {
 		t.Fatalf("expected not-wired status in chat view")
 	}
 }
@@ -274,8 +274,8 @@ func TestApp_BackgroundChatEventsDeliveredWhileInManage(t *testing.T) {
 	}
 
 	// Keystrokes & mouse events in ModeManage must NOT touch chat composer/state.
-	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("j")})
-	_, _ = app.Update(tea.MouseMsg{Button: tea.MouseButtonWheelUp, Action: tea.MouseActionPress})
+	_, _ = app.Update(tea.KeyPressMsg{Text: "j"})
+	_, _ = app.Update(tea.MouseWheelMsg{Button: tea.MouseWheelUp})
 
 	// Background assistant message arrives in event log while user is in ModeManage.
 	asstPayload, _ := json.Marshal(agent.MessagePayload{Text: "backgroundreply"})
@@ -295,7 +295,7 @@ func TestApp_BackgroundChatEventsDeliveredWhileInManage(t *testing.T) {
 	if app.Mode() != ModeManage {
 		t.Fatalf("background event unexpectedly changed mode to %v", app.Mode())
 	}
-	if !strings.Contains(app.Chat().View(), "backgroundreply") {
+	if !strings.Contains(app.Chat().View().Content, "backgroundreply") {
 		t.Fatalf("chat did not process background event while ModeManage was active")
 	}
 
@@ -321,14 +321,14 @@ func TestApp_BackgroundChatEventsDeliveredWhileInManage(t *testing.T) {
 	if app.Mode() != ModeChat {
 		t.Fatalf("expected ModeChat")
 	}
-	view := app.View()
+	view := app.View().Content
 	if strings.Contains(view, "│ j") {
 		t.Fatalf("manage keystroke 'j' leaked into chat composer")
 	}
 	if !strings.Contains(view, "bash") {
 		t.Fatalf("expected background approval overlay after returning to ModeChat:\n%s", view)
 	}
-	_, _ = app.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	_, _ = app.Update(tea.KeyPressMsg{Text: "y"})
 	select {
 	case ok := <-approveDone:
 		if !ok {
@@ -379,7 +379,7 @@ func TestApp_OpenManageDuringSwitchingPausesManageOnFinish(t *testing.T) {
 	if _, tickCmd := mng.Update(manage.CloseManageMsg{}); tickCmd != nil {
 		t.Fatal("sanity check")
 	}
-	if _, keyCmd := mng.Update(tea.KeyMsg{Type: tea.KeyEnter}); keyCmd != nil {
+	if _, keyCmd := mng.Update(tea.KeyPressMsg{Code: tea.KeyEnter}); keyCmd != nil {
 		// Unbound cursor when paused/empty or re-focusing checks paused state via Update:
 		_ = keyCmd
 	}
@@ -426,8 +426,8 @@ func TestApp_InPlaceResumeSessionSuccessAndFailure(t *testing.T) {
 	if app.Quitting() || chatA.Quitting() {
 		t.Fatal("failed switch must not quit current session")
 	}
-	if !strings.Contains(app.View(), "resume failed: boom switch") {
-		t.Fatalf("expected error status in view, got:\n%s", app.View())
+	if !strings.Contains(app.View().Content, "resume failed: boom switch") {
+		t.Fatalf("expected error status in view, got:\n%s", app.View().Content)
 	}
 
 	// Success path: swaps to chatB, closes chatA, forwards size, runs new Init().
@@ -454,8 +454,8 @@ func TestApp_InPlaceResumeSessionSuccessAndFailure(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(app.View(), "message in bravo") {
-		t.Fatalf("resumed session view missing bravo transcript:\n%s", app.View())
+	if !strings.Contains(app.View().Content, "message in bravo") {
+		t.Fatalf("resumed session view missing bravo transcript:\n%s", app.View().Content)
 	}
 
 	// Open sessA from ModeManage via CloseManageMsg{SessionID: sessA}.
@@ -498,7 +498,7 @@ func TestApp_ResumeEdgeCasesAndQuit(t *testing.T) {
 		t.Fatal("same session ID should be no-op")
 	}
 	_, cmd = app.Update(chat.ResumeSessionMsg{SessionID: "other"})
-	if cmd != nil || !strings.Contains(app.View(), "not wired") {
+	if cmd != nil || !strings.Contains(app.View().Content, "not wired") {
 		t.Fatal("expected not-wired warning when switcher nil")
 	}
 
@@ -514,7 +514,7 @@ func TestApp_ResumeEdgeCasesAndQuit(t *testing.T) {
 		t.Fatal("concurrent ResumeSessionMsg should be ignored while switching")
 	}
 	_, _ = app2.Update(cmd())
-	if app2.Chat() != c || !strings.Contains(app2.View(), "empty chat model") {
+	if app2.Chat() != c || !strings.Contains(app2.View().Content, "empty chat model") {
 		t.Fatal("expected empty chat model error while preserving old chat")
 	}
 
@@ -525,8 +525,8 @@ func TestApp_ResumeEdgeCasesAndQuit(t *testing.T) {
 	)
 	_, _ = app3.Update(tea.WindowSizeMsg{Width: 100, Height: 30})
 	_, _ = app3.Update(chat.OpenManageMsg{})
-	_, quitCmd := app3.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
-	if !app3.Quitting() || app3.View() != "" || quitCmd == nil {
+	_, quitCmd := app3.Update(tea.KeyPressMsg{Code: 'c', Mod: tea.ModCtrl})
+	if !app3.Quitting() || app3.View().Content != "" || quitCmd == nil {
 		t.Fatal("ctrl+c in manage should quit app cleanly")
 	}
 	if _, ok := quitCmd().(tea.QuitMsg); !ok {
@@ -549,10 +549,10 @@ func TestApp_ResumeEdgeCasesAndQuit(t *testing.T) {
 
 	// Nil sub-model defensive guards and lazy Init in ModeManage.
 	nilApp := &App{mode: ModeChat}
-	if nilApp.View() != "" {
+	if nilApp.View().Content != "" {
 		t.Fatal("nil chat View() must be empty")
 	}
-	if _, c := nilApp.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'a'}}); c != nil {
+	if _, c := nilApp.Update(tea.KeyPressMsg{Text: "a"}); c != nil {
 		t.Fatal("nil chat input Update must return nil")
 	}
 	if _, c := nilApp.Update(manage.CloseManageMsg{}); c != nil {
@@ -564,10 +564,10 @@ func TestApp_ResumeEdgeCasesAndQuit(t *testing.T) {
 			return manage.New(manage.NewSQLiteSnapshotSource(log), log, nil)
 		},
 	}
-	if nilManageApp.View() != "" {
+	if nilManageApp.View().Content != "" {
 		t.Fatal("nil manage View() before Init must be empty")
 	}
-	if _, c := nilManageApp.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'j'}}); c != nil {
+	if _, c := nilManageApp.Update(tea.KeyPressMsg{Text: "j"}); c != nil {
 		t.Fatal("nil manage input Update must return nil")
 	}
 	if initCmd := nilManageApp.Init(); initCmd == nil || nilManageApp.Manage() == nil {
@@ -635,7 +635,7 @@ func TestApp_RealTeaProgramLifecycleAndBackgroundEvents(t *testing.T) {
 				case inManageCh <- struct{}{}:
 				default:
 				}
-				if a.Chat() != nil && strings.Contains(a.Chat().View(), "streamed") {
+				if a.Chat() != nil && strings.Contains(a.Chat().View().Content, "streamed") {
 					select {
 					case bgVisibleCh <- struct{}{}:
 					default:
@@ -643,7 +643,7 @@ func TestApp_RealTeaProgramLifecycleAndBackgroundEvents(t *testing.T) {
 				}
 			}
 			if a.Mode() == ModeChat && a.Chat() != nil {
-				v := a.Chat().View()
+				v := a.Chat().View().Content
 				if strings.Contains(v, "streamed") {
 					select {
 					case backInChatCh <- struct{}{}:
@@ -725,7 +725,7 @@ func TestApp_RealTeaProgramLifecycleAndBackgroundEvents(t *testing.T) {
 	}
 
 	// Return to ModeChat via ESC.
-	p.Send(tea.KeyMsg{Type: tea.KeyEsc})
+	p.Send(tea.KeyPressMsg{Code: tea.KeyEsc})
 	select {
 	case <-backInChatCh:
 	case <-time.After(2 * time.Second):
@@ -740,7 +740,7 @@ func TestApp_RealTeaProgramLifecycleAndBackgroundEvents(t *testing.T) {
 		p.Quit()
 		t.Fatal("background approval overlay did not appear in chat")
 	}
-	p.Send(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'y'}})
+	p.Send(tea.KeyPressMsg{Text: "y"})
 	select {
 	case ok := <-approved:
 		if !ok {

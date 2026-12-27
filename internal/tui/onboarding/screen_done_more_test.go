@@ -3,7 +3,7 @@ package onboarding
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // TestDoneModel_Init returns nil (no work to do; the screen is purely
@@ -19,7 +19,7 @@ func TestDoneModel_Init(t *testing.T) {
 // quit message via the returned cmd.
 func TestDoneModel_UpdateAnyKeyQuits(t *testing.T) {
 	m := newDoneModel()
-	_, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	_, cmd := m.Update(tea.KeyPressMsg{Code: tea.KeyEnter})
 	if cmd == nil {
 		t.Fatal("doneModel.Update on KeyMsg should return a cmd")
 	}
@@ -43,7 +43,7 @@ func TestDoneModel_UpdateNonKeyIsNoop(t *testing.T) {
 // Flow.renderRightPane calls renderName directly so View() is unused.
 func TestDoneModel_ViewIsEmpty(t *testing.T) {
 	m := newDoneModel()
-	if got := m.View(); got != "" {
-		t.Errorf("doneModel.View() should be empty, got %q", got)
+	if got := m.View().Content; got != "" {
+		t.Errorf("doneModel.View().Content should be empty, got %q", got)
 	}
 }

@@ -3,7 +3,7 @@ package chat
 import (
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 // WithFirstRenderHook must fire the hook exactly once - on the first
@@ -22,13 +22,13 @@ func TestWithFirstRenderHook_FiresExactlyOnceOnFirstView(t *testing.T) {
 	if fired != 1 {
 		// drive() pumps Update msgs; the hook must have fired on the
 		// View call(s) it triggers - exactly once.
-		_ = m.View()
+		_ = m.View().Content
 		if fired != 1 {
 			t.Fatalf("hook fired %d times, want exactly 1", fired)
 		}
 	}
-	_ = m.View()
-	_ = m.View()
+	_ = m.View().Content
+	_ = m.View().Content
 	if fired != 1 {
 		t.Fatalf("hook re-fired on later Views: %d times total, want 1", fired)
 	}
@@ -51,7 +51,7 @@ func TestWithFirstRenderHook_FiresOnTinyTerminalBranch(t *testing.T) {
 	// least WxH" message - still a frame.
 	updated, _ := m.Update(tea.WindowSizeMsg{Width: 10, Height: 4})
 	m = updated.(*Model)
-	_ = m.View()
+	_ = m.View().Content
 	if fired != 1 {
 		t.Fatalf("hook fired %d times on tiny-terminal View, want 1", fired)
 	}
@@ -68,8 +68,8 @@ func TestWithFirstRenderHook_NilIsNoOp(t *testing.T) {
 	if bare.firstRenderHook != nil {
 		t.Fatal("default Model must have no hook")
 	}
-	_ = bare.View() // must not panic
+	_ = bare.View().Content // must not panic
 
 	withNil := New(log, agentID, NewMemTextSource(), WithFirstRenderHook(nil))
-	_ = withNil.View() // must not panic
+	_ = withNil.View().Content // must not panic
 }
