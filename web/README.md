@@ -7,9 +7,11 @@ cream, with `prefers-color-scheme` dark support.
 
 ## Develop
 
+Use Node 22.22.2 or later in the Node 22 line for the test suite.
+
 ```sh
 cd web
-npm install
+npm ci
 npm run dev          # vite dev server on :5173, proxies /api to 127.0.0.1:7777
 ```
 
@@ -44,6 +46,15 @@ out-of-order and duplicate seqs, delta seal/reset, approval resolve-after-expire
 the collapsed-set localStorage round trip, the token handshake, the client error
 envelope and 409 typing, and the tool_call/tool_result render folding.
 
+Run the Chromium integration against the built console and a disposable Carlos server:
+
+```sh
+npm run build
+make -C .. build
+npx playwright install chromium --only-shell
+npm run test:browser
+```
+
 ## Token handshake
 
 The bearer token never touches localStorage (spec D9). On boot the connection
@@ -51,7 +62,7 @@ store reads `#token=...` from `location.hash`, hands it to the API client, then
 scrubs the fragment with `history.replaceState` (no reload, no history entry).
 From there the token rides as `Authorization: Bearer <token>` on every `/api`
 fetch and as `?token=<token>` on the EventSource stream (EventSource cannot set
-headers). It lives in memory only, for the lifetime of the tab.
+headers). Session storage keeps it available on reload in the same tab. A 401 clears the stored token.
 
 ## Architecture
 

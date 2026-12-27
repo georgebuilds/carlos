@@ -191,6 +191,27 @@ jobs:
         working-directory: web
         run: npm ci
 
+      - name: Build SPA
+        working-directory: web
+        run: npm run build
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build CLI with the embedded SPA
+        run: make build
+
+      - name: Install Chromium
+        working-directory: web
+        run: npx playwright install --with-deps chromium --only-shell
+
+      - name: Test the console launch link in Chromium
+        working-directory: web
+        run: npm run test:browser
+
       - name: Test with coverage
         working-directory: web
         run: npm run test:cov
